@@ -2251,9 +2251,11 @@ SoTransformer2Dragger::recalcTranslateToCenter()
     invalidateWorldConversionMatrices();
 
 	// If the center is default, get the center of the bbox into
-	// local space.
+	// local space. With no surroundScale part (the default) the box
+	// space is the local space: the dragger has no path to compute the
+	// part with until it handles an event, so it must not be asked for.
 	SbMatrix lclToBox, boxToLcl;
-	getPartToLocalMatrix("surroundScale", boxToLcl,lclToBox);
+	getSurroundScaleMatrices(boxToLcl, lclToBox);
 	boxToLcl.multVecMatrix(SbVec3f(0,0,0), ctrForMatrix);
   }
 
@@ -2294,7 +2296,7 @@ SoTransformer2Dragger::getCenterInBoxSpace()
   else
   {
 	SbMatrix lclToBox, boxToLcl;
-	getPartToLocalMatrix("surroundScale", boxToLcl,lclToBox);
+	getSurroundScaleMatrices(boxToLcl, lclToBox);
 	lclToBox.multVecMatrix(center.getValue(),answer);
   }
   return answer;
