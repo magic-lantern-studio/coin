@@ -38,10 +38,19 @@
 
 #include "x3d/SoX3DEventsP.h"
 
+#include <map>
 #include <set>
+#include <utility>
+#include <vector>
 
 #include <Inventor/C/tidbits.h>
 #include <Inventor/SoDB.h>
+#include <Inventor/fields/SoMFNode.h>
+#include <Inventor/fields/SoSFNode.h>
+#include <Inventor/lists/SoFieldList.h>
+#include <Inventor/misc/SoNotRec.h>
+#include <Inventor/misc/SoNotification.h>
+#include <Inventor/nodes/SoNode.h>
 #include <Inventor/sensors/SoOneShotSensor.h>
 
 #include "coindefs.h"
@@ -62,9 +71,20 @@ public:
       thisp->sending = FALSE;
       thisp->sensor.schedule();
     }
+    else if (!thisp->waiting.empty()) {
+      const std::pair<SoX3DEvents::EndCB *, void *> next = thisp->waiting.front();
+      thisp->waiting.erase(thisp->waiting.begin());
+      thisp->sensor.schedule();
+      next.first(next.second);
+    }
     else {
       thisp->active = FALSE;
       thisp->sent.clear();
+      thisp->numsets.clear();
+      thisp->ended.clear();
+      std::vector<SoNode *> nodes;
+      nodes.swap(thisp->kept);
+      for (size_t i = 0; i < nodes.size(); i++) nodes[i]->unref();
     }
   }
 
@@ -73,6 +93,10 @@ public:
   SbBool sending;
   SbTime time;
   std::set<const void *> sent;
+  std::map<const void *, int> numsets;
+  std::vector<std::pair<SoX3DEvents::EndCB *, void *> > waiting;
+  std::set<const void *> ended; // or waiting
+  std::vector<SoNode *> kept; // these have a reference
 };
 
 static SoX3DCascade * cascade = NULL;
@@ -100,6 +124,43 @@ SoX3DEvents::canSend(const void * output)
   return cascade->sent.insert(output).second;
 }
 
+SbBool
+SoX3DEvents::canSet(const void * field)
+{
+  const int LIMIT = 100;
+  (void) SoX3DEvents::canSend(field);
+  return ++cascade->numsets[field] <= LIMIT;
+}
+
+void
+SoX3DEvents::callAtEnd(EndCB * callback, void * object)
+{
+  if (!cascade->active) SoX3DEvents::start(SbTime::getTimeOfDay());
+  if (!cascade->ended.insert(object).second) return;
+  cascade->waiting.push_back(std::make_pair(callback, object));
+  cascade->sensor.schedule();
+}
+
+void
+SoX3DEvents::removeObject(void * object)
+{
+  if (!cascade) return;
+  for (size_t i = cascade->waiting.size(); i > 0; i--) {
+    if (cascade->waiting[i - 1].second == object) cascade->waiting.erase(cascade->waiting.begin() + (i - 1));
+  }
+}
+
+void
+SoX3DEvents::keep(SoNode * node)
+{
+  if (!cascade->active) SoX3DEvents::start(SbTime::getTimeOfDay());
+  for (size_t i = 0; i < cascade->kept.size(); i++) {
+    if (cascade->kept[i] == node) return;
+  }
+  node->ref();
+  cascade->kept.push_back(node);
+}
+
 void
 SoX3DEvents::start(const SbTime & time)
 {
@@ -125,6 +186,33 @@ SbTime
 SoX3DEvents::getTime(void)
 {
   return cascade->active ? cascade->time : SbTime::getTimeOfDay();
+}
+
+void
+SoX3DFieldSensor::notify(SoNotList * list)
+{
+  SoField * field = this->getAttachedField();
+  if (list->getLastField() != field) return;
+  const SoNotRec * source = list->getLastRec() ? list->getLastRec()->getPrevious() : NULL;
+  if (source) {
+    const SoBase * base = source->getBase();
+    SbBool contained = FALSE;
+    if (field->isOfType(SoSFNode::getClassTypeId())) {
+      contained = static_cast<SoSFNode *>(field)->getValue() == base;
+    }
+    else if (field->isOfType(SoMFNode::getClassTypeId())) {
+      const SoMFNode * nodes = static_cast<SoMFNode *>(field);
+      for (int i = 0; i < nodes->getNum() && !contained; i++) contained = (*nodes)[i] == base;
+    }
+    // A route can be from the same node.
+    if (contained) {
+      SoFieldList connections;
+      const int num = field->getConnections(connections);
+      for (int i = 0; i < num && contained; i++) contained = connections[i]->getContainer() != base;
+    }
+    if (contained) return;
+  }
+  this->schedule();
 }
 
 #endif // HAVE_X3D

@@ -55,6 +55,7 @@
 #include <Inventor/actions/SoHandleEventAction.h>
 #include <Inventor/actions/SoRayPickAction.h>
 #include <Inventor/actions/SoSearchAction.h>
+#include <Inventor/elements/SoSoundElement.h>
 #include <Inventor/misc/SoChildList.h>
 #include <Inventor/misc/SoState.h>
 
@@ -187,7 +188,22 @@ SoX3DSelectorNode::getPrimitiveCount(SoGetPrimitiveCountAction * action)
 void
 SoX3DSelectorNode::audioRender(SoAudioRenderAction * action)
 {
-  SoX3DSelectorNode::doAction(action);
+  int numindices;
+  const int * indices;
+  if (action->getPathCode(numindices, indices) == SoAction::IN_PATH) {
+    SoX3DSelectorNode::doAction(action);
+    return;
+  }
+  // The others are traversed so that their sounds stop.
+  SoState * state = action->getState();
+  const int index = this->chooseChild(action);
+  const SbBool active = SoSoundElement::isPartOfActiveSceneGraph(state);
+  for (int i = 0; i < this->getChildren()->getLength(); i++) {
+    state->push();
+    SoSoundElement::setIsPartOfActiveSceneGraph(state, this, active && i == index);
+    this->getChildren()->traverse(action, i);
+    state->pop();
+  }
 }
 
 #endif // HAVE_X3D

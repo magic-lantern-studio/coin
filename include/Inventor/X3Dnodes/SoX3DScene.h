@@ -33,8 +33,10 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 \**************************************************************************/
 
+#include <memory>
 #include <string>
 
+#include <Inventor/X3Dnodes/SoX3DExecutionContext.h>
 #include <Inventor/nodes/SoSubNode.h>
 #include <Inventor/nodes/SoSeparator.h>
 
@@ -42,9 +44,11 @@ class SbName;
 class SbString;
 class SoPerspectiveCamera;
 class SoX3DBackgroundNode;
+class SoX3DContext;
 class SoX3DFog;
 class SoX3DNavigationInfo;
 class SoX3DSceneP;
+class SoX3DScript;
 struct SoX3DImportRoute;
 struct SoX3DNodeRef;
 class SoX3DViewpointNode;
@@ -68,6 +72,8 @@ public:
   int getComponentLevel(int index) const;
 
   void addMeta(const SbString & name, const SbString & content);
+  void setMeta(const SbString & name, const SbString & content);
+  void removeMeta(const SbString & name);
   int getNumMeta(void) const;
   const SbString & getMetaName(int index) const;
   const SbString & getMetaContent(int index) const;
@@ -78,8 +84,14 @@ public:
   const SbString & getUnitName(int index) const;
   double getUnitFactor(int index) const;
 
+  SoX3DExecutionContext getExecutionContext(void) const;
+
   void setNamedNode(const SbName & name, SoNode * node);
   SoNode * getNamedNode(const SbName & name) const;
+
+  SoNode * getExportedNode(const char * name) const;
+  void updateExportedNode(const char * name, SoNode * node);
+  void removeExportedNode(const char * name);
 
   SoX3DViewpointNode * getBoundViewpoint(void);
   SoX3DNavigationInfo * getBoundNavigationInfo(void);
@@ -103,6 +115,11 @@ private:
   friend class SoX3DPointer;
   friend class SoX3DSceneBuilder;
   friend class SoX3DSceneP;
+  friend class SoX3DScript;
+  const std::shared_ptr<SoX3DContext> & getContext(void) const;
+  void setNamedNode(const std::string & name, const SoX3DNodeRef & node);
+  void addScript(SoX3DScript * script, const std::shared_ptr<SoX3DContext> & context);
+  void removeScript(SoX3DScript * script);
   void keepNode(SoNode * node);
   void setExport(const std::string & name, const SoX3DNodeRef & node);
   void addImportRoute(const SoX3DImportRoute & route);

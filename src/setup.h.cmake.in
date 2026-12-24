@@ -36,6 +36,17 @@
 #cmakedefine HAVE_X3D
 
 /***************************************************************************
+ * HAVE_X3D_SCRIPTING
+ *
+ * If you want to run ECMAScript in X3D scenes, set this define. It needs
+ * HAVE_X3D and the QuickJS-ng library.
+ *
+ * Default is to have this disabled.
+ */
+
+#cmakedefine HAVE_X3D_SCRIPTING
+
+/***************************************************************************
  * HAVE_NODEKITS
  *
  * If you want to disable nodekits in Coin, do not set this define.

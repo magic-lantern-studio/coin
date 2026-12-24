@@ -44,7 +44,7 @@
 
   Tells when the files for some nodes have been read. See ISO/IEC 19775-1, 9.4.3.
 
-  The nodes can be SoX3DInline and those with images, and others are ignored. Coin reads local files at once,
+  The nodes can be SoX3DInline and those with images, sounds or movies Coin reads local files at once,
   so that it only takes time if SoX3DInline::setFetchURLCallBack() is used. Nothing
   happens as long as an SoX3DInline in the list has SoX3DInline::load off.
 */
@@ -97,6 +97,7 @@
 
 #include <Inventor/SbImage.h>
 #include <Inventor/X3Dnodes/SoX3DInline.h>
+#include <Inventor/X3Dnodes/SoX3DSoundSourceNode.h>
 #include <Inventor/X3Dnodes/SoX3DTexture2DNode.h>
 #include <Inventor/fields/SoMFString.h>
 #include <Inventor/sensors/SoAlarmSensor.h>
@@ -146,6 +147,9 @@ SoX3DLoadSensorP::getStatus(SoNode * node)
   }
   if (node->isOfType(SoX3DTexture2DNode::getClassTypeId())) {
     return static_cast<SoX3DTexture2DNode *>(node)->getImage().hasData() ? LOADED : FAILED;
+  }
+  if (node->isOfType(SoX3DSoundSourceNode::getClassTypeId())) {
+    return static_cast<SoX3DSoundSourceNode *>(node)->getDuration() > 0.0 ? LOADED : FAILED;
   }
   return IGNORED;
 }

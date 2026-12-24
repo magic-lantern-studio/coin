@@ -44,12 +44,23 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <Inventor/SbDPMatrix.h>
+#include <Inventor/SbImage.h>
+#include <Inventor/SbMatrix.h>
+#include <Inventor/X3Dfields/SoMFImage.h>
+#include <Inventor/X3Dfields/SoMFMatrix3d.h>
+#include <Inventor/X3Dfields/SoMFMatrix3f.h>
+#include <Inventor/X3Dfields/SoMFMatrix4d.h>
+#include <Inventor/X3Dfields/SoSFMatrix3d.h>
+#include <Inventor/X3Dfields/SoSFMatrix3f.h>
+#include <Inventor/X3Dfields/SoSFMatrix4d.h>
 #include <Inventor/fields/SoMFBool.h>
 #include <Inventor/fields/SoMFColor.h>
 #include <Inventor/fields/SoMFColorRGBA.h>
 #include <Inventor/fields/SoMFDouble.h>
 #include <Inventor/fields/SoMFFloat.h>
 #include <Inventor/fields/SoMFInt32.h>
+#include <Inventor/fields/SoMFMatrix.h>
 #include <Inventor/fields/SoMFRotation.h>
 #include <Inventor/fields/SoMFString.h>
 #include <Inventor/fields/SoMFTime.h>
@@ -66,6 +77,7 @@
 #include <Inventor/fields/SoSFFloat.h>
 #include <Inventor/fields/SoSFImage.h>
 #include <Inventor/fields/SoSFInt32.h>
+#include <Inventor/fields/SoSFMatrix.h>
 #include <Inventor/fields/SoSFRotation.h>
 #include <Inventor/fields/SoSFString.h>
 #include <Inventor/fields/SoSFTime.h>
@@ -327,6 +339,12 @@ SoX3DValueParser::readImage(SoField * field)
     if (bytes.empty()) image->setValue(SbVec2s(0, 0), 0, NULL);
     else image->setValue(SbVec2s(short(header[0]), short(header[1])), components, &bytes[0]);
   }
+  else if (field && field->isOfType(SoMFImage::getClassTypeId())) {
+    SoMFImage * images = static_cast<SoMFImage *>(field);
+    SbImage image;
+    if (!bytes.empty()) image.setValue(SbVec2s(short(header[0]), short(header[1])), components, &bytes[0]);
+    images->set1Value(images->getNum(), image);
+  }
   return TRUE;
 }
 
@@ -378,6 +396,27 @@ set_scalars(SoField * field, const std::vector<double> & numbers)
   return TRUE;
 }
 
+// For one or several matrices, where a row is after the other.
+template <class Single, class Multiple, class Matrix, class Number, int SIZE> static SbBool
+set_matrices(SoField * field, const std::vector<double> & numbers)
+{
+  const SbBool multiple = field->isOfType(Multiple::getClassTypeId());
+  if (!multiple && !field->isOfType(Single::getClassTypeId())) return FALSE;
+  const size_t num = numbers.size() / (SIZE * SIZE);
+  std::vector<Matrix> matrices(num);
+  for (size_t i = 0; i < num; i++) {
+    for (int j = 0; j < SIZE * SIZE; j++) {
+      matrices[i][j / SIZE][j % SIZE] = static_cast<Number>(numbers[i * SIZE * SIZE + j]);
+    }
+  }
+  if (!multiple) static_cast<Single *>(field)->setValue(matrices[0]);
+  else {
+    static_cast<Multiple *>(field)->setNum(int(num));
+    if (num > 0) static_cast<Multiple *>(field)->setValues(0, int(num), &matrices[0]);
+  }
+  return TRUE;
+}
+
 static SbRotation
 make_rotation(const double * v)
 {
@@ -425,7 +464,11 @@ set_numbers(SoField * field, const std::vector<double> & numbers)
     set_multiple<SoMFVec4d, SbVec4d, double, 4>(field, numbers) ||
     set_scalars<SoMFFloat, float>(field, numbers) ||
     set_scalars<SoMFDouble, double>(field, numbers) ||
-    set_scalars<SoMFTime, SbTime>(field, numbers);
+    set_scalars<SoMFTime, SbTime>(field, numbers) ||
+    set_matrices<SoSFMatrix, SoMFMatrix, SbMatrix, float, 4>(field, numbers) ||
+    set_matrices<SoSFMatrix4d, SoMFMatrix4d, SbDPMatrix, double, 4>(field, numbers) ||
+    set_matrices<SoSFMatrix3f, SoMFMatrix3f, SbMatrix3f, float, 3>(field, numbers) ||
+    set_matrices<SoSFMatrix3d, SoMFMatrix3d, SbMatrix3d, double, 3>(field, numbers);
 }
 
 SbBool
@@ -500,6 +543,7 @@ SoX3DValueParser::readField(const char * x3dtype, SoField * field, const double 
     else set = FALSE;
   }
   else if (type == "Image") {
+    if (field && multiple) static_cast<SoMField *>(field)->setNum(0);
     if (!this->readValues(multiple, [&](void) -> SbBool { return this->readImage(field); })) return FALSE;
   }
   else {

@@ -9,6 +9,7 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -27,6 +28,7 @@
 #include <Inventor/SoPath.h>
 #include <Inventor/SoPickedPoint.h>
 #include <Inventor/SoPrimitiveVertex.h>
+#include <Inventor/actions/SoAudioRenderAction.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetBoundingBoxAction.h>
@@ -41,12 +43,14 @@
 #include <Inventor/elements/SoMultiTextureEnabledElement.h>
 #include <Inventor/elements/SoMultiTextureImageElement.h>
 #include <Inventor/elements/SoMultiTextureMatrixElement.h>
+#include <Inventor/elements/SoSoundElement.h>
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/errors/SoReadError.h>
 #include <Inventor/details/SoTextDetail.h>
 #include <Inventor/sensors/SoSensorManager.h>
 #include <Inventor/SbTime.h>
 #include <Inventor/fields/SoFieldData.h>
+#include <Inventor/misc/SoAudioDevice.h>
 #include <Inventor/misc/SoChildList.h>
 #include <Inventor/nodes/SoCone.h>
 #include <Inventor/nodes/SoCube.h>
@@ -73,8 +77,12 @@
 #include <Inventor/X3Dfields/SoSFMatrix3d.h>
 #include <Inventor/X3Dfields/SoSFMatrix3f.h>
 #include <Inventor/X3Dfields/SoSFMatrix4d.h>
+#include <Inventor/X3Dnodes/SoX3DAudioData.h>
 #include <Inventor/X3Dnodes/SoX3DDB.h>
+#include <Inventor/X3Dnodes/SoX3DMovieDecoder.h>
+#include <Inventor/X3Dnodes/SoX3DBrowser.h>
 #include <Inventor/X3Dnodes/SoX3DNodes.h>
+#include <Inventor/X3Dnodes/SoX3DScriptEngine.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 
 namespace {
@@ -3455,18 +3463,18 @@ void testReadFields()
       if (type[0] == 'M') value = value.substr(1, value.length() - 2); // brackets
       xml += std::string(" ") + field.name + "='" + value + "'";
     }
-    // Those which are not root nodes can be in a node which is not supported.
+    // Those which are not root nodes can be in a script.
     const bool root = info->conformsTo("X3DChildNode");
     Messages messages;
     std::string classicnode = std::string("DEF N ") + info->name + " {\n" + classic + "}";
     std::string xmlnode = std::string("<") + info->name + " DEF='N'" + xml + "/>";
     if (!root) {
       classicnode = "Script { inputOutput SFNode n " + classicnode + " }";
-      xmlnode = "<Script>" + replaceAll(xmlnode, " DEF", " containerField='n' DEF") + "</Script>";
+      xmlnode = "<Script><field name='n' type='SFNode' accessType='inputOutput'/>" + replaceAll(xmlnode, " DEF", " containerField='n' DEF") + "</Script>";
     }
     SoX3DScene * a = readClassic(classicnode), * b = readXml(xmlnode);
     check(a && b && messages.errors.empty(), std::string(info->name) + " is not read: " + messages.errors);
-    check(!root || messages.warnings.empty(), messages.warnings);
+    check(messages.warnings.empty(), messages.warnings);
     SoNode * nodes[] = { a->getNamedNode("N"), b->getNamedNode("N") };
     check(nodes[0] && nodes[1], std::string(info->name) + " has no name");
     for (size_t j = 0; j < expected.size(); j++) {
@@ -3489,7 +3497,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 84, "number of node types: " + std::to_string(tested));
+  check(tested == 88, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3734,14 +3742,11 @@ void testReadErrors()
   expectWarning(c + "DEF I Inline { } IMPORT I.a Group { children USE a }", "is imported, and can not be used with USE", 2);
   expectWarning(c + "Inline { url \"none.x3d\" }", "Could not read the file \"none.x3d\"");
   expectWarning(c + "PROTO P [ ] { Group { } IMPORT I.a } P { }", "IMPORT in a prototype is not supported yet");
-  expectWarning(c + "Script { inputOnly SFTime t outputOnly MFNode n inputOutput SFNode m DEF G Group { }\n"
-                "initializeOnly MFVec3f v [ 1 2 3 ] url \"javascript: { }\" } USE G", "Script (component Scripting, level 1)");
-  {
-    Messages script;
-    readClassic("DEF S Script { inputOnly SFTime t initializeOnly SFNode s USE S } DEF T TimeSensor { } ROUTE T.time TO S.t")->unref();
-    check(script.warnings.find("Script (component") != std::string::npos &&
-          script.warnings.find('\n') == script.warnings.length() - 1, "only one message: " + script.warnings);
-  }
+  // Fields in nodes which are not supported are still read.
+  expectWarning(c + "Shape { appearance Appearance { shaders ComposedShader { inputOnly SFTime t outputOnly MFNode n "
+                "inputOutput SFNode m DEF G Group { }\ninitializeOnly MFVec3f v [ 1 2 3 ] } } } Group { children USE G }",
+                "ComposedShader (component Shaders, level 1)", 2);
+  expectWarning(c + "Script { inputOnly SFTime a inputOutput SFVec3f a 1 2 3 initializeOnly SFBool url TRUE }", "already has a field \"a\"");
   expectWarning("#X3D V4.0 utf8\nPROFILE Core Group { }", "only 3.0 to 3.3");
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nGroup { }", "no PROFILE statement");
@@ -3780,7 +3785,8 @@ void testReadErrors()
   expectWarning(x + "<ProtoDeclare name='P'><ProtoBody><Group><IS><connect/></IS></Group></ProtoBody></ProtoDeclare><Group/>" + end, "a nodeField and a protoField");
   expectWarning(x + "<IMPORT inlineDEF='a'/><Group/>" + end, "IMPORT element are not complete");
   expectWarning(x + "<Foo><Bar/></Foo><Group/>" + end, "no node type \"Foo\"");
-  expectWarning(x + "<Script><![CDATA[ if (a < b) { } ]]></Script><Group/>" + end, "Script (component");
+  expectWarning(x + "<Group><field name='a' type='SFTime' accessType='inputOnly'/></Group>" + end, "Group can not have other fields");
+  expectWarning(x + "<Script><field name='a' type='SFTime'/></Script>" + end, "must have a name, and a type and accessType");
   expectWarning(x + "<ROUTE fromNode='a'/><Group/>" + end, "must have the attribute");
   expectWarning("<X3D><head><component name='a'/></head></X3D>", "name and a level", 0);
 
@@ -5071,6 +5077,1034 @@ void testLoadSensor()
   remove("x3dloadtest.x3dv");
 }
 
+std::string bytes(unsigned int value, int num)
+{
+  std::string result;
+  for (int i = 0; i < num; i++) result += char((value >> (8 * i)) & 255);
+  return result;
+}
+
+// Returns a WAV file.
+std::string wav(int format, int channels, int bits, const std::string & samples, int rate = 1000)
+{
+  const std::string chunk = "fmt " + bytes(16, 4) + bytes(format, 2) + bytes(channels, 2) + bytes(rate, 4) +
+    bytes(rate * channels * bits / 8, 4) + bytes(channels * bits / 8, 2) + bytes(bits, 2);
+  // Unknown chunks are skipped, also with an odd length.
+  const std::string all = "WAVE" + chunk + "junk" + bytes(3, 4) + "abc" + '\0' + "data" +
+    bytes(static_cast<unsigned int>(samples.length()), 4) + samples;
+  return "RIFF" + bytes(static_cast<unsigned int>(all.length()), 4) + all;
+}
+
+void writeSound(const char * name, const std::string & data)
+{
+  FILE * file = fopen(name, "wb");
+  check(file != NULL && fwrite(data.data(), 1, data.length(), file) == data.length(), "sound file");
+  fclose(file);
+}
+
+SbBool readTone(const SbString & filename, SoX3DAudioData & audio, void * closure)
+{
+  ++*static_cast<int *>(closure);
+  if (!strstr(filename.getString(), ".mid")) return FALSE;
+  const std::vector<int16_t> samples(3000);
+  audio.setValue(2, 500, 1500, &samples[0]);
+  return TRUE;
+}
+
+SbBool playing;
+void recordPlaying(SoAction * action, SoNode *)
+{
+  playing = SoSoundElement::soundNodeIsPlaying(action->getState());
+}
+
+void testAudio()
+{
+  const char * name = "x3dtest.wav";
+  // All kinds of samples.
+  const struct { int format, channels, bits; std::string samples; std::vector<int> result; } cases[] = {
+    { 1, 1, 8, bytes(0xff8000, 3), { -32768, 0, 32512 } },
+    { 1, 2, 16, bytes(0x80007fff, 4) + bytes(0xffff0001, 4), { 32767, -32768, 1, -1 } },
+    { 1, 1, 24, bytes(0x7fffff, 3) + bytes(0x800000, 3), { 32767, -32768 } },
+    { 1, 1, 32, bytes(0x7fffffff, 4) + bytes(0x80000000u, 4), { 32767, -32768 } },
+    { 3, 1, 32, bytes(0x3f800000, 4) + bytes(0xbf000000u, 4) + bytes(0x7fc00000, 4) + bytes(0xc2c80000u, 4), { 32767, -16383, 0, -32767 } },
+    { 3, 1, 64, bytes(0, 4) + bytes(0x3fe00000, 4), { 16383 } },
+    { 1, 3, 16, bytes(100, 2) + bytes(200, 2) + bytes(600, 2), { 300 } }
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    const std::string label = "samples " + std::to_string(i);
+    writeSound(name, wav(cases[i].format, cases[i].channels, cases[i].bits, cases[i].samples));
+    SoX3DAudioData audio;
+    check(audio.readFile(name), label + " are read");
+    const size_t num = audio.getNumFrames() * audio.getNumChannels();
+    check(num == cases[i].result.size() && audio.getSampleRate() == 1000, label + ": number");
+    for (size_t j = 0; j < num; j++) {
+      check(audio.getSamples()[j] == cases[i].result[j], label + ": " + std::to_string(audio.getSamples()[j]));
+    }
+  }
+  const std::string sound = wav(1, 1, 16, std::string(8000, '\0')); // 4 seconds
+  // Files which can not be read, and all which end too early.
+  const std::string bad[] = { "", "RIFF", "x" + sound, wav(2, 1, 16, "aa"), wav(1, 0, 16, "aa"), wav(1, 1, 12, "aa"),
+                              wav(1, 1, 16, "aa", 0), wav(1, 1, 16, "a"), wav(1, 1, 16, "") };
+  for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    writeSound(name, bad[i]);
+    SoX3DAudioData audio;
+    check(!audio.readFile(name) && audio.getNumFrames() == 0 && !audio.getSamples(), "bad file " + std::to_string(i));
+  }
+  for (size_t i = 0; i < 70; i++) {
+    writeSound(name, sound.substr(0, i));
+    SoX3DAudioData audio;
+    check(audio.readFile(name) == (audio.getNumFrames() > 0), "file which ends too early");
+  }
+  writeSound(name, sound);
+
+  SoDB::setRealTimeInterval(SbTime::zero());
+  setTime(1000);
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    processSensors();
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  {
+    User user("DEF C AudioClip { url [ \"none.wav\" \"x3dtest.wav\" ] pitch 2 }");
+    SoX3DAudioClip * clip = user.get<SoX3DAudioClip>("C");
+    Recorder<SoSFTime> r1(events, clip->duration_changed, "duration");
+    Recorder<SoSFBool> r2(events, clip->isActive, "active");
+    Recorder<SoSFTime> r3(events, clip->elapsedTime, "elapsed");
+    expect("duration=4", "loaded");
+    check(clip->getDuration() == 4.0, "duration");
+    clip->startTime = SbTime(1001.0);
+    setTime(1002);
+    expect("active=TRUE elapsed=1", "start");
+    clip->pitch = 1.0f; // is ignored
+    check(clip->pitch.getValue() == 2.0f, "pitch can not be changed while active");
+    setTime(1004);
+    expect("elapsed=2 active=FALSE", "ends after 4 / 2 seconds");
+    clip->pitch = 1.0f;
+    check(clip->pitch.getValue() == 1.0f, "pitch");
+    clip->loop = TRUE;
+    clip->startTime = SbTime(1005.0);
+    setTime(1010);
+    expect("active=TRUE elapsed=5", "loop");
+    // Another file, while it is active.
+    Messages messages;
+    clip->url.setValue("none.wav");
+    expect("active=FALSE duration=-1", "file which does not exist");
+    check(messages.warnings.find("Could not read the file \"none.wav\"") != std::string::npos, "warning: " + messages.warnings);
+    SoX3DAudioClip * copy = static_cast<SoX3DAudioClip *>(clip->copy());
+    copy->ref();
+    copy->url.setValue(name);
+    check(copy->getDuration() == 4.0, "copy");
+    copy->unref();
+  }
+  {
+    // Other files are read by the application.
+    int calls = 0;
+    SoX3DAudioClip::setReadCallBack(readTone, &calls);
+    writeSound("x3dtest.mid", "?");
+    SoX3DAudioClip * clip = new SoX3DAudioClip;
+    clip->ref();
+    clip->url.setValue("x3dtest.mid");
+    check(clip->getDuration() == 3.0 && clip->getAudio().getNumChannels() == 2 && calls == 1, "read callback");
+    clip->url.setValue(name);
+    check(clip->getDuration() == 4.0 && calls == 1, "not used for WAV files");
+    clip->unref();
+    SoX3DAudioClip::setReadCallBack(NULL, NULL);
+    remove("x3dtest.mid");
+    Events loadevents;
+    User user("DEF C AudioClip { url \"x3dtest.wav\" } DEF S LoadSensor { watchList USE C }");
+    Recorder<SoSFBool> r(loadevents, user.get<SoX3DLoadSensor>("S")->isLoaded, "loaded");
+    processSensors();
+    processSensors();
+    check(loadevents.text == "loaded=TRUE", "LoadSensor: " + loadevents.text);
+  }
+
+  // The loudness.
+  SoX3DSound * node = new SoX3DSound;
+  node->ref();
+  node->location.setValue(1, 0, 0);
+  node->direction.setValue(0, 0, 2);
+  node->minFront = 10;
+  node->maxFront = 30;
+  node->minBack = 2;
+  node->maxBack = 4;
+  const auto gain = [&](float x, float y, float z) { return node->getGain(SbVec3f(x, y, z)); };
+  const auto same = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+  check(same(gain(1, 0, 0), 1) && same(gain(1, 0, 9.9f), 1) && same(gain(1, 0, -1.9f), 1), "inside");
+  check(same(gain(1, 0, 20), std::pow(10.0f, -0.5f)) && same(gain(1, 0, 29.999f), 0.1f), "-10 and -20 dB in front");
+  check(same(gain(1, 0, -3), std::pow(10.0f, -0.5f)) && gain(1, 0, -4.1f) == 0 && gain(1, 0, 30.1f) == 0, "behind and outside");
+  // To the side, the radius is 2ab / (a + b).
+  check(same(gain(1 + 20.0f / 6 - 0.01f, 0, 0), 1) && gain(1 + 20.0f / 6 + 0.1f, 0, 0) < 1 &&
+        gain(1, 240.0f / 34 + 0.01f, 0) == 0 && gain(1, 240.0f / 34 - 0.01f, 0) > 0.09f, "ellipsoid to the side");
+  node->intensity = 0.5f;
+  check(same(gain(1, 0, 0), std::pow(10.0f, -0.5f)), "intensity");
+  node->intensity = 0;
+  check(gain(1, 0, 0) == 0, "silent");
+  node->unref();
+
+#ifndef _WIN32
+  // Playing, without a real device.
+  setenv("ALSOFT_DRIVERS", "null", 1);
+  setenv("COIN_OPENAL_LIBNAME", "libopenal.so.1", 0);
+  setenv("COIN_SOUND_ENABLE", "1", 1);
+  if (!SoAudioDevice::instance()->init("OpenAL", "")) {
+    std::cerr << "no sound, only a part was tested\n";
+    remove(name);
+    return;
+  }
+  setTime(2000);
+  {
+    User user("DEF W Switch { whichChoice 0 children [ DEF T Transform { children DEF S Sound { source "
+              "DEF C AudioClip { url \"x3dtest.wav\" loop TRUE startTime 1990 } } } ] }");
+    SoSeparator * root = new SoSeparator;
+    root->ref();
+    root->addChild(user.scene);
+    // Only some of Coin's nodes are used by this action.
+    SoAudioRenderAction::addMethod(SoInfo::getClassTypeId(), recordPlaying);
+    root->addChild(new SoInfo);
+    const auto isPlaying = [&]() {
+      processSensors();
+      playing = FALSE;
+      SoAudioRenderAction action;
+      action.apply(root);
+      return playing;
+    };
+    setTime(2001);
+    check(isPlaying() && isPlaying(), "playing");
+    user.get<SoX3DSound>("S")->spatialize = FALSE;
+    check(isPlaying(), "not spatialized");
+    user.get<SoX3DSwitch>("W")->whichChoice = -1;
+    check(!isPlaying(), "not in the switch");
+    user.get<SoX3DSwitch>("W")->whichChoice = 0;
+    check(isPlaying(), "in the switch again");
+    user.get<SoX3DAudioClip>("C")->pauseTime = SbTime(2002.0);
+    setTime(2002.5);
+    check(!isPlaying(), "paused");
+    user.get<SoX3DAudioClip>("C")->resumeTime = SbTime(2003.0);
+    setTime(2003.5);
+    check(isPlaying(), "resumed");
+    user.get<SoX3DAudioClip>("C")->stopTime = SbTime(2004.0);
+    setTime(2005);
+    check(!isPlaying(), "stopped");
+    user.get<SoX3DAudioClip>("C")->startTime = SbTime(2006.0);
+    setTime(2007);
+    check(isPlaying(), "started again");
+    user.get<SoX3DTransform>("T")->removeAllChildren();
+    check(!isPlaying(), "removed");
+    root->unref();
+  }
+#endif // !_WIN32
+  remove(name);
+}
+
+// Runs what is in the URL after "test:", which is a function given here.
+class TestEngine : public SoX3DScriptEngine {
+public:
+  typedef std::function<void (TestEngine &, const std::string & name, const SoField * value, double time)> Function;
+  static std::map<std::string, Function> functions;
+  static std::string log, failures;
+  static int num;
+  static SoX3DScriptEngine * make(SoX3DScript * node, void *) { return new TestEngine(node); }
+  TestEngine(SoX3DScript * node) : script(node) { num++; }
+  ~TestEngine() { num--; }
+
+  SbBool load(const SbString & url, const SbString & filename) override {
+    this->name = filename.getLength() ? "file" : url.getString() + 5;
+    return functions.count(this->name) > 0;
+  }
+  void call(const std::string & what, const SoField * value, double time) {
+    // Exceptions must not be thrown through the functions of Coin.
+    try { functions[this->name](*this, what, value, time); }
+    catch (const std::exception & e) { failures += std::string(e.what()) + " (" + this->name + ", " + what + ")\n"; }
+  }
+  void initialize() override { this->call("initialize", NULL, 0); }
+  SbBool hasPrepareEvents() const override { return this->name == "prepare"; }
+  void prepareEvents(const SbTime & time) override { this->call("prepareEvents", NULL, time.getValue()); }
+  void processEvent(const char * field, const SoField & value, const SbTime & time) override {
+    this->call(field, &value, time.getValue());
+  }
+  void eventsProcessed() override { this->call("eventsProcessed", NULL, 0); }
+  void shutdown() override { this->call("shutdown", NULL, 0); }
+
+  SoX3DFieldRef field(const char * field) { return this->script->getExecutionContext().getField(this->script, field); }
+  template <class Field, class Value> void set(const char * fieldname, const Value & value) {
+    Field data;
+    data.setValue(value);
+    check(this->field(fieldname).setValue(data), std::string("set ") + fieldname);
+  }
+  SoX3DScript * script;
+  std::string name;
+};
+std::map<std::string, TestEngine::Function> TestEngine::functions;
+std::string TestEngine::log, TestEngine::failures;
+int TestEngine::num;
+
+void testScript()
+{
+  SoDB::setRealTimeInterval(SbTime::zero());
+  setTime(1000);
+  SoX3DScriptEngine::registerEngine("test:", ".x3dtest", TestEngine::make, NULL);
+  std::string & log = TestEngine::log;
+  const auto add = [&](const std::string & text) { log += (log.empty() ? "" : " ") + text; };
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(TestEngine::failures.empty(), TestEngine::failures);
+    check(log == text, what + ": \"" + log + "\" instead of \"" + text + "\"");
+    log.clear();
+  };
+  std::map<std::string, TestEngine::Function> & functions = TestEngine::functions;
+  functions["log"] = [&](TestEngine & engine, const std::string & name, const SoField * value, double time) {
+    std::string text = name;
+    if (value) {
+      SbString string;
+      const_cast<SoField *>(value)->get(string);
+      text += std::string("(") + string.getString() + "," + std::to_string(int(time)) + ")";
+    }
+    add(text);
+  };
+
+  // The order of the calls.
+  const std::string fields = "inputOnly SFInt32 a inputOutput SFFloat b 1.5 initializeOnly SFVec3f c 1 2 3 outputOnly SFInt32 d ";
+  {
+    User user("DEF S Script { " + fields + "url [ \"none:\" \"test:missing\" \" test:log\" ] }");
+    SoX3DScript * script = user.get<SoX3DScript>("S");
+    check(script->getNumUserFields() == 4 && !strcmp(script->getUserField(1)->type, "SFFloat"), "fields");
+    check(static_cast<SoSFVec3f *>(script->getField("c"))->getValue() == SbVec3f(1, 2, 3), "initial value");
+    check(static_cast<SoSFInt32 *>(script->getField("d"))->getValue() == 0, "output without a value");
+    expect("", "not started yet");
+    processSensors();
+    expect("initialize", "started");
+    check(script->isRunning(), "isRunning");
+    static_cast<SoSFInt32 *>(script->getField("a"))->setValue(7);
+    const std::string now = std::to_string(int(SbTime::getTimeOfDay().getValue()));
+    check(log.compare(0, 4 + now.length() - 1, "a(7," + now.substr(0, now.length() - 1)) == 0, "event: " + log);
+    check(log.find("eventsProcessed") != std::string::npos, "eventsProcessed: " + log);
+    log.clear();
+    script->url.setValue("test:other");
+    functions["other"] = functions["log"];
+    processSensors();
+    expect("shutdown initialize", "another URL");
+  }
+  expect("shutdown", "destroyed");
+  check(TestEngine::num == 0, "engines are deleted");
+  {
+    // An event is earlier than the sensors with a delay.
+    User user("DEF S Script { " + fields + "url \"test:log\" }");
+    static_cast<SoSFFloat *>(user.get<SoX3DScript>("S")->getField("b"))->setValue(2);
+    check(log.compare(0, 13, "initialize b(") == 0, "initialize before the first event: " + log);
+    log.clear();
+    processSensors();
+    expect("", "not again");
+  }
+  log.clear();
+
+  // Several events with the same time, and what the script sends.
+  functions["sum"] = [&](TestEngine & engine, const std::string & name, const SoField * value, double) {
+    add(name);
+    if (name == "a" || name == "b") {
+      const int sum = static_cast<const SoSFInt32 *>(engine.field("sum").getValue())->getValue();
+      engine.set<SoSFInt32>("sum", sum + static_cast<const SoSFInt32 *>(value)->getValue());
+      // What has been set can be read, and only the last value is sent.
+      check(static_cast<const SoSFInt32 *>(engine.field("sum").getValue())->getValue() > sum, "value which is not sent yet");
+      engine.set<SoSFInt32>("early", 1);
+      engine.set<SoSFInt32>("early", 2);
+    }
+    if (name == "eventsProcessed") {
+      engine.set<SoSFInt32>("out", static_cast<const SoSFInt32 *>(engine.field("sum").getValue())->getValue());
+      engine.set<SoSFInt32>("early", 3); // this has sent an event already
+    }
+  };
+  {
+    User user("DEF I IntegerTrigger { integerKey 3 } DEF J IntegerTrigger { integerKey 4 } DEF B BooleanFilter { } "
+              "DEF S Script { inputOnly SFInt32 a inputOnly SFInt32 b initializeOnly SFInt32 sum 10 outputOnly SFInt32 out "
+              "outputOnly SFInt32 early url \"test:sum\" } DEF W Switch { } "
+              "ROUTE B.inputTrue TO I.set_boolean ROUTE B.inputTrue TO J.set_boolean "
+              "ROUTE I.triggerValue TO S.a ROUTE J.triggerValue TO S.b ROUTE S.out TO W.whichChoice");
+    processSensors();
+    Events events;
+    Recorder<SoSFInt32> r1(events, *static_cast<SoSFInt32 *>(user.get<SoX3DScript>("S")->getField("early")), "early");
+    Recorder<SoSFInt32> r2(events, *static_cast<SoSFInt32 *>(user.get<SoX3DScript>("S")->getField("out")), "out");
+    log.clear();
+    user.get<SoX3DBooleanFilter>("B")->set_boolean = TRUE;
+    expect("a b eventsProcessed", "one cascade");
+    check(events.text == "early=2 out=17", "outputs: " + events.text);
+    check(user.get<SoX3DSwitch>("W")->whichChoice.getValue() == 17, "route from the script");
+  }
+  log.clear();
+
+  // An inputOutput field which the script sets itself does not cause an event for it,
+  // and loops end.
+  functions["loop"] = [&](TestEngine & engine, const std::string & name, const SoField * value, double) {
+    if (name != "x") return;
+    add("x" + std::to_string(int(static_cast<const SoSFFloat *>(value)->getValue())));
+    engine.set<SoSFFloat>("x", static_cast<const SoSFFloat *>(value)->getValue() + 1);
+  };
+  {
+    User user("DEF S Script { inputOutput SFFloat x 0 url \"test:loop\" } DEF T Script { inputOutput SFFloat x 0 url \"test:loop\" } "
+              "ROUTE S.x TO T.x ROUTE T.x TO S.x");
+    processSensors();
+    static_cast<SoSFFloat *>(user.get<SoX3DScript>("S")->getField("x"))->setValue(1);
+    check(log.length() < 20 && log.compare(0, 5, "x1 x2") == 0, "loop: " + log);
+  }
+  log.clear();
+
+  // Other nodes, and the names in a scene.
+  functions["nodes"] = [&](TestEngine & engine, const std::string & name, const SoField *, double) {
+    const SoX3DExecutionContext context = engine.script->getExecutionContext();
+    if (name == "initialize") {
+      check(context.isValid() && !context.isPrototype() && context.getNamedNode("S") == engine.script, "context");
+      SoNode * node = static_cast<const SoSFNode *>(engine.field("n").getValue())->getValue();
+      check(node && context.getNodeTypeName(node) == "Transform", "node of the script");
+      SoSFVec3f value;
+      value.setValue(1, 2, 3);
+      check(context.getField(node, "set_translation").setValue(value), "direct output");
+      check(static_cast<SoX3DTransform *>(node)->translation.getValue() == SbVec3f(0, 0, 0), "is sent later");
+      SoNode * box = context.createNode("Box");
+      check(box != NULL, "createNode");
+      box->ref();
+      SoSFVec3f size;
+      size.setValue(4, 5, 6);
+      check(context.getField(box, "size").setValue(size), "size");
+      box->unref();
+      check(context.createNode("Foo") == NULL && context.createNode("ComposedShader") == NULL, "types which can not be made");
+      const SoX3DRoute route = context.addRoute(node, "translation", node, "scale");
+      check(route.isValid() && context.getNumRoutes() == 2, "addRoute");
+      SbString problem;
+      check(!context.addRoute(node, "translation", node, "foo", &problem).isValid() &&
+            strstr(problem.getString(), "no field \"foo\""), "wrong route");
+    }
+    else if (name == "off") {
+      check(context.deleteRoute(context.getRoute(1)) && context.getNumRoutes() == 1, "deleteRoute");
+      // This destroys the script while it is running.
+      check(context.getScene() != NULL, "scene");
+      context.getScene()->removeChild(engine.script);
+      context.getScene()->setNamedNode("S", NULL);
+    }
+    else add(name);
+  };
+  {
+    User user("DEF T Transform { } DEF S Script { inputOnly SFBool off initializeOnly SFNode n USE T "
+              "directOutput TRUE url \"test:nodes\" } DEF B BooleanFilter { } ROUTE B.inputTrue TO S.off");
+    processSensors();
+    SoX3DTransform * transform = user.get<SoX3DTransform>("T");
+    check(transform->translation.getValue() == SbVec3f(1, 2, 3) && transform->scale.getValue() == SbVec3f(1, 2, 3),
+          "route the script has added");
+    user.get<SoX3DBooleanFilter>("B")->set_boolean = TRUE;
+    // It exists until all events with this time have been processed.
+    expect("eventsProcessed shutdown", "script which removes itself");
+    transform->translation.setValue(5, 5, 5);
+    check(transform->scale.getValue() == SbVec3f(1, 2, 3), "deleted route");
+  }
+  check(TestEngine::num == 0, "engines are deleted");
+
+  // Each instance of a prototype has a script, which sees the nodes in it. The first
+  // node is not the instance from there.
+  functions["instance"] = [&](TestEngine & engine, const std::string & name, const SoField *, double) {
+    if (name != "initialize") return;
+    const SoX3DExecutionContext context = engine.script->getExecutionContext();
+    check(context.isPrototype() && context.getNamedNode("T") && !context.getNamedNode("OUTER"), "names in a prototype");
+    SoNode * node = static_cast<const SoSFNode *>(engine.field("n").getValue())->getValue();
+    check(node == context.getNamedNode("T") && context.getNodeTypeName(node) == "Transform", "inside of an instance");
+    add(static_cast<const SoSFString *>(engine.field("s").getValue())->getValue().getString());
+    SoSFVec3f value;
+    value.setValue(9, 9, 9);
+    check(context.getField(node, "scale").setValue(value), "field of a node in the instance");
+    SoNode * inner = context.createProto("Inner");
+    check(inner && context.getNodeTypeName(inner) == "Inner" && inner->isOfType(SoX3DGroup::getClassTypeId()), "createProto");
+    inner->ref();
+    inner->unref();
+  };
+  const std::string prototype = "PROTO P [ initializeOnly SFString label \"x\" inputOutput SFVec3f move 1 1 1 ] { "
+    "PROTO Inner [ ] { Group { } } DEF T Transform { translation IS move } "
+    "DEF S Script { initializeOnly SFString s IS label initializeOnly SFNode n USE T url \"test:instance\" } } ";
+  {
+    User user(prototype + "DEF OUTER P { label \"one\" } DEF Q P { label \"two\" move 2 2 2 }");
+    processSensors();
+    check(log == "one two" || log == "two one", "instances: " + log);
+    log.clear();
+    const SoX3DExecutionContext context = user.scene->getExecutionContext();
+    SoNode * node = context.getNamedNode("Q");
+    check(node && context.getNodeTypeName(node) == "P" && context.getNumFields(node) == 2, "outside of an instance");
+    check(!context.getField(node, "scale").isValid() && context.getField(node, "move").isReadable(), "fields of an instance");
+    check(static_cast<const SoSFVec3f *>(context.getField(node, "move").getValue())->getValue() == SbVec3f(2, 2, 2), "value");
+    SoSFVec3f value;
+    value.setValue(7, 7, 7);
+    check(context.getField(node, "move").setValue(value), "set");
+    check(static_cast<SoX3DTransform *>(node)->translation.getValue() == SbVec3f(7, 7, 7) &&
+          static_cast<SoX3DTransform *>(node)->scale.getValue() == SbVec3f(9, 9, 9), "set in the instance");
+
+    // A copy has its own scripts.
+    SoX3DScene * copy = static_cast<SoX3DScene *>(user.scene->copy());
+    copy->ref();
+    processSensors();
+    check(log == "one two" || log == "two one", "copied instances: " + log + TestEngine::failures);
+    log.clear();
+    check(TestEngine::num == 4, "engines of the copy");
+    const SoX3DExecutionContext other = copy->getExecutionContext();
+    check(other.getNamedNode("Q") && other.getNamedNode("Q") != node &&
+          other.getNodeTypeName(other.getNamedNode("Q")) == "P", "names of the copy");
+    copy->unref();
+  }
+  check(TestEngine::num == 0, "engines of instances are deleted");
+
+  // A node which is moved to another scene, whose own one is destroyed.
+  functions["moved"] = [&](TestEngine & engine, const std::string & name, const SoField *, double) {
+    if (name == "a") add(engine.script->getExecutionContext().getScene()->getProfile().getString());
+    if (name == "shutdown") add(name);
+  };
+  {
+    User user("DEF T Transform { }");
+    SoX3DScene * other = readClassic("DEF G Group { children DEF S Script { inputOnly SFBool a url \"test:moved\" } }");
+    processSensors();
+    other->setProfile("Core");
+    SoNode * group = other->getNamedNode("G");
+    SoField * field = other->getNamedNode("S")->getField("a");
+    user.get<SoX3DTransform>("T")->addChild(group);
+    static_cast<SoSFBool *>(field)->setValue(TRUE);
+    other->unref();
+    expect("Core", "script in two scenes");
+    static_cast<SoSFBool *>(field)->setValue(TRUE);
+    expect("Interchange", "script of the other scene");
+  }
+  expect("shutdown", "moved script is destroyed");
+
+  // Nodes which contain the script, or itself.
+  functions["self"] = [&](TestEngine & engine, const std::string & name, const SoField *, double) {
+    if (name == "initialize") {
+      check(static_cast<const SoSFNode *>(engine.field("me").getValue())->getValue() == engine.script, "itself");
+      check(static_cast<const SoMFNode *>(engine.field("parents").getValue())->getNum() == 1, "node it is in");
+    }
+    add(name);
+  };
+  const char * self[] = {
+    "DEF G Group { children DEF S Script { initializeOnly SFNode me USE S inputOutput MFNode parents [ USE G ] url \"test:self\" } }",
+    "<Group DEF='G'><Script DEF='S'><field name='me' type='SFNode' accessType='initializeOnly'><Script USE='S'/></field>"
+    "<field name='parents' type='MFNode' accessType='inputOutput'><Group USE='G'/></field><![CDATA[\n test:self]]></Script></Group>"
+  };
+  for (int i = 0; i < 2; i++) {
+    Messages messages;
+    SoX3DScene * scene = i ? readXml(self[i]) : readClassic(self[i]);
+    check(scene && messages.warnings.empty(), "script with itself: " + messages.warnings);
+    SoNode * group = scene->getNamedNode("G");
+    processSensors();
+    group->touch();
+    int destroyed = 0;
+    SoNodeSensor sensor;
+    sensor.setDeleteCallback([](void * closure, SoSensor *) { ++*static_cast<int *>(closure); }, &destroyed);
+    sensor.attach(group);
+    scene->unref();
+    check(destroyed == 1, "nodes in a loop are destroyed");
+    expect("initialize shutdown", "script with itself");
+  }
+
+  // Every frame.
+  functions["prepare"] = [&](TestEngine &, const std::string & name, const SoField *, double time) {
+    if (name == "prepareEvents") add(std::to_string(int(time)));
+  };
+  {
+    User user("DEF S Script { url \"test:prepare\" }");
+    processSensors();
+    setTime(1001);
+    setTime(1002);
+    expect("1001 1002", "prepareEvents");
+  }
+
+  // Files, and what is wrong.
+  writeSound("x3dscript.x3dtest", "?");
+  functions["file"] = functions["log"];
+  {
+    User user("DEF S Script { url \"x3dscript.x3dtest?a=1\" }");
+    processSensors();
+    expect("initialize", "file");
+  }
+  remove("x3dscript.x3dtest");
+  log.clear();
+  {
+    Messages messages;
+    User user("Script { url \"perl: print\" } Script { url \"test:none\" }");
+    processSensors();
+    check(messages.warnings.find("There is no script engine for \"perl: print\"") != std::string::npos &&
+          messages.warnings.find("The script \"test:none\" could not be run") != std::string::npos, "warnings: " + messages.warnings);
+  }
+  {
+    // Without a scene.
+    SoX3DScript * script = new SoX3DScript;
+    script->ref();
+    check(script->addField(SoX3DTypeInfo::INPUT_ONLY, "SFBool", "a") != NULL, "addField");
+    check(!script->addField(SoX3DTypeInfo::INPUT_ONLY, "SFBool", "a") && !script->addField(SoX3DTypeInfo::INPUT_ONLY, "SFFoo", "b") &&
+          !script->addField(SoX3DTypeInfo::INPUT_ONLY, "SFBool", "url"), "fields which are not added");
+    script->url.setValue("test:log");
+    processSensors();
+    static_cast<SoSFBool *>(script->getField("a"))->setValue(TRUE);
+    check(log.compare(0, 18, "initialize a(TRUE,") == 0, "script without a scene: " + log);
+    script->unref();
+  }
+  check(TestEngine::num == 0, "engines are deleted at the end");
+  check(TestEngine::failures.empty(), TestEngine::failures);
+}
+
+// Shows several scenes one after another.
+void testBrowser()
+{
+  setTime(1000);
+  std::vector<SoX3DBrowser::Event> events;
+  std::string printed;
+  SoX3DBrowser browser;
+  browser.addBrowserListener([](SoX3DBrowser *, SoX3DBrowser::Event event, void * closure) {
+    static_cast<std::vector<SoX3DBrowser::Event> *>(closure)->push_back(event);
+  }, &events);
+  browser.setPrintCallBack([](const SbString & text, void * closure) {
+    *static_cast<std::string *>(closure) += text.getString();
+  }, &printed);
+  check(browser.getCurrentScene() == NULL && browser.getSceneGraph()->getNumChildren() == 1, "no scene");
+  SoX3DScene * scene = SoX3DBrowser::createX3DFromString("DEF A Viewpoint { position 1 0 0 } DEF B Viewpoint { position 2 0 0 } "
+                                                         "DEF C Viewpoint { position 3 0 0 } DEF T Transform { }");
+  check(scene != NULL, "createX3DFromString");
+  scene->ref();
+  browser.replaceWorld(scene);
+  check(browser.getCurrentScene() == scene && events.size() == 1 && events[0] == SoX3DBrowser::INITIALIZED, "replaceWorld");
+  check(SoX3DBrowser::find(scene) == &browser, "find");
+  processSensors();
+  const auto bound = [&]() {
+    processSensors();
+    const SoX3DExecutionContext context = browser.getCurrentScene()->getExecutionContext();
+    return std::string(context.getNodeName(browser.getCurrentScene()->getBoundViewpoint()).getString());
+  };
+  check(bound() == "A", "first viewpoint: " + bound());
+  browser.nextViewpoint();
+  check(bound() == "B", "nextViewpoint");
+  browser.lastViewpoint();
+  check(bound() == "C", "lastViewpoint");
+  browser.nextViewpoint();
+  check(bound() == "A", "nextViewpoint at the end");
+  browser.previousViewpoint();
+  check(bound() == "C", "previousViewpoint at the start");
+  browser.firstViewpoint();
+  check(bound() == "A", "firstViewpoint");
+  check(browser.changeViewpoint("B") && bound() == "B" && !browser.changeViewpoint("T") && !browser.changeViewpoint("X"), "changeViewpoint");
+
+  // All which is set has the same time.
+  const SoX3DExecutionContext context = scene->getExecutionContext();
+  SoX3DTransform * transform = static_cast<SoX3DTransform *>(context.getNamedNode("T"));
+  SoSFVec3f value;
+  value.setValue(1, 2, 3);
+  browser.beginUpdate();
+  check(context.getField(transform, "translation").setValue(value), "setValue");
+  check(transform->translation.getValue() == SbVec3f(0, 0, 0) &&
+        static_cast<const SoSFVec3f *>(context.getField(transform, "translation").getValue())->getValue() == SbVec3f(1, 2, 3), "beginUpdate");
+  browser.endUpdate();
+  check(transform->translation.getValue() == SbVec3f(1, 2, 3), "endUpdate");
+  browser.endUpdate(); // has no effect
+
+  // Files.
+  Messages messages;
+  SoMFString url;
+  url.set1Value(0, "x3dmissing.x3dv");
+  url.set1Value(1, "x3dbrowser.x3dv#W");
+  events.clear();
+  check(!browser.loadURL(url, SoMFString()) && events.size() == 2 && events[0] == SoX3DBrowser::URL_ERROR, "missing file");
+  writeSound("x3dbrowser.x3dv", "#X3D V3.3 utf8\nPROFILE Immersive\nDEF V Viewpoint { } DEF W Viewpoint { }");
+  events.clear();
+  check(browser.loadURL(url, SoMFString()), "loadURL");
+  remove("x3dbrowser.x3dv");
+  check(browser.getCurrentScene() != scene && bound() == "W", "scene and viewpoint from loadURL");
+  check(events.size() == 3 && events[1] == SoX3DBrowser::SHUTDOWN && events[2] == SoX3DBrowser::INITIALIZED, "events of loadURL");
+  url.setNum(1);
+  url.set1Value(0, "#V");
+  check(browser.loadURL(url, SoMFString()) && bound() == "V", "only a viewpoint");
+  browser.setLoadURLCallBack([](SoX3DBrowser *, const SoMFString & urls, const SoMFString & parameters, void * closure) -> SbBool {
+    *static_cast<std::string *>(closure) = std::string(urls[0].getString()) + parameters[0].getString();
+    return TRUE;
+  }, &printed);
+  SoMFString parameter;
+  parameter.setValue("target=x");
+  check(browser.loadURL(url, parameter) && printed == "#Vtarget=x", "setLoadURLCallBack");
+
+  // What is supported.
+  check(SoX3DBrowser::isProfileSupported("Interactive") && !SoX3DBrowser::isProfileSupported("Full"), "isProfileSupported");
+  check(SoX3DBrowser::getComponentLevel("Grouping") >= 2 && SoX3DBrowser::getComponentLevel("Foo") == 0, "getComponentLevel");
+  check(!strcmp(SoX3DBrowser::getName().getString(), "Coin") && SoX3DBrowser::getVersion().getLength() > 0, "name");
+  SoX3DScene * empty = SoX3DBrowser::createScene("Core");
+  browser.replaceWorld(empty);
+  check(browser.getCurrentScene() == empty && !strcmp(empty->getProfile().getString(), "Core"), "createScene");
+  browser.replaceWorld(NULL);
+  check(browser.getCurrentScene() == NULL, "no scene again");
+  scene->unref();
+}
+
+#ifdef HAVE_X3D_SCRIPTING
+// All which failed in the scripts, as those do not depend on each other.
+std::string scriptfailures;
+
+// Runs a function of a script, which can use check() and the names in the scene.
+void runScript(const std::string & what, const std::string & code, const std::string & scene = "", const std::string & fields = "",
+               const std::string & after = "", const std::string & warning = "")
+{
+  Messages messages;
+  std::string printed;
+  SoX3DBrowser browser;
+  browser.setPrintCallBack([](const SbString & text, void * closure) {
+    *static_cast<std::string *>(closure) += text.getString();
+  }, &printed);
+  std::string escaped;
+  for (size_t i = 0; i < code.length(); i++) {
+    if (code[i] == '"' || code[i] == '\\') escaped += '\\';
+    escaped += code[i];
+  }
+  const std::string text = "#X3D V3.3 utf8\nPROFILE Immersive\nMETA \"title\" \"test\"\n" + scene + " DEF SCRIPT Script { directOutput TRUE " + fields +
+    " url \"ecmascript:"
+    "function check(ok, what) { if (!ok) print('failed: ' + what + '; '); }"
+    "function equal(a, b, what) { if (String(a) !== String(b)) print('failed: ' + what + ' ' + a + ' instead of ' + b + '; '); }"
+    "function near(a, b, what) { [...b].forEach((x, i) => { if (!(Math.abs(a[i] - x) < 1e-5)) print('failed: ' + what + ' ' + a + '; '); }); }"
+    "function fails(call, what) { try { call(); } catch (e) { return; } print('failed: no error ' + what + '; '); }"
+    "function node(name) { return Browser.currentScene.getNamedNode(name); }\n" + escaped + "\" } " + after;
+  SoX3DScene * made = readText(text);
+  check(made != NULL, what + " is not read: " + messages.errors);
+  browser.replaceWorld(made);
+  made->unref();
+  processSensors();
+  for (int i = 1; i <= 2; i++) {
+    setTime(1000 + i);
+    processSensors();
+  }
+  browser.replaceWorld(NULL);
+  if (printed != "ok") scriptfailures += what + ": " + printed + "\n";
+  if (warning.empty() ? !messages.warnings.empty() : messages.warnings.find(warning) == std::string::npos) {
+    scriptfailures += what + ": warnings: " + messages.warnings + "\n";
+  }
+}
+
+void testEcmaScript()
+{
+  SoDB::setRealTimeInterval(SbTime::zero());
+  setTime(1000);
+  check(SoX3DScriptEngine::isSupported("ecmascript:") && SoX3DBrowser::isProfileSupported("Immersive") &&
+        SoX3DBrowser::getComponentLevel("Scripting") == 1, "scripting is supported");
+
+  runScript("vectors", R"JS(
+function initialize() {
+  const a = new SFVec3f(1, 2, 3), b = new SFVec3f(4, 5, 6);
+  equal(a.add(b), '5 7 9', 'add'); equal(b.subtract(a), '3 3 3', 'subtract');
+  equal(a.multiply(2), '2 4 6', 'multiply'); equal(a.multiple(2), '2 4 6', 'multiple'); equal(a.divide(2), '0.5 1 1.5', 'divide');
+  equal(a.dot(b), 32, 'dot'); equal(a.cross(b), '-3 6 -3', 'cross'); equal(a.negate(), '-1 -2 -3', 'negate');
+  equal(new SFVec3d(3, 4, 0).length(), 5, 'length'); near(new SFVec3f(3, 4, 0).normalize(), [0.6, 0.8, 0], 'normalize');
+  equal(new SFVec3f(0, 0, 0).normalize(), '0 0 0', 'normalize zero');
+  a.x = 7; a[1] = 8; equal(a, '7 8 3', 'set'); equal(a.z + a[0], 10, 'get');
+  equal(new SFVec2f(), '0 0', 'default'); equal(new SFVec2d(0.1, 1e-7), '0.1 1e-7', 'double'); equal(new SFVec4f(1, 2, 3, 4).w, 4, 'w');
+  check(a.equals(new SFVec3f(7, 8, 3)) && !a.equals(b) && !a.equals(null), 'equals'); check(a instanceof SFVec3f, 'instanceof');
+  equal([...a].length, 3, 'iterator'); fails(() => a.add(1), 'type'); fails(() => { a.x = 'foo'; }, 'number');
+  equal(a.getType() === X3DConstants.SFVec3f, true, 'getType');
+  const c = new SFColor(0.1, 0.5, 0.9); equal(c, '0.1 0.5 0.9', 'color');
+  c.setHSV(...[0, 1, 1]); equal(c, '1 0 0', 'red'); c.setHSV(1 / 3, 1, 0.5); near(c, [0, 0.5, 0], 'green'); c.setHSV(0.75, 0.5, 1);
+  near(c, [0.75, 0.5, 1], 'violet'); near(c.getHSV(), [0.75, 0.5, 1], 'getHSV'); equal(new SFColor(0.2, 0.2, 0.2).getHSV()[1], 0, 'gray');
+  equal(new SFColorRGBA(1, 0, 0, 0.5).a, 0.5, 'alpha');
+  print('ok');
+})JS");
+
+  runScript("rotations", R"JS(
+function initialize() {
+  equal(new SFRotation(), '0 1 0 0', 'default'); equal(new SFRotation(new SFVec3f(1, 0, 0), 2), '1 0 0 2', 'axis');
+  const z = new SFRotation(0, 0, 1, Math.PI / 2), x = new SFRotation(1, 0, 0, Math.PI / 2);
+  near(z.multiVec(new SFVec3f(1, 0, 0)), [0, 1, 0], 'multiVec');
+  near(new SFRotation(new SFVec3f(1, 0, 0), new SFVec3f(0, 5, 0)), [0, 0, 1, Math.PI / 2], 'between');
+  near(new SFRotation(new SFVec3f(1, 0, 0), new SFVec3f(-1, 0, 0)).multiVec(new SFVec3f(1, 0, 0)), [-1, 0, 0], 'opposite');
+  near(z.multiply(x).multiVec(new SFVec3f(1, 0, 0)), [0, 0, 1], 'multiply');
+  near(z.inverse().multiVec(new SFVec3f(0, 1, 0)), [1, 0, 0], 'inverse');
+  near(z.slerp(new SFRotation(0, 0, 1, 0), 0.5), [0, 0, 1, Math.PI / 4], 'slerp');
+  equal(z.slerp(x, 1), x, 'slerp end'); equal(z.slerp(x, 0), z, 'slerp start');
+  z.setAxis(new SFVec3f(0, 1, 0)); near(z, [0, 1, 0, Math.PI / 2], 'setAxis'); equal(z.getAxis(), '0 1 0', 'getAxis');
+  // the same as in a scene
+  const t = node('T'); t.rotation = z.multiply(x);
+  near(t.rotation, z.multiply(x), 'rotation of a node');
+  print('ok');
+})JS", "DEF T Transform { }");
+
+  runScript("matrices", R"JS(
+function initialize() {
+  const m = new X3DMatrix4(); equal(m, '1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1', 'identity');
+  m.setTransform(new SFVec3f(1, 2, 3), new SFRotation(0, 0, 1, Math.PI / 2), new SFVec3f(2, 3, 4));
+  near([m[3][0], m[3][1], m[3][2]], [1, 2, 3], 'translation'); near([+m[0], m[12], m[13]], [0, 1, 2], 'one index');
+  near(m.multVecMatrix(new SFVec3f(1, 0, 0)), [1, 4, 3], 'multVecMatrix');
+  near(m.inverse().multVecMatrix(m.multVecMatrix(new SFVec3f(5, 6, 7))), [5, 6, 7], 'inverse');
+  near(m.transpose().multMatrixVec(new SFVec3f(1, 0, 0)), [1, 4, 3], 'transpose');
+  const t = new SFVec3f(), r = new SFRotation(), s = new SFVec3f(); m.getTransform(t, r, s);
+  near(t, [1, 2, 3], 'getTransform t'); near(r, [0, 0, 1, Math.PI / 2], 'getTransform r'); near(s, [2, 3, 4], 'getTransform s');
+  m.getTransform(null, r);
+  const move = new X3DMatrix4(); move.setTransform(new SFVec3f(1, 0, 0));
+  near(move.multLeft(m).multVecMatrix(new SFVec3f(1, 0, 0)), [2, 4, 3], 'multLeft');
+  near(move.multRight(m).multVecMatrix(new SFVec3f(1, 0, 0)), [1, 6, 3], 'multRight');
+  m[1][2] = 9; m[15] = 2; equal(m[6] + m[3][3], 11, 'set'); fails(() => new X3DMatrix4(0).inverse().foo(), 'function');
+  fails(() => new X3DMatrix3(1, 0, 0, 1, 0, 0).inverse(), 'singular');
+  const n = new X3DMatrix3(); n.setTransform(new SFVec2f(1, 2), Math.PI / 2, new SFVec2f(2, 2));
+  near(n.multVecMatrix(new SFVec2f(1, 0)), [1, 4], 'matrix3'); const angle = new SFVec3f(); n.getTransform(null, angle); near(angle, [0, 0, Math.PI / 2], 'angle');
+  matrix[2][0] = 5; equal(matrix, '1 0 0 0 1 0 5 0 1', 'field'); matrices[1] = new X3DMatrix4(); equal(matrices.length, 2, 'list');
+  print('ok');
+})JS", "", "initializeOnly SFMatrix3f matrix 1 0 0 0 1 0 0 0 1 initializeOnly MFMatrix4d matrices [ ]");
+
+  runScript("lists", R"JS(
+function initialize() {
+  const a = new MFFloat(1, 2, 3); a[5] = 0.5; equal(a.length, 6, 'length'); equal(a, '[ 1, 2, 3, 0, 0, 0.5 ]', 'toString');
+  a.length = 2; equal(a, '[ 1, 2 ]', 'shorter'); equal(a[7], undefined, 'missing'); check(!(7 in a) && 1 in a, 'in');
+  equal(new MFVec3f([new SFVec3f(1, 2, 3), new SFVec3f()])[1], '0 0 0', 'array');
+  const s = new MFString('a"b', 'c'); s.push('d'); equal(s, '[ "a\\"b", "c", "d" ]', 'strings'); equal(s.indexOf('d'), 2, 'indexOf');
+  equal(s.map((x) => x + x)[1], 'cc', 'map'); let text = ''; for (const x of s) text += x; equal(text, 'a"bcd', 'for of');
+  let keys = ''; for (const i in a) keys += i; equal(keys, '01', 'for in');
+  // values are references
+  points[1].x = 9; equal(points, '[ 1 2 3, 9 5 6 ]', 'element'); const p = points; p[2] = new SFVec3f(7, 7, 7); equal(points.length, 3, 'reference');
+  const copy = new MFVec3f(...points); copy[0].x = 100; equal(points[0].x, 1, 'copy');
+  points = [new SFVec3f(1, 1, 1)]; equal(p.length, 1, 'assigned'); points[2] = [4, 4, 4]; equal(points, '[ 1 1 1, 0 0 0, 4 4 4 ]', 'gap');
+  points.reverse(); equal(points[0], '4 4 4', 'reverse'); vec.y = 5; equal(vec, '0 5 0', 'part'); vec = new SFVec3f(1, 2, 3); equal(vec.z, 3, 'whole');
+  image = new SFImage(2, 1, 3, new MFInt32(0xff0000, 0x00ff00)); equal(image, '2 1 3 0xff0000 0xff00', 'image');
+  image.array[1] = 0xff; equal(image.array[1], 255, 'pixel'); equal(image.comp + image.width + image.height, 6, 'size');
+  flags = [true, 0]; equal(flags, '[ TRUE, FALSE ]', 'bool'); number = 2.7; equal(number, 2, 'int'); time = 12.5; equal(time, 12.5, 'time');
+  fails(() => { points[0] = 5; }, 'element type'); fails(() => { points[1e9] = vec; }, 'too long'); fails(() => { points.length = -1; }, 'length');
+  fails(() => { image = new SFImage(1e6, 1, 1); }, 'image size');
+  print('ok');
+})JS", "", "initializeOnly MFVec3f points [ 1 2 3, 4 5 6 ] initializeOnly SFVec3f vec 0 0 0 initializeOnly SFImage image 0 0 0 "
+     "initializeOnly MFBool flags [ ] initializeOnly SFInt32 number 0 initializeOnly SFTime time 0");
+
+  runScript("events", R"JS(
+let log = '';
+function initialize() { log += 'init '; }
+function set_speed(value, time) { log += 'speed ' + value + ' ' + (time > 1000) + ' '; check(this === Browser.currentScene.getNamedNode('SCRIPT'), 'this'); }
+function on(value, time) { log += 'on ' + value + ' '; out = 3; out = 4; equal(out, 4, 'own output'); out_changed = 5; speed = speed + 1; }
+function go() { node('B').set_boolean = true; node('S').set_fraction = 0.5; }
+function eventsProcessed() { log += 'done '; }
+function count(value) { log += 'count ' + value + ' '; }
+let started = false;
+function prepareEvents(time) { if (!started) { started = true; go(); } }
+function shutdown() { equal(log, 'init on true count 5 speed 2 true done ', 'log'); equal(speed, 3, 'speed'); print('ok'); }
+)JS", "DEF B BooleanFilter { } DEF S ScalarInterpolator { key [ 0 1 ] keyValue [ 1 3 ] }",
+    "inputOutput SFFloat speed 0 inputOnly SFBool on inputOnly SFInt32 count outputOnly SFInt32 out",
+    "ROUTE B.inputTrue TO SCRIPT.on ROUTE S.value_changed TO SCRIPT.set_speed ROUTE SCRIPT.out TO SCRIPT.count");
+
+  runScript("scene", R"JS(
+function initialize() {
+  const scene = Browser.currentScene, t = scene.getNamedNode('T');
+  equal(scene.specificationVersion, '3.3', 'version'); equal(scene.encoding, 'VRML', 'encoding'); equal(scene.profile.name, 'Immersive', 'profile');
+  equal(scene.getMetaData('title'), 'test', 'meta'); scene.setMetaData('a', 'b'); equal(scene.getMetaData().length, 2, 'all meta');
+  scene.setMetaData('a', null); equal(scene.getMetaData('a'), null, 'removed meta');
+  check(t === scene.getNamedNode('T') && t === n && t.equals(n), 'same node'); equal(t.getNodeName(), 'Transform', 'getNodeName');
+  check(t.getNodeType().includes(X3DConstants.X3DGroupingNode) && !t.getNodeType().includes(X3DConstants.X3DLightNode), 'getNodeType');
+  const def = t.getFieldDefinitions().find((x) => x.name === 'translation');
+  check(def.accessType === X3DConstants.inputOutput && def.dataType === X3DConstants.SFVec3f, 'getFieldDefinitions');
+  t.translation.x = 5; t.scale = new SFVec3f(2, 2, 2); equal(t.translation, '5 0 0', 'part of a field'); equal(t.foo, undefined, 'missing field');
+  fails(() => { t.foo = 1; }, 'missing field'); fails(() => { t.scale = 1; }, 'type of a field'); fails(() => scene.getNamedNode('X'), 'missing node');
+  const box = scene.createNode('Box'), shape = scene.createNode('Shape'); box.size = [1, 2, 3]; shape.geometry = box;
+  t.children[0] = shape; t.children.push(scene.createNode('Group')); equal(t.children.length, 2, 'children'); check(t.children[0].geometry === box, 'child');
+  equal(shape.geometry.size.y, 2, 'size'); shape.geometry = null; equal(shape.geometry, null, 'no node'); fails(() => scene.createNode('Foo'), 'type');
+  t.addChildren = new MFNode(scene.createNode('Inline'));
+  const r = scene.addRoute(t, 'translation_changed', t, 'set_center'); equal(scene.routes.length, 1, 'routes');
+  check(r.sourceNode === t && r.destinationField === 'set_center', 'route'); fails(() => scene.addRoute(t, 'translation', t, 'visible'), 'wrong route');
+  scene.deleteRoute(r); equal(scene.routes.length, 0, 'deleteRoute'); fails(() => scene.deleteRoute(r), 'deleted route');
+  scene.updateNamedNode('NEW', box); check(node('NEW') === box, 'updateNamedNode'); scene.removeNamedNode('NEW'); fails(() => node('NEW'), 'removed name');
+  scene.updateExportedNode('E', box); check(scene.getExportedNode('E') === box, 'exported');
+  equal(scene.rootNodes.length, 2, 'rootNodes'); scene.addRootNode(shape); check(scene.rootNodes[2] === shape, 'addRootNode');
+  scene.rootNodes.length = 2; equal(scene.rootNodes.length, 2, 'shorter rootNodes'); n = null; equal(n, null, 'NULL');
+  const name = Browser.name, parts = Browser.supportedComponents; equal(name, 'Coin', 'name'); check(parts.some((x) => x.name === 'Grouping' && x.level >= 2), 'components');
+  equal(Browser.getProfile('Immersive').name, 'Immersive', 'getProfile'); fails(() => Browser.getProfile('X'), 'profile');
+  Browser.description = 'text'; equal(Browser.description, 'text', 'description'); equal(typeof Browser.currentSpeed, 'number', 'speed');
+}
+function prepareEvents() { if (!this.done) { equal(node('T').children.length, 3, 'addChildren'); equal(node('T').center, '0 0 0', 'no route'); this.done = 1; } }
+let count = 0; function eventsProcessed() { } function shutdown() { print('ok'); }
+)JS", "DEF T Transform { }", "initializeOnly SFNode n USE T inputOnly SFBool x initializeOnly SFInt32 done 0");
+
+  const std::string prototypes = "PROTO P [ inputOutput SFFloat a 3 inputOnly SFBool b ] { Transform { rotation 0 0 1 0 } } "
+    "EXTERNPROTO E [ ] [ \"x3dnone.x3dv#E\" ] DEF I P { a 4 } ";
+  runScript("prototypes", R"JS(
+function initialize() {
+  const scene = Browser.currentScene, i = node('I');
+  equal(i.getNodeName(), 'P', 'name'); equal(i.a, 4, 'field'); i.a = 5; equal(i.a, 5, 'set'); equal(i.rotation, undefined, 'inside');
+  check(i.getNodeType().includes(X3DConstants.X3DProtoInstance), 'type'); equal(i.getFieldDefinitions().length, 2, 'fields');
+  equal(scene.protos.length + scene.externprotos.length, 2, 'declarations'); const p = scene.getProtoDeclaration('P');
+  equal(p.name + p.fields.length + p.fields[0].name + p.isExternProto, 'P2afalse', 'declaration');
+  const made = p.newInstance(), other = scene.createProto('P'); equal(made.a + other.a, 6, 'instances'); check(made !== other, 'different');
+  scene.updateProtoDeclaration('Q', p); equal(scene.createProto('Q').getNodeName(), 'Q', 'another name'); scene.removeProtoDeclaration('Q');
+  fails(() => scene.createProto('Q'), 'removed'); const e = scene.getExternProtoDeclaration('E');
+  equal(e.urls[0], 'x3dnone.x3dv#E', 'urls'); equal(e.loadState, X3DConstants.NOT_STARTED_STATE, 'loadState');
+  e.loadNow(); equal(e.loadState, X3DConstants.FAILED_STATE, 'failed');
+  print('ok');
+})JS", prototypes, "", "", "The prototype E could not be found");
+
+  runScript("writing", R"JS(
+function initialize() {
+  const first = node('T'), text = first.toVRMLString(), scene = Browser.createX3DFromString(text), t = scene.rootNodes[0];
+  equal(t.toVRMLString(), text, 'the same again'); equal(t.translation, '1 2 0.1', 'value'); equal(t.children.length, 3, 'children');
+  check(t.children[0].appearance === t.children[1].appearance, 'USE'); equal(t.children[2].geometry.string, '[ "a\\"b", "<c>" ]', 'strings');
+  check(!text.includes('scale') && text.includes('DEF T Transform'), 'defaults');
+  const xml = first.toXMLString(), start = '<X3D version="3.3" profile="Immersive"><Scene>', other = Browser.createX3DFromString(start + xml + '</Scene></X3D>');
+  equal(other.rootNodes[0].toVRMLString(), text, 'XML'); equal(other.encoding, 'XML', 'encoding');
+  print('ok');
+})JS", "DEF T Transform { translation 1 2 0.1 children [ Shape { appearance DEF A Appearance { material Material { diffuseColor 1 0.2 0 } } "
+       "geometry IndexedFaceSet { solid FALSE coordIndex [ 0 1 2 -1 ] coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] } } } "
+       "Shape { appearance USE A geometry Sphere { radius 2 } } Shape { geometry Text { string [ \"a\\\"b\" \"<c>\" ] } } ] }");
+
+  runScript("callbacks", R"JS(
+let log = '';
+function initialize() {
+  const t = node('T'); const call = (value, time) => { log += 'field ' + value + ' ' + (time > 0) + ' '; };
+  t.translation.addFieldCallback(call); t.translation = new SFVec3f(1, 0, 0);
+  t.scale.addFieldCallback(call); t.scale.removeFieldCallback(call); t.scale = new SFVec3f(2, 2, 2);
+  Browser.addBrowserListener('listener'); Browser.createX3DFromURL(new MFString('x3dnone.x3dv'), 'loaded', { loaded(scene) { log += 'loaded ' + scene + ' '; } });
+  Promise.resolve(1).then(() => { log += 'promise '; });
+}
+function listener(event) {
+  if (event === X3DConstants.URL_ERROR) log += 'error ';
+  if (event === X3DConstants.SHUTDOWN_EVENT) { equal(log, 'promise field 1 0 0 true error loaded null ', 'log'); print('ok'); }
+}
+)JS", "DEF T Transform { }", "", "", "x3dnone.x3dv");
+
+  runScript("another world", R"JS(
+function initialize() {
+  const scene = Browser.createScene(Browser.getProfile('Interactive'), Browser.getComponent('Grouping', 2));
+  scene.rootNodes = [scene.createNode('Group')]; equal(scene.components[0].name, 'Grouping', 'component'); equal(scene.encoding, 'SCRIPTED', 'encoding');
+  const next = Browser.createX3DFromString('Script { url [ "ecmascript: function initialize() { print(\\"ok\\"); }" ] }');
+  Browser.replaceWorld(scene); Browser.replaceWorld(next); print('');
+}
+)JS");
+
+  // What is wrong in a script does not stop others or the application.
+  runScript("syntax", "function (", "Script { url \"ecmascript: function initialize() { print('ok'); }\" }", "", "", "SyntaxError");
+  runScript("exception", "function initialize() { print('ok'); undefined.foo; }", "", "", "", "TypeError");
+  runScript("no loadURL", "function initialize() { fails(() => Browser.loadURL(new MFString('x3dnone.x3dv'), null), 'file'); print('ok'); }",
+            "", "", "", "x3dnone.x3dv");
+  const SoX3DDB::Limits limits = SoX3DDB::getLimits();
+  SoX3DDB::Limits small = limits;
+  small.scripttime = 0.2;
+  small.scriptmemory = 8 << 20;
+  SoX3DDB::setLimits(small);
+  runScript("endless loop", "function initialize() { print('ok'); try { for (;;) { } } catch (e) { } finally { print('not'); } } function prepareEvents() { print('no'); }",
+            "", "", "", "has been stopped");
+  runScript("recursion", "function f() { return f() + 1; } function initialize() { print('ok'); f(); }", "", "", "", "RangeError");
+  runScript("memory", "function initialize() { print('ok'); const all = []; for (;;) all.push(new Array(1000).fill(1)); }", "", "", "", "memory");
+  SoX3DDB::setLimits(limits);
+
+  // Files.
+  writeSound("x3dscript.js", "\xef\xbb\xbf" "function initialize() { print('ok'); }");
+  {
+    std::string printed;
+    SoX3DBrowser browser;
+    browser.setPrintCallBack([](const SbString & text, void * closure) {
+      *static_cast<std::string *>(closure) += text.getString();
+    }, &printed);
+    browser.replaceWorld(SoX3DBrowser::createX3DFromString("Script { url [ \"x3dmissing.js\" \"x3dscript.js\" ] }"));
+    processSensors();
+    check(printed == "ok", "script in a file: " + printed);
+  }
+  check(scriptfailures.empty(), scriptfailures);
+  remove("x3dscript.js");
+}
+#endif // HAVE_X3D_SCRIPTING
+
+// A movie of 5 seconds with one pixel, whose red is 10 times the frame.
+int numdecoders;
+class TestDecoder : public SoX3DMovieDecoder {
+public:
+  TestDecoder(void) : frame(-1) { numdecoders++; }
+  ~TestDecoder() { numdecoders--; }
+  double getDuration(void) override { return 5.0; }
+  SbBool getFrame(const double time, SbImage & image) override {
+    const int number = std::min(int(time * 4), 19);
+    if (number == this->frame) return FALSE;
+    this->frame = number;
+    const unsigned char color[] = { static_cast<unsigned char>(number * 10), 0, 255 };
+    image.setValue(SbVec2s(1, 1), 3, color);
+    return TRUE;
+  }
+  SbBool getAudio(SoX3DAudioData & audio) override {
+    const std::vector<int16_t> samples(500);
+    audio.setValue(1, 100, 500, &samples[0]);
+    return TRUE;
+  }
+private:
+  int frame;
+};
+
+SoX3DMovieDecoder * makeDecoder(const SbString & filename, void *)
+{
+  return strstr(filename.getString(), "x3dtest.mpg") ? new TestDecoder : NULL;
+}
+
+void testMovie()
+{
+  writeSound("x3dtest.mpg", "?");
+  SoDB::setRealTimeInterval(SbTime::zero());
+  setTime(1000);
+  const auto frame = [](SoX3DMovieTexture * movie) {
+    SbVec2s size;
+    int nc;
+    const unsigned char * data = movie->getImage().getValue(size, nc);
+    return data && nc == 3 ? data[0] / 10 : -1;
+  };
+  {
+    Messages messages;
+    User user("Shape { appearance Appearance { texture MovieTexture { url \"x3dtest.mpg\" } } }");
+    processSensors();
+    check(messages.warnings.find("Could not read the file \"x3dtest.mpg\"") != std::string::npos, "no decoder: " + messages.warnings);
+  }
+  SoX3DMovieTexture::setDecoderCallBack(makeDecoder, NULL);
+  {
+    User user("Shape { appearance Appearance { texture DEF M MovieTexture { url \"x3dtest.mpg\" } } geometry Box { } }"
+              " Sound { source USE M }");
+    SoX3DMovieTexture * movie = user.get<SoX3DMovieTexture>("M");
+    Events events;
+    Recorder<SoSFTime> r1(events, movie->duration_changed, "duration");
+    Recorder<SoSFBool> r2(events, movie->isActive, "active");
+    processSensors();
+    check(events.text == "duration=5" && frame(movie) == 0, "first frame: " + events.text);
+    check(movie->getAudio().getNumFrames() == 500, "sound of the movie");
+    movie->startTime = SbTime(1001.0);
+    setTime(1002.1);
+    check(frame(movie) == 4 && movie->isActive.getValue(), "playing");
+    movie->speed = 3; // is ignored
+    check(movie->speed.getValue() == 1, "speed can not be changed while active");
+
+    SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+    renderer.setComponents(SoOffscreenRenderer::RGB);
+    SoSeparator * root = new SoSeparator;
+    root->ref();
+    SoOrthographicCamera * camera = new SoOrthographicCamera;
+    camera->position.setValue(0, 0, 5);
+    camera->height = 1;
+    root->addChild(camera);
+    root->addChild(user.scene);
+    const SbBool rendered = renderer.render(root);
+    if (rendered) {
+      const SbVec3f before = pixel(renderer, 50, 50);
+      setTime(1005);
+      check(renderer.render(root), "render");
+      const SbVec3f after = pixel(renderer, 50, 50);
+      check(before[2] > 0.9f && std::fabs(before[0] - 40 / 255.0f) < 0.02f &&
+            std::fabs(after[0] - 160 / 255.0f) < 0.02f, "rendered frames: " + eventText(before) + " " + eventText(after));
+    }
+    root->unref();
+    setTime(1007);
+    check(!movie->isActive.getValue() && frame(movie) == 19, "the last frame stays");
+
+    // Backwards.
+    movie->speed = -2;
+    movie->startTime = SbTime(1010.0);
+    setTime(1011);
+    check(frame(movie) == 12, "backwards: " + std::to_string(frame(movie)));
+    setTime(1013);
+    check(!movie->isActive.getValue() && frame(movie) == 0, "backwards to the first frame");
+    movie->speed = 0;
+    movie->startTime = SbTime(1014.0);
+    setTime(1015);
+    check(!movie->isActive.getValue() && frame(movie) == 0, "speed 0");
+    movie->url.setValue("");
+    processSensors();
+    check(movie->getDuration() == -1 && numdecoders <= 1, "no file");
+  }
+  {
+    User user("Shape { appearance Appearance { texture DEF M MovieTexture { speed -1 url \"x3dtest.mpg\" } } }");
+    processSensors();
+    check(frame(user.get<SoX3DMovieTexture>("M")) == 19, "starts with the last frame if it is backwards");
+  }
+  check(numdecoders == 0, "decoders are deleted");
+  SoX3DMovieTexture::setDecoderCallBack(NULL, NULL);
+  remove("x3dtest.mpg");
+}
+
 } // namespace
 
 int main(int argc, char ** argv)
@@ -5096,7 +6130,12 @@ int main(int argc, char ** argv)
     { "scene", testScene }, { "prototypes", testPrototypes }, { "externalfiles", testExternalFiles },
     { "extrusion", testExtrusion }, { "geometry2d", testGeometry2D }, { "text", testText },
     { "lod", testLOD }, { "billboard", testBillboard }, { "collision", testCollisions },
-    { "fog", testFog }, { "lineproperties", testLineProperties }, { "loadsensor", testLoadSensor } };
+    { "fog", testFog }, { "lineproperties", testLineProperties }, { "loadsensor", testLoadSensor },
+    { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser },
+#ifdef HAVE_X3D_SCRIPTING
+  { "ecmascript", testEcmaScript },
+#endif // HAVE_X3D_SCRIPTING
+};
 
   SoDB::init();
   SoInteraction::init();

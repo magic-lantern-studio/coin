@@ -47,9 +47,11 @@
 #include <Inventor/SoType.h>
 #include <Inventor/X3Dnodes/SoX3DInline.h>
 #include <Inventor/X3Dnodes/SoX3DScene.h>
+#include <Inventor/X3Dnodes/SoX3DScript.h>
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/errors/SoReadError.h>
 #include <Inventor/fields/SoMFNode.h>
+#include <Inventor/fields/SoMFString.h>
 #include <Inventor/fields/SoMField.h>
 #include <Inventor/fields/SoSFNode.h>
 
@@ -84,6 +86,9 @@ SoX3DSceneBuilder::SoX3DSceneBuilder(const std::string & name, const SoX3DDB::Li
   this->context.directories = SoX3DUrl::getInputDirectories();
   if (!this->filename.empty()) this->context.files.push_back(this->filename);
   if (!this->context.numfiles) this->context.numfiles = std::make_shared<int>(0);
+  this->root.scene = this->scene->getContext();
+  this->root.scene->url = this->filename;
+  this->root.scene->readcontext = this->context;
 
   if (this->library) {
     Recording recording;
@@ -91,9 +96,19 @@ SoX3DSceneBuilder::SoX3DSceneBuilder(const std::string & name, const SoX3DDB::Li
     this->recordings.push_back(recording);
   }
   else {
-    this->ownlibrary.reset(new SoX3DLibrary);
+    this->ownlibrary = this->root.scene->library;
     this->library = this->ownlibrary.get();
   }
+}
+
+SoX3DSceneBuilder::SoX3DSceneBuilder(const std::shared_ptr<SoX3DContext> & destination)
+  : filename(destination->getTop()->url), context(destination->getTop()->readcontext), limits(SoX3DDB::getLimits()),
+    scene(destination->getScene()), scope(&this->root), depth(0), ownlibrary(destination->getTop()->library),
+    library(ownlibrary.get()), size(0.0), failed(FALSE), instances(0.0), anglescale(1.0), numwarnings(0)
+{
+  this->scene->ref();
+  this->root.scene = destination;
+  if (!this->context.numfiles) this->context.numfiles = std::make_shared<int>(0);
 }
 
 SoX3DSceneBuilder::~SoX3DSceneBuilder()
@@ -233,6 +248,12 @@ SoX3DSceneBuilder::addMeta(const std::string & name, const std::string & content
   this->scene->addMeta(name.c_str(), content.c_str());
 }
 
+void
+SoX3DSceneBuilder::setEncoding(const char * encoding)
+{
+  this->root.scene->encoding = encoding;
+}
+
 static SbBool
 is_node_field(const FieldInfo * field)
 {
@@ -301,14 +322,7 @@ SoX3DSceneBuilder::addInterfaceField(const int line, const SoX3DTypeInfo::Access
     this->warning(line, "The prototype %s has more than one field \"%s\". The first one is used.",
                   prototype->name.c_str(), name.c_str());
   }
-  std::unique_ptr<SoX3DPrototype::Field> field(new SoX3DPrototype::Field);
-  field->name = name;
-  field->type = type;
-  const FieldInfo info = {
-    field->name.c_str(), field->type.c_str(), access, 0, NULL, NULL, NULL, FALSE, NULL, FALSE
-  };
-  field->info = info;
-  prototype->fields.push_back(std::move(field));
+  prototype->fields.push_back(std::make_shared<SoX3DPrototype::Field>(name, type, access));
   return &prototype->fields.back()->info;
 }
 
@@ -346,6 +360,7 @@ void
 SoX3DSceneBuilder::endPrototype(const int line)
 {
   const PrototypePtr prototype = this->recordings.back().prototype;
+  prototype->prototypes = this->recordings.back().prototypes;
   this->recordings.pop_back();
   SbBool empty = TRUE;
   for (size_t i = 0; i < prototype->body.size(); i++) {
@@ -468,7 +483,12 @@ SoX3DSceneBuilder::getType(const int line, const PrototypePtr & prototype)
 const FieldInfo *
 SoX3DSceneBuilder::findField(const OpenNode & node, const std::string & name)
 {
-  if (!node.prototype) return node.info->findField(name.c_str());
+  if (!node.prototype) {
+    for (size_t i = 0; i < node.fields.size(); i++) {
+      if (node.fields[i]->name == name) return &node.fields[i]->info;
+    }
+    return node.info->findField(name.c_str());
+  }
   const SoX3DPrototype::Field * field = node.prototype->findField(name);
   return field ? &field->info : NULL;
 }
@@ -483,20 +503,14 @@ const FieldInfo *
 SoX3DSceneBuilder::findField(const std::string & name) const
 {
   if (this->recordings.empty()) return findField(this->scope->open.back(), name);
-  OpenNode node;
-  node.info = this->recordings.back().open.back().first;
-  node.prototype = this->recordings.back().open.back().second;
-  return findField(node, name);
+  return findField(this->recordings.back().open.back(), name);
 }
 
 std::string
 SoX3DSceneBuilder::getNodeType(void) const
 {
   if (this->recordings.empty()) return getType(this->scope->open.back());
-  OpenNode node;
-  node.info = this->recordings.back().open.back().first;
-  node.prototype = this->recordings.back().open.back().second;
-  return getType(node);
+  return getType(this->recordings.back().open.back());
 }
 
 SbBool
@@ -515,7 +529,10 @@ SoX3DSceneBuilder::beginNode(const int line, const std::string & type, const SbB
   if (SoX3DCommand * command = this->record(SoX3DCommand::BEGIN, line)) {
     command->info = info;
     command->prototype = prototype;
-    this->recordings.back().open.push_back(std::make_pair(info, prototype));
+    OpenNode node;
+    node.info = info;
+    node.prototype = prototype;
+    this->recordings.back().open.push_back(node);
   }
   else this->begin(line, info, prototype);
   return TRUE;
@@ -541,8 +558,53 @@ SoX3DSceneBuilder::begin(const int line, const NodeInfo * info, const PrototypeP
     node.node = static_cast<SoNode *>(nodetype.createInstance());
     node.node->ref();
     this->nodes.push_back(node.node);
+    if (node.node->isOfType(SoX3DScript::getClassTypeId())) {
+      this->scene->addScript(static_cast<SoX3DScript *>(node.node), this->scope->scene);
+      this->scope->hasscripts = TRUE;
+    }
   }
   this->scope->open.push_back(node);
+}
+
+const FieldInfo *
+SoX3DSceneBuilder::addField(const int line, const SoX3DTypeInfo::AccessType access,
+                            const std::string & type, const std::string & name)
+{
+  if (find_field_class(type).isBad()) return NULL;
+  // It has no name if it can not be used, but its value still has to be read.
+  const SbBool used = this->findField(name) == NULL;
+  const std::shared_ptr<const SoX3DDeclaration> field = std::make_shared<SoX3DDeclaration>(used ? name : "", type, access);
+  if (!used) {
+    this->warning(line, "%s already has a field \"%s\". The first one is used.", this->getNodeType().c_str(), name.c_str());
+  }
+  if (SoX3DCommand * command = this->record(SoX3DCommand::FIELD, line)) {
+    command->field = field;
+    this->recordings.back().open.back().fields.push_back(field);
+  }
+  else this->declare(field);
+  return &field->info;
+}
+
+void
+SoX3DSceneBuilder::declare(const std::shared_ptr<const SoX3DDeclaration> & field)
+{
+  OpenNode & node = this->scope->open.back();
+  node.fields.push_back(field);
+  if (node.node && node.node->isOfType(SoX3DScript::getClassTypeId()) && !field->name.empty()) {
+    (void) static_cast<SoX3DScript *>(node.node)->addField(field->info.access, field->info.type, field->info.name);
+  }
+}
+
+void
+SoX3DSceneBuilder::setURLs(const std::vector<std::string> & urls)
+{
+  const std::shared_ptr<SoMFString> value(new SoMFString);
+  for (size_t i = 0; i < urls.size(); i++) value->set1Value(int(i), urls[i].c_str());
+  if (SoX3DCommand * command = this->record(SoX3DCommand::VALUE, 0)) {
+    command->names[0] = "url";
+    command->value = value;
+  }
+  else this->setValue(this->findField("url"), value);
 }
 
 void
@@ -644,8 +706,14 @@ SoX3DSceneBuilder::useNode(const int line, const std::string & name, const std::
   const std::vector<OpenNode> & open = this->scope->open;
   for (size_t i = 0; i < open.size(); i++) {
     if (open[i].name == name) {
-      // It is allowed in a script, which is not supported.
-      if (!open[i].node && !open[i].prototype) return;
+      // A script can have itself or a node it is in.
+      if (open[i].node && open.back().node && open.back().node->isOfType(SoX3DScript::getClassTypeId())) {
+        SoX3DNodeRef node = open[i];
+        node.instances = 0.0;
+        this->addNode(line, node, field);
+        return;
+      }
+      if (!open[i].node && !open[i].prototype) return; // it is not supported
       this->warning(line, "The node \"%s\" can not be used inside itself.", name.c_str());
       return;
     }
@@ -699,7 +767,7 @@ SoX3DSceneBuilder::addNode(const int line, const SoX3DNodeRef & node, const std:
   const FieldInfo * field = NULL;
   if (!fieldname.empty() || parent.prototype) {
     field = findField(parent, fieldname);
-    if (!field && !parent.node && !parent.prototype) return; // it can be one which is declared in a script
+    if (!field && !parent.node && !parent.prototype) return; // it is not supported
     if (!field || !is_node_field(field) || !can_be_set(field)) {
       this->warning(line, "%s has no field \"%s\" for nodes.", type.c_str(), fieldname.c_str());
       return;
@@ -832,7 +900,7 @@ SoX3DSceneBuilder::addIS(const int line, const std::string & fieldname, const st
   };
   const SoX3DTypeInfo::AccessType access = outer->info.access;
   const FieldInfo * field = so_x3d_find_event(fieldname, access == SoX3DTypeInfo::OUTPUT_ONLY, find);
-  if (!field && !node.node && !node.prototype) return; // it can be one which is declared in a script
+  if (!field && !node.node && !node.prototype) return; // it is not supported
   if (!field) {
     this->warning(line, "%s has no field \"%s\".", getType(node).c_str(), fieldname.c_str());
     return;
@@ -905,6 +973,9 @@ SoX3DSceneBuilder::replay(const Commands & commands)
     case SoX3DCommand::BEGIN:
       this->begin(command.line, command.info, command.prototype);
       break;
+    case SoX3DCommand::FIELD:
+      this->declare(command.field);
+      break;
     case SoX3DCommand::DEFINE:
       this->define(command.line, command.names[0]);
       break;
@@ -959,9 +1030,13 @@ SoX3DSceneBuilder::instantiate(const int line, const OpenNode & instance, SoX3DN
   inner.links.reset(new SoX3DInterface);
   for (size_t i = 0; i < prototype->fields.size(); i++) {
     const SoX3DPrototype::Field * field = prototype->fields[i].get();
-    const SoX3DInterface::Field description = { field->type, field->info.access, std::vector<SoX3DInterface::Target>() };
-    inner.links->fields.insert(std::make_pair(field->name, description));
+    inner.links->addField(field->name, field->type, field->info.access);
   }
+  inner.links->name = instance.prototype->name;
+  inner.links->top = this->root.scene->getTop();
+  inner.scene.reset(new SoX3DContext);
+  inner.scene->parent = this->scope->scene;
+  inner.scene->instance = inner.links.get();
 
   Scope * outer = this->scope;
   this->scope = &inner;
@@ -974,12 +1049,29 @@ SoX3DSceneBuilder::instantiate(const int line, const OpenNode & instance, SoX3DN
   this->scope = outer;
   if (!ok) return FALSE;
 
+  for (size_t i = 0; i < prototype->fields.size(); i++) {
+    const SoX3DPrototype::Field * field = prototype->fields[i].get();
+    if (field->info.access == SoX3DTypeInfo::INPUT_ONLY || field->info.access == SoX3DTypeInfo::OUTPUT_ONLY ||
+        is_node_field(&field->info)) continue;
+    const std::map<std::string, FieldPtr>::const_iterator value = instance.values.find(field->name);
+    if (value != instance.values.end() && value->second) inner.links->setValue(field->name, *value->second);
+    else if (field->value) inner.links->setValue(field->name, *field->value);
+  }
+
   if (!inner.roots.empty()) result = inner.roots[0];
   // The others are not seen, but still get and send events.
   for (size_t i = 1; i < inner.roots.size(); i++) {
     if (inner.roots[i].node) this->scene->keepNode(inner.roots[i].node);
   }
   result.links = inner.links;
+  if (result.node) SoX3DInterface::add(result.node, inner.links);
+  // This is only needed for scripts.
+  if (inner.hasscripts) {
+    std::map<std::string, SoX3DNodeRef>::const_iterator it;
+    for (it = inner.names.begin(); it != inner.names.end(); ++it) inner.scene->setName(it->first, it->second);
+    inner.scene->routes = inner.connected;
+    inner.scene->prototypes = prototype->prototypes;
+  }
   return TRUE;
 }
 
@@ -1031,6 +1123,10 @@ SoX3DSceneBuilder::connect(const Route & route)
   }
   const std::string problem = SoX3DNodeRef::connect(imported.ends[0].node, route.fromfield, imported.ends[1].node, route.tofield);
   if (!problem.empty()) this->post(route.line, "ROUTE: " + problem);
+  else if (imported.ends[0].node.node && imported.ends[1].node.node) {
+    this->scope->connected.push_back(std::make_shared<SoX3DContext::Route>(imported.ends[0].node, route.fromfield,
+                                                                           imported.ends[1].node, route.tofield));
+  }
 }
 
 void
@@ -1074,8 +1170,15 @@ SoX3DSceneBuilder::finish(void)
 
   std::map<std::string, SoX3DNodeRef>::const_iterator it;
   for (it = this->root.names.begin(); it != this->root.names.end(); ++it) {
-    if (it->second.node) this->scene->setNamedNode(it->first.c_str(), it->second.node);
+    if (it->second.node) this->scene->setNamedNode(it->first, it->second);
   }
+  for (import = this->imports.begin(); import != this->imports.end(); ++import) {
+    it = this->root.names.find(import->second.inlinename);
+    if (it == this->root.names.end() || !it->second.node || !it->second.node->isOfType(SoX3DInline::getClassTypeId())) continue;
+    this->root.scene->setImport(import->first, it->second.node, import->second.exported);
+  }
+  this->root.scene->routes = this->root.connected;
+  this->root.scene->prototypes = this->prototypes;
   for (size_t i = 0; i < this->exports.size(); i++) {
     const std::string & name = this->exports[i].second.first;
     it = this->root.names.find(name);
@@ -1085,16 +1188,68 @@ SoX3DSceneBuilder::finish(void)
     }
     else this->warning(this->exports[i].first, "EXPORT: There is no node with the name \"%s\".", name.c_str());
   }
-  // All other files are read now, so that the scene is complete.
-  for (size_t i = 0; i < this->nodes.size(); i++) {
-    if (this->nodes[i]->isOfType(SoX3DInline::getClassTypeId())) static_cast<SoX3DInline *>(this->nodes[i])->update();
-  }
+  this->finishNodes();
   this->scene->connectImports();
 
   SoX3DScene * result = this->scene;
   this->scene = NULL;
   result->unrefNoDelete();
   return result;
+}
+
+void
+SoX3DSceneBuilder::finishNodes(void)
+{
+  // All other files are read now, so that the scene is complete.
+  for (size_t i = 0; i < this->nodes.size(); i++) {
+    if (this->nodes[i]->isOfType(SoX3DInline::getClassTypeId())) static_cast<SoX3DInline *>(this->nodes[i])->update();
+  }
+  for (size_t i = 0; i < this->nodes.size(); i++) {
+    if (this->nodes[i]->isOfType(SoX3DScript::getClassTypeId())) static_cast<SoX3DScript *>(this->nodes[i])->activate();
+  }
+}
+
+// *************************************************************************
+// Adding to a scene
+
+// Returns a node which is used after this object has been destroyed.
+SoNode *
+SoX3DSceneBuilder::release(SoNode * node)
+{
+  if (!node) return NULL;
+  node->ref();
+  for (size_t i = 0; i < this->nodes.size(); i++) this->nodes[i]->unref();
+  this->nodes.clear();
+  node->unrefNoDelete();
+  return node;
+}
+
+SoNode *
+SoX3DSceneBuilder::createNode(const std::string & type)
+{
+  const NodeInfo * info = SoX3DTypeInfo::find(type.c_str());
+  if (!info || find_class(info).isBad()) return NULL;
+  this->begin(0, info, PrototypePtr());
+  // A script is not active before it has its fields.
+  return this->release(this->root.open.back().node);
+}
+
+SoNode *
+SoX3DSceneBuilder::createInstance(const PrototypePtr & prototype)
+{
+  this->begin(0, NULL, prototype);
+  const OpenNode node = this->root.open.back();
+  this->root.open.clear();
+  SoX3DNodeRef result;
+  if (!this->instantiate(0, node, result) || !this->checkLimits(0)) return NULL;
+  this->finishNodes();
+  return this->release(result.node);
+}
+
+SbBool
+SoX3DSceneBuilder::loadPrototype(const PrototypePtr & prototype)
+{
+  return this->resolve(0, prototype) != nullptr;
 }
 
 #endif // HAVE_X3D

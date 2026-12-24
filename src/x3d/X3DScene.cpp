@@ -63,7 +63,9 @@
 #include <Inventor/X3Dnodes/SoX3DScene.h>
 
 #include <cmath>
+#include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -84,7 +86,9 @@
 #include <Inventor/X3Dnodes/SoX3DLineGeometryNode.h>
 #include <Inventor/X3Dnodes/SoX3DNavigationInfo.h>
 #include <Inventor/X3Dnodes/SoX3DPointingDeviceSensorNode.h>
+#include <Inventor/X3Dnodes/SoX3DScript.h>
 #include <Inventor/X3Dnodes/SoX3DSelectorNode.h>
+#include <Inventor/X3Dnodes/SoX3DSound.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>
 #include <Inventor/SoPickedPoint.h>
@@ -109,6 +113,7 @@
 #include "x3d/SoX3DBindingStackP.h"
 #include "x3d/SoX3DChildListP.h"
 #include "x3d/SoX3DCollisionActionP.h"
+#include "x3d/SoX3DContextP.h"
 #include "x3d/SoX3DEventsP.h"
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DNodeRefP.h"
@@ -132,6 +137,9 @@ public:
       camera(NULL), lastviewpoint(NULL), haspointing(FALSE), hasposition(FALSE), hasview(FALSE), numinstances(0)
   {
     this->view.hasprevious = FALSE;
+    this->context.reset(new SoX3DContext);
+    this->context->scene = scene;
+    this->context->library.reset(new SoX3DLibrary);
   }
 
   static void syncCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor)) {
@@ -164,7 +172,11 @@ public:
   std::vector<Component> components;
   std::vector<Meta> meta;
   std::vector<Unit> units;
+  std::shared_ptr<SoX3DContext> context;
   std::map<std::string, SoNode *> names; // these have a reference
+  std::set<SoX3DScript *> scripts;       // but these remove themselves
+  std::vector<std::shared_ptr<SoX3DContext> > contexts; // of scenes which do not exist any more
+  SoX3DScene * moveScripts(void);
   std::vector<SoNode *> kept; // nodes of prototypes which are not in the scene, also with a reference
   std::map<std::string, SoX3DNodeRef> exports; // and these
   std::vector<SoX3DImportRoute> importroutes; // and these
@@ -196,6 +208,8 @@ public:
   typedef std::map<SoX3DEnvironmentalSensorNode *, std::vector<Chain> > EnvironmentalSensors;
   EnvironmentalSensors environmental;
   std::map<SoX3DCollision *, std::vector<Chain> > collisions;
+  std::set<SoX3DSound *> sounds; // these have a reference
+  std::set<SoX3DSound *> foundsounds;
   SbBool hasposition;
   SbVec3f lastviewer; // the position of the previous view
   std::set<SoX3DEnvironmentalSensorNode *> updated; // these have a reference
@@ -251,6 +265,7 @@ SoX3DSceneP::collect(SoNode * node)
   }
   if (node->isOfType(SoX3DPointingDeviceSensorNode::getClassTypeId()) ||
       node->isOfType(SoX3DAnchor::getClassTypeId())) this->haspointing = TRUE;
+  if (node->isOfType(SoX3DSound::getClassTypeId())) this->foundsounds.insert(static_cast<SoX3DSound *>(node));
   if (!node->isOfType(SoGroup::getClassTypeId())) return FALSE;
 
   SbBool several = FALSE;
@@ -294,6 +309,16 @@ SoX3DSceneP::collect(void)
   (void) this->collect(PUBLIC(this));
   this->collectKept(*this);
   this->single.clear();
+
+  // Those which have been removed are not traversed any more, and must stop.
+  std::set<SoX3DSound *>::const_iterator it;
+  for (it = this->foundsounds.begin(); it != this->foundsounds.end(); ++it) (*it)->ref();
+  this->sounds.swap(this->foundsounds);
+  for (it = this->foundsounds.begin(); it != this->foundsounds.end(); ++it) {
+    if (!this->sounds.count(*it)) (*it)->stopPlaying();
+    (*it)->unref();
+  }
+  this->foundsounds.clear();
 }
 
 // Brings what depends on the contents of the scene up to date.
@@ -601,9 +626,47 @@ SoX3DScene::SoX3DScene(void)
 /*!
   Destructor.
 */
+// The nodes can be used in another scene when this one is destroyed. The scripts of
+// those are a part of that then. Returns the scene, or NULL if there is none.
+SoX3DScene *
+SoX3DSceneP::moveScripts(void)
+{
+  SoX3DScene * heir = NULL;
+  std::vector<SoX3DScript *> moved;
+  std::set<SoX3DScript *>::const_iterator it;
+  for (it = this->scripts.begin(); it != this->scripts.end(); ++it) {
+    if (SoX3DContext::findAbove(*it, [&](const SoBase * node) -> SbBool {
+          if (node == PUBLIC(this) || !node->isOfType(SoX3DScene::getClassTypeId())) return FALSE;
+          SoX3DScene * scene = const_cast<SoX3DScene *>(static_cast<const SoX3DScene *>(node));
+          if (!PRIVATE(scene)) return FALSE; // it is also being destroyed
+          if (!heir) heir = scene;
+          return scene == heir;
+        }, PUBLIC(this))) moved.push_back(*it);
+  }
+  if (!heir) return NULL;
+  for (size_t i = 0; i < moved.size(); i++) {
+    this->scripts.erase(moved[i]);
+    PRIVATE(heir)->scripts.insert(moved[i]);
+  }
+  // Those are parts of prototypes.
+  for (size_t i = 0; i < this->kept.size(); i++) heir->keepNode(this->kept[i]);
+  return heir;
+}
+
 SoX3DScene::~SoX3DScene()
 {
   SoX3DSceneP * pimpl = PRIVATE(this);
+  SoX3DScene * heir = pimpl->moveScripts();
+  while (!pimpl->scripts.empty()) {
+    SoX3DScript * script = *pimpl->scripts.begin();
+    pimpl->scripts.erase(pimpl->scripts.begin());
+    script->leaveScene();
+  }
+  pimpl->contexts.push_back(pimpl->context);
+  for (size_t i = 0; i < pimpl->contexts.size(); i++) {
+    pimpl->contexts[i]->scene = heir;
+    if (heir) PRIVATE(heir)->contexts.push_back(pimpl->contexts[i]);
+  }
   PRIVATE(this) = NULL; // for notify()
   if (pimpl->sensor.isScheduled()) pimpl->sensor.unschedule();
   std::map<std::string, SoNode *>::iterator it;
@@ -626,6 +689,11 @@ SoX3DScene::~SoX3DScene()
   for (size_t i = 0; i < pimpl->kept.size(); i++) pimpl->kept[i]->unref();
   std::set<SoX3DEnvironmentalSensorNode *>::iterator node;
   for (node = pimpl->updated.begin(); node != pimpl->updated.end(); ++node) (*node)->unref();
+  std::set<SoX3DSound *>::iterator sound;
+  for (sound = pimpl->sounds.begin(); sound != pimpl->sounds.end(); ++sound) {
+    (*sound)->stopPlaying();
+    (*sound)->unref();
+  }
   delete pimpl;
 }
 
@@ -722,6 +790,31 @@ SoX3DScene::addMeta(const SbString & name, const SbString & content)
 }
 
 /*!
+  Sets the content for the first META statement with the \a name, or adds one.
+*/
+void
+SoX3DScene::setMeta(const SbString & name, const SbString & content)
+{
+  for (size_t i = 0; i < PRIVATE(this)->meta.size(); i++) {
+    if (PRIVATE(this)->meta[i].name != name) continue;
+    PRIVATE(this)->meta[i].content = content;
+    return;
+  }
+  this->addMeta(name, content);
+}
+
+/*!
+  Removes all META statements with the \a name.
+*/
+void
+SoX3DScene::removeMeta(const SbString & name)
+{
+  for (size_t i = PRIVATE(this)->meta.size(); i > 0; i--) {
+    if (PRIVATE(this)->meta[i - 1].name == name) PRIVATE(this)->meta.erase(PRIVATE(this)->meta.begin() + (i - 1));
+  }
+}
+
+/*!
   Returns the number of META statements.
 */
 int
@@ -806,13 +899,83 @@ SoX3DScene::getUnitFactor(int index) const
 void
 SoX3DScene::setNamedNode(const SbName & name, SoNode * node)
 {
-  if (node) node->ref();
-  std::map<std::string, SoNode *>::iterator it = PRIVATE(this)->names.find(name.getString());
-  if (it != PRIVATE(this)->names.end()) {
-    it->second->unref();
-    PRIVATE(this)->names.erase(it);
-  }
-  if (node) PRIVATE(this)->names[name.getString()] = node;
+  this->setNamedNode(name.getString(), SoX3DContext::getRef(node, PRIVATE(this)->context.get()));
+}
+
+void
+SoX3DScene::setNamedNode(const std::string & name, const SoX3DNodeRef & node)
+{
+  if (node.node) node.node->ref();
+  const std::map<std::string, SoNode *>::iterator it = PRIVATE(this)->names.find(name);
+  SoNode * old = it != PRIVATE(this)->names.end() ? it->second : NULL;
+  if (old) PRIVATE(this)->names.erase(it);
+  if (node.node) PRIVATE(this)->names[name] = node.node;
+  PRIVATE(this)->context->setName(name, node);
+  if (old) old->unref();
+}
+
+/*!
+  Returns the names, routes and prototypes of the scene.
+*/
+SoX3DExecutionContext
+SoX3DScene::getExecutionContext(void) const
+{
+  return SoX3DExecutionContext(PRIVATE(this)->context);
+}
+
+const std::shared_ptr<SoX3DContext> &
+SoX3DScene::getContext(void) const
+{
+  return PRIVATE(this)->context;
+}
+
+// The script stops when the scene is destroyed. The context is the one of the scene,
+// or of a prototype in it.
+void
+SoX3DScene::addScript(SoX3DScript * script, const std::shared_ptr<SoX3DContext> & context)
+{
+  script->setContext(context);
+  PRIVATE(this)->scripts.insert(script);
+}
+
+void
+SoX3DScene::removeScript(SoX3DScript * script)
+{
+  PRIVATE(this)->scripts.erase(script);
+}
+
+/*!
+  Returns the node which has been exported with a \a name, or \c NULL if there is none.
+*/
+SoNode *
+SoX3DScene::getExportedNode(const char * name) const
+{
+  const std::map<std::string, SoX3DNodeRef>::const_iterator it = PRIVATE(this)->exports.find(name);
+  return it == PRIVATE(this)->exports.end() ? NULL : it->second.node;
+}
+
+/*!
+  Exports a \a node, so that it can be used in scenes which have this one in an
+  SoX3DInline.
+*/
+void
+SoX3DScene::updateExportedNode(const char * name, SoNode * node)
+{
+  if (node) this->setExport(name, SoX3DContext::getRef(node, PRIVATE(this)->context.get()));
+  else this->removeExportedNode(name);
+}
+
+/*!
+  Removes the name of an exported node.
+*/
+void
+SoX3DScene::removeExportedNode(const char * name)
+{
+  const std::map<std::string, SoX3DNodeRef>::iterator it = PRIVATE(this)->exports.find(name);
+  if (it == PRIVATE(this)->exports.end()) return;
+  SoNode * node = it->second.node;
+  PRIVATE(this)->exports.erase(it);
+  if (node) node->unref();
 }
 
 /*!
@@ -1072,16 +1235,43 @@ SoX3DScene::copyContents(const SoFieldContainer * from, SbBool copyconnections)
     return SoFieldContainer::checkCopy(node) ?
       static_cast<SoNode *>(SoFieldContainer::findCopy(node, copyconnections)) : NULL;
   };
+
+  // The names, routes and prototypes, also of the instances which have scripts.
+  std::map<const SoX3DContext *, std::shared_ptr<SoX3DContext> > contexts;
+  const std::shared_ptr<SoX3DContext> own(new SoX3DContext);
+  own->scene = this;
+  SoX3DInterfaceCopies copies(source->context.get(), own.get(), find);
+  own->copy(*source->context, copies);
+  PRIVATE(this)->context->scene = NULL;
+  PRIVATE(this)->context = own;
+  contexts[source->context.get()] = own;
+  const std::function<std::shared_ptr<SoX3DContext> (const SoX3DContext *)> copycontext =
+    [&](const SoX3DContext * context) -> std::shared_ptr<SoX3DContext> {
+      std::shared_ptr<SoX3DContext> & result = contexts[context];
+      if (result) return result;
+      const std::shared_ptr<SoX3DContext> made(new SoX3DContext);
+      made->copy(*context, copies);
+      result = made;
+      if (context->parent) made->parent = copycontext(context->parent.get());
+      return made;
+    };
+  std::set<SoX3DScript *>::const_iterator script;
+  for (script = source->scripts.begin(); script != source->scripts.end(); ++script) {
+    SoNode * node = find(*script);
+    const std::shared_ptr<SoX3DContext> & context = (*script)->getContext();
+    if (node && context) this->addScript(static_cast<SoX3DScript *>(node), copycontext(context.get()));
+  }
+
   std::map<std::string, SoX3DNodeRef>::const_iterator exported;
   for (exported = source->exports.begin(); exported != source->exports.end(); ++exported) {
-    this->setExport(exported->first, exported->second.copy(find));
+    this->setExport(exported->first, exported->second.copy(copies));
   }
   for (size_t i = 0; i < source->importroutes.size() && copyconnections; i++) {
     SoX3DImportRoute route = source->importroutes[i];
     for (int j = 0; j < 2; j++) {
       SoX3DImportRoute::End & end = route.ends[j];
       if (end.inlinenode) end.inlinenode = static_cast<SoX3DInline *>(find(end.inlinenode));
-      else end.node = end.node.copy(find);
+      else end.node = end.node.copy(copies);
     }
     this->addImportRoute(route);
     // Files are read again for the copy, but it was connected to the original nodes.

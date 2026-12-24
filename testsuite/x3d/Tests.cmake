@@ -4,6 +4,11 @@ target_include_directories(CoinX3DTest PRIVATE
   ${PROJECT_SOURCE_DIR}/include
   ${PROJECT_BINARY_DIR}/include
   ${COIN_TARGET_INCLUDE_DIRECTORIES})
+set(_x3d_scripting)
+if(HAVE_X3D_SCRIPTING)
+  target_compile_definitions(CoinX3DTest PRIVATE HAVE_X3D_SCRIPTING)
+  set(_x3d_scripting ecmascript)
+endif()
 foreach(_x3d_case typeinfo nodes fields group io box material interpolator render
                   shapes transform properties interpolators
                   faceset trianglesets lines shapenode rendershapes
@@ -14,7 +19,8 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   readfields readscene readerrors readfiles scene
                   prototypes externalfiles
                   extrusion geometry2d text lod billboard collision
-                  fog lineproperties loadsensor)
+                  fog lineproperties loadsensor audio movie script browser
+                  ${_x3d_scripting})
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})
   set_tests_properties(X3D_${_x3d_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endforeach()

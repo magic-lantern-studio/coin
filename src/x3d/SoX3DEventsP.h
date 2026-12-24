@@ -41,6 +41,8 @@
 #include <Inventor/fields/SoField.h>
 #include <Inventor/sensors/SoFieldSensor.h>
 
+class SoNode;
+
 // Events which are caused by other events belong to the same cascade, and have
 // the same time. In a cascade, each output can only send one event. This stops
 // loops of routes, see ISO/IEC 19775-1, 4.4.8.
@@ -52,6 +54,20 @@ public:
   // sensors with priority 0, as the end of the cascade is not found otherwise.
   // Returns FALSE if the event must not be sent. The output is normally a field.
   static SbBool canSend(const void * output);
+
+  // The same for fields of other nodes which a script sets. This can be done more
+  // than once, but not without an end.
+  static SbBool canSet(const void * field);
+
+  // Calls the function when all events of the current cascade have been sent. It
+  // can send more. This is done once for each object in a cascade.
+  typedef void EndCB(void * object);
+  static void callAtEnd(EndCB * callback, void * object);
+  static void removeObject(void * object);
+
+  // Prevents that the node is destroyed before the cascade is over. This is for nodes
+  // whose sensors do something which can remove them. Also starts a cascade.
+  static void keep(SoNode * node);
 
   // For sensors which know the time of their events. Does nothing if this is in
   // a cascade already. Has the same requirement as canSend().
@@ -67,6 +83,13 @@ public:
 
   // The time of the current cascade.
   static SbTime getTime(void);
+};
+
+// Unlike others, this sensor ignores changes of the nodes which are in the field.
+class SoX3DFieldSensor : public SoFieldSensor {
+public:
+  SoX3DFieldSensor(SoSensorCB * callback, void * closure) : SoFieldSensor(callback, closure) { }
+  void notify(SoNotList * list) override;
 };
 
 // Calls a function for each event an input field gets.

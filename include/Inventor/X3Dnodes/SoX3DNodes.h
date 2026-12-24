@@ -35,6 +35,7 @@
 
 #include <Inventor/X3Dnodes/SoX3DAnchor.h>
 #include <Inventor/X3Dnodes/SoX3DAppearance.h>
+#include <Inventor/X3Dnodes/SoX3DAudioClip.h>
 #include <Inventor/X3Dnodes/SoX3DBackground.h>
 #include <Inventor/X3Dnodes/SoX3DBackgroundNode.h>
 #include <Inventor/X3Dnodes/SoX3DBillboard.h>
@@ -89,6 +90,7 @@
 #include <Inventor/X3Dnodes/SoX3DMetadataInteger.h>
 #include <Inventor/X3Dnodes/SoX3DMetadataSet.h>
 #include <Inventor/X3Dnodes/SoX3DMetadataString.h>
+#include <Inventor/X3Dnodes/SoX3DMovieTexture.h>
 #include <Inventor/X3Dnodes/SoX3DMultiChannelNode.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTexture.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTextureCoordinate.h>
@@ -109,9 +111,13 @@
 #include <Inventor/X3Dnodes/SoX3DRectangle2D.h>
 #include <Inventor/X3Dnodes/SoX3DScalarInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DScene.h>
+#include <Inventor/X3Dnodes/SoX3DScript.h>
+#include <Inventor/X3Dnodes/SoX3DScriptNode.h>
 #include <Inventor/X3Dnodes/SoX3DSelectorNode.h>
 #include <Inventor/X3Dnodes/SoX3DSequencerNode.h>
 #include <Inventor/X3Dnodes/SoX3DShape.h>
+#include <Inventor/X3Dnodes/SoX3DSound.h>
+#include <Inventor/X3Dnodes/SoX3DSoundSourceNode.h>
 #include <Inventor/X3Dnodes/SoX3DSphere.h>
 #include <Inventor/X3Dnodes/SoX3DSphereSensor.h>
 #include <Inventor/X3Dnodes/SoX3DSpotLight.h>

@@ -72,6 +72,13 @@
   How much can be made from prototypes, as a small file can use them for a scene
   which is very large. This is about the number of nodes, and large values count
   too. The default is one million.
+
+  \var double SoX3DDB::Limits::scripttime
+  After how many seconds a function of a script is stopped, as the application waits
+  for it. The script is not used any more then. The default is 10.
+
+  \var size_t SoX3DDB::Limits::scriptmemory
+  How much memory the objects of a script can use. The default is 256 MB.
 */
 
 #include <Inventor/X3Dnodes/SoX3DDB.h>
@@ -85,7 +92,7 @@
 #include "x3d/SoX3DReadersP.h"
 #include "x3d/SoX3DSceneBuilderP.h"
 
-static SoX3DDB::Limits x3d_limits = { size_t(1) << 30, 500, 1e9, 1e6 };
+static SoX3DDB::Limits x3d_limits = { size_t(1) << 30, 500, 1e9, 1e6, 10.0, size_t(1) << 28 };
 
 /*!
   Sets the limits for files which are read after this.

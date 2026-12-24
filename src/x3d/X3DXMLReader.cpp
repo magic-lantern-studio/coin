@@ -77,6 +77,8 @@ private:
     Element element;
     std::string field; // containerField of a node, or the field it must have
     int line;
+    SbBool hascode;    // it can have text, which is one more URL
+    std::string text, url;
   };
 
   static void XMLCALL startCB(void * closure, const XML_Char * name, const XML_Char ** attributes) {
@@ -84,6 +86,10 @@ private:
   }
   static void XMLCALL endCB(void * closure, const XML_Char * COIN_UNUSED_ARG(name)) {
     static_cast<SoX3DXMLReader *>(closure)->finish();
+  }
+  static void XMLCALL textCB(void * closure, const XML_Char * text, int length) {
+    SoX3DXMLReader * thisp = static_cast<SoX3DXMLReader *>(closure);
+    if (!thisp->open.empty() && thisp->open.back().hascode) thisp->open.back().text.append(text, length);
   }
   static void XMLCALL entityCB(void * closure, const XML_Char * name, int isparameter,
                                const XML_Char * value, int length, const XML_Char * base,
@@ -99,7 +105,9 @@ private:
   void readFields(const char ** attributes);
   Element readFieldValue(const char ** attributes, std::string & field);
   Element readInterfaceField(const char ** attributes, const SbBool value);
-  void readUrls(const char * text);
+  Element readDeclaration(const char ** attributes, std::string & field);
+  const SoX3DTypeInfo::FieldInfo * readFieldElement(const char ** attributes, const SbBool ofnode);
+  void readUrls(const char * text, std::vector<std::string> & result);
   void setField(const SoX3DTypeInfo::FieldInfo * field, const char * text);
   void stop(void);
   int getLine(void) const { return int(XML_GetCurrentLineNumber(this->parser)); }
@@ -117,6 +125,7 @@ SoX3DXMLReader::SoX3DXMLReader(SoX3DSceneBuilder & scenebuilder)
 {
   XML_SetUserData(this->parser, this);
   XML_SetElementHandler(this->parser, startCB, endCB);
+  XML_SetCharacterDataHandler(this->parser, textCB);
   XML_SetEntityDeclHandler(this->parser, entityCB);
 }
 
@@ -173,6 +182,13 @@ get_attribute(const char ** attributes, const char * name)
   return NULL;
 }
 
+// Whether an element is one of the nodes with code in them.
+static SbBool
+can_have_code(const char * name)
+{
+  return strcmp(name, "Script") == 0 || strcmp(name, "ShaderPart") == 0 || strcmp(name, "ShaderProgram") == 0;
+}
+
 void
 SoX3DXMLReader::start(const char * name, const char ** attributes)
 {
@@ -185,7 +201,7 @@ SoX3DXMLReader::start(const char * name, const char ** attributes)
   }
 
   const Element parent = this->open.empty() ? DOCUMENT : this->open.back().element;
-  Open element = { EMPTY, std::string(), line };
+  Open element = { EMPTY, std::string(), line, FALSE, std::string() };
   if (parent == DOCUMENT) {
     if (strcmp(name, "X3D") != 0) {
       this->builder.error(line, "This is not an X3D file, as the first element is \"%s\".", name);
@@ -214,6 +230,10 @@ SoX3DXMLReader::start(const char * name, const char ** attributes)
     // It is clear which field it is for in some elements.
     if (parent == VALUE || parent == DEFAULT) element.field = this->open.back().field;
     element.element = this->startNode(name, attributes, element.field);
+    // The attribute is kept, as the text is after what is in it.
+    element.hascode = element.element == NODE && can_have_code(name);
+    const char * url = element.hascode ? get_attribute(attributes, "url") : NULL;
+    if (url) element.url = url;
   }
   else if (parent == PROTOTYPE && strcmp(name, "ProtoInterface") == 0) element.element = INTERFACE;
   else if (parent == PROTOTYPE && strcmp(name, "ProtoBody") == 0) {
@@ -241,6 +261,12 @@ SoX3DXMLReader::finish(void)
   if (this->failed) return;
   const Open element = this->open.back();
   this->open.pop_back();
+  if (element.hascode && element.text.find_first_not_of(" \t\r\n") != std::string::npos) {
+    std::vector<std::string> list;
+    this->readUrls(element.url.c_str(), list);
+    list.push_back(element.text.substr(element.text.find_first_not_of(" \t\r\n")));
+    this->builder.setURLs(list);
+  }
   if (element.element == NODE && !this->builder.endNode(element.line, element.field)) this->stop();
   else if (element.element == PROTOTYPE) this->builder.endPrototype(element.line);
   else if (element.element == EXTERNAL) this->builder.endExternalPrototype(this->urls);
@@ -320,7 +346,7 @@ SoX3DXMLReader::startNode(const char * name, const char ** attributes, std::stri
     this->builder.beginPrototype(id);
     if (strcmp(name, "ProtoDeclare") == 0) return PROTOTYPE;
     const char * url = get_attribute(attributes, "url");
-    this->readUrls(url ? url : "");
+    this->readUrls(url ? url : "", this->urls);
     return EXTERNAL;
   }
   if (strcmp(name, "IMPORT") == 0 || strcmp(name, "EXPORT") == 0) {
@@ -339,8 +365,7 @@ SoX3DXMLReader::startNode(const char * name, const char ** attributes, std::stri
   const Element parent = this->open.back().element;
   if (parent == NODE && strcmp(name, "IS") == 0) return IS;
   if (parent == NODE && strcmp(name, "fieldValue") == 0) return this->readFieldValue(attributes, field);
-  // Those are parts of scripts and shaders, which are not supported.
-  if (strcmp(name, "field") == 0) return EMPTY;
+  if (parent == NODE && strcmp(name, "field") == 0) return this->readDeclaration(attributes, field);
   return this->readNode(name, attributes, field, FALSE);
 }
 
@@ -432,27 +457,58 @@ SoX3DXMLReader::readFieldValue(const char ** attributes, std::string & field)
   return VALUE;
 }
 
-// Reads the declaration of a field in a prototype.
-SoX3DXMLReader::Element
-SoX3DXMLReader::readInterfaceField(const char ** attributes, const SbBool usevalue)
+// Reads a field element in a prototype or in a node.
+const SoX3DTypeInfo::FieldInfo *
+SoX3DXMLReader::readFieldElement(const char ** attributes, const SbBool ofnode)
 {
   const int line = this->getLine();
   const char * name = get_attribute(attributes, "name");
   const char * type = get_attribute(attributes, "type");
   const char * accesstype = get_attribute(attributes, "accessType");
-  const char * text = get_attribute(attributes, "value");
   static const char * const names[] = { "initializeOnly", "inputOnly", "outputOnly", "inputOutput" };
   static const SoX3DTypeInfo::AccessType accesses[] = {
     SoX3DTypeInfo::INITIALIZE_ONLY, SoX3DTypeInfo::INPUT_ONLY, SoX3DTypeInfo::OUTPUT_ONLY, SoX3DTypeInfo::INPUT_OUTPUT
   };
   const SoX3DTypeInfo::FieldInfo * field = NULL;
   for (int i = 0; i < 4 && name && type && accesstype; i++) {
-    if (strcmp(accesstype, names[i]) == 0) field = this->builder.addInterfaceField(line, accesses[i], type, name);
+    if (strcmp(accesstype, names[i]) != 0) continue;
+    field = ofnode ? this->builder.addField(line, accesses[i], type, name) :
+      this->builder.addInterfaceField(line, accesses[i], type, name);
   }
   if (!field) {
     this->builder.warning(line, "A field element must have a name, and a type and accessType which exist.");
+  }
+  return field;
+}
+
+// Reads the declaration of a field in a script or shader.
+SoX3DXMLReader::Element
+SoX3DXMLReader::readDeclaration(const char ** attributes, std::string & field)
+{
+  const std::string node = this->builder.getNodeType();
+  if (node != "Script" && node != "ComposedShader" && node != "PackagedShader" && node != "ShaderProgram") {
+    this->builder.warning(this->getLine(), "%s can not have other fields.", node.c_str());
     return EMPTY;
   }
+  const SoX3DTypeInfo::FieldInfo * info = this->readFieldElement(attributes, TRUE);
+  if (!info || info->access == SoX3DTypeInfo::INPUT_ONLY || info->access == SoX3DTypeInfo::OUTPUT_ONLY) return EMPTY;
+  if (strcmp(info->type + 2, "Node") == 0) {
+    if (!*info->name) return EMPTY;
+    this->builder.beginNodes(info);
+    field = info->name;
+    return VALUE;
+  }
+  if (const char * value = get_attribute(attributes, "value")) this->setField(info, value);
+  return EMPTY;
+}
+
+// Reads the declaration of a field in a prototype.
+SoX3DXMLReader::Element
+SoX3DXMLReader::readInterfaceField(const char ** attributes, const SbBool usevalue)
+{
+  const char * text = get_attribute(attributes, "value");
+  const SoX3DTypeInfo::FieldInfo * field = this->readFieldElement(attributes, FALSE);
+  if (!field) return EMPTY;
   if (!usevalue || field->access == SoX3DTypeInfo::INPUT_ONLY || field->access == SoX3DTypeInfo::OUTPUT_ONLY) return EMPTY;
   if (strcmp(field->type + 2, "Node") == 0) {
     this->builder.beginDefaultNodes();
@@ -461,28 +517,29 @@ SoX3DXMLReader::readInterfaceField(const char ** attributes, const SbBool useval
   if (text) {
     SoX3DValueParser value(text, strlen(text), SoX3DValueParser::XML);
     if (!this->builder.readDefault(value)) {
-      this->builder.warning(line, "%s, in the field \"%s\". It is not set.", value.getError().c_str(), name);
+      this->builder.warning(this->getLine(), "%s, in the field \"%s\". It is not set.", value.getError().c_str(), field->name);
     }
   }
   return EMPTY;
 }
 
 void
-SoX3DXMLReader::readUrls(const char * text)
+SoX3DXMLReader::readUrls(const char * text, std::vector<std::string> & result)
 {
   SoMFString value;
   SoX3DValueParser list(text, strlen(text), SoX3DValueParser::XML);
-  this->urls.clear();
+  result.clear();
   if (!list.readField("MFString", &value, 1.0)) {
-    this->builder.warning(this->getLine(), "%s, in the URL of a prototype.", list.getError().c_str());
+    this->builder.warning(this->getLine(), "%s, in a URL.", list.getError().c_str());
     return;
   }
-  for (int i = 0; i < value.getNum(); i++) this->urls.push_back(value[i].getString());
+  for (int i = 0; i < value.getNum(); i++) result.push_back(value[i].getString());
 }
 
 SbBool
 so_x3d_read_xml(const std::string & text, SoX3DSceneBuilder & builder)
 {
+  builder.setEncoding("XML");
   SoX3DXMLReader reader(builder);
   return reader.read(text);
 }

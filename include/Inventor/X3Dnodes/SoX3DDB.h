@@ -47,6 +47,8 @@ public:
     int depth;
     double instances;
     double prototypesize;
+    double scripttime;
+    size_t scriptmemory;
   };
 
   static SbBool isX3DFile(SoInput * in);

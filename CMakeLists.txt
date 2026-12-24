@@ -94,6 +94,7 @@ option(COIN_THREADSAFE "Enable thread safe render traversals." OFF)
 option(HAVE_VRML97 "Enable VRML97 support." ON)
 cmake_dependent_option(COIN_HAVE_JAVASCRIPT "Enable JavaScript capabilities for VRML97." ON "HAVE_VRML97" OFF)
 option(HAVE_X3D "Enable X3D 3.3 support (work in progress)." OFF)
+cmake_dependent_option(HAVE_X3D_SCRIPTING "Run ECMAScript in X3D scenes with QuickJS-ng, which must be installed." OFF "HAVE_X3D" OFF)
 option(HAVE_NODEKITS "Enable NodeKit support." ON)
 cmake_dependent_option(HAVE_DRAGGERS "Enable Dragger support." ON "HAVE_NODEKITS" OFF)
 cmake_dependent_option(HAVE_MANIPULATORS "Enable Manipulator support." ON "HAVE_NODEKITS" OFF)
@@ -197,6 +198,7 @@ report_prepare(
   HAVE_VRML97
   COIN_HAVE_JAVASCRIPT
   HAVE_X3D
+  HAVE_X3D_SCRIPTING
   HAVE_NODEKITS
   HAVE_DRAGGERS
   HAVE_MANIPULATORS
@@ -331,6 +333,16 @@ if(Threads_FOUND)
   endif()
   list(APPEND COIN_TARGET_LINK_LIBRARIES Threads::Threads)
   #pthreads does not provide pkg-config file, therefore not added here
+endif()
+
+if(HAVE_X3D_SCRIPTING)
+  # Set qjs_DIR or CMAKE_PREFIX_PATH if it is not found.
+  find_package(qjs CONFIG REQUIRED)
+  list(APPEND COIN_TARGET_LINK_LIBRARIES qjs)
+  if(UNIX AND NOT APPLE)
+    # The library of an application can be another version.
+    list(APPEND COIN_TARGET_LINK_LIBRARIES "-Wl,--exclude-libs,libqjs.a")
+  endif()
 endif()
 
 if(USE_EXTERNAL_EXPAT)

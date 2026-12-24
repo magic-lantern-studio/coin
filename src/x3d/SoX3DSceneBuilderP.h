@@ -47,6 +47,7 @@
 #include <Inventor/X3Dnodes/SoX3DDB.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 
+#include "x3d/SoX3DContextP.h"
 #include "x3d/SoX3DNodeRefP.h"
 #include "x3d/SoX3DPrototypeP.h"
 #include "x3d/SoX3DUrlP.h"
@@ -66,6 +67,8 @@ public:
   // If there is a library, only the prototypes are read, and no scene is made.
   SoX3DSceneBuilder(const std::string & filename, const SoX3DDB::Limits & limits,
                     SoX3DLibrary * library = NULL);
+  // For adding to a scene which exists.
+  SoX3DSceneBuilder(const std::shared_ptr<SoX3DContext> & context);
   ~SoX3DSceneBuilder();
 
   // An error, which means that the scene can not be read.
@@ -81,6 +84,8 @@ public:
   void addUnit(const int line, const std::string & category, const std::string & name,
                const double factor);
   void addMeta(const std::string & name, const std::string & content);
+
+  void setEncoding(const char * encoding);
 
   // Starts the declaration of a prototype. After it come the fields, and either
   // the body or the URLs, and then one of the functions to end it.
@@ -112,6 +117,11 @@ public:
   // The type of the current node, or the name of its prototype.
   std::string getNodeType(void) const;
   const FieldInfo * findField(const std::string & name) const;
+  // Declares a field of the current node, which must be a script or shader. If the
+  // type does not exist, this returns NULL.
+  const FieldInfo * addField(const int line, const SoX3DTypeInfo::AccessType access,
+                             const std::string & type, const std::string & name);
+  void setURLs(const std::vector<std::string> & urls);
   // Reads the value of a field which does not have nodes.
   SbBool readField(SoX3DValueParser & parser, const FieldInfo * field);
   // Must be called before the nodes for a field in an instance.
@@ -129,13 +139,20 @@ public:
   // Returns the scene, which has no references.
   SoX3DScene * finish(void);
 
+  // These are for adding to a scene. The nodes have no references.
+  SoNode * createNode(const std::string & type);
+  SoNode * createInstance(const std::shared_ptr<SoX3DPrototype> & prototype);
+  SbBool loadPrototype(const std::shared_ptr<SoX3DPrototype> & prototype);
+
 private:
   typedef std::shared_ptr<SoX3DPrototype> PrototypePtr;
   typedef std::shared_ptr<const SoField> FieldPtr;
   typedef std::vector<SoX3DCommand> Commands;
+  typedef std::vector<std::shared_ptr<const SoX3DDeclaration> > Declarations;
 
   struct OpenNode : public SoX3DNodeRef {
     PrototypePtr prototype;
+    Declarations fields; // of a script or shader
     std::string name;
     std::map<std::string, FieldPtr> values; // only for instances
     // The fields with nodes. In an instance, they can be there without any.
@@ -152,7 +169,10 @@ private:
   };
   // Where names are valid, which is a scene or an instance of a prototype.
   struct Scope {
-    Scope(void) : prototype(NULL), instance(NULL) { }
+    Scope(void) : hasscripts(FALSE), prototype(NULL), instance(NULL) { }
+    std::shared_ptr<SoX3DContext> scene; // or instance
+    SbBool hasscripts;
+    std::vector<std::shared_ptr<SoX3DContext::Route> > connected;
     std::vector<OpenNode> open;
     std::map<std::string, SoX3DNodeRef> names;
     std::vector<Route> routes;
@@ -168,7 +188,7 @@ private:
   struct Recording {
     PrototypePtr prototype; // NULL if this is not for one, and nothing is stored
     Commands * commands;
-    std::vector<std::pair<const NodeInfo *, PrototypePtr> > open;
+    std::vector<OpenNode> open; // without values
     std::vector<PrototypePtr> prototypes;
   };
 
@@ -182,6 +202,7 @@ private:
   const NodeInfo * getType(const int line, const PrototypePtr & prototype);
 
   void begin(const int line, const NodeInfo * info, const PrototypePtr & prototype);
+  void declare(const std::shared_ptr<const SoX3DDeclaration> & field);
   void setValue(const FieldInfo * field, const FieldPtr & value);
   SbBool replay(const Commands & commands);
   SbBool instantiate(const int line, const OpenNode & instance, SoX3DNodeRef & result);
@@ -193,6 +214,9 @@ private:
   static std::string getType(const OpenNode & node);
   FieldPtr parseField(SoX3DValueParser & parser, const FieldInfo * field, SbBool & ok);
 
+  void finishNodes(void);
+  SoNode * release(SoNode * node);
+
   std::string filename;
   SoX3DUrl::Context context;
   SoX3DDB::Limits limits;
@@ -203,7 +227,7 @@ private:
   std::vector<Recording> recordings;
   Commands ignored; // for the scene in a library
   std::vector<PrototypePtr> prototypes;
-  std::unique_ptr<SoX3DLibrary> ownlibrary;
+  std::shared_ptr<SoX3DLibrary> ownlibrary;
   SoX3DLibrary * library;
   std::map<std::string, Import> imports;
   std::vector<std::pair<int, std::pair<std::string, std::string> > > exports;

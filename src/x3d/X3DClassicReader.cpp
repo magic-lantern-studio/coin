@@ -138,6 +138,7 @@ SbBool
 SoX3DClassicReader::read(const std::string & text)
 {
   if (!this->readHeader(text)) return FALSE;
+  this->builder.setEncoding("VRML");
 
   // The statements of the header must be in this order.
   static const char * const statements[] = { "PROFILE", "COMPONENT", "UNIT", "META" };
@@ -387,8 +388,7 @@ SoX3DClassicReader::readInterface(const SbBool values)
   return this->expect(']');
 }
 
-// Reads the declaration of a field in a script or shader. Those nodes are not
-// supported, so this only finds the end of it.
+// Reads the declaration of a field in a script or shader.
 SbBool
 SoX3DClassicReader::readDeclaration(const SoX3DTypeInfo::AccessType access)
 {
@@ -398,17 +398,26 @@ SoX3DClassicReader::readDeclaration(const SoX3DTypeInfo::AccessType access)
     this->builder.error(this->parser.getLine(), "\"%s\" is not a type of field.", type.c_str());
     return FALSE;
   }
+  const int line = this->parser.getLine();
   if (!this->readId(name)) return FALSE;
-  SbBool found;
-  if (!this->readIS(name, found)) return FALSE;
-  if (found || access == SoX3DTypeInfo::INPUT_ONLY || access == SoX3DTypeInfo::OUTPUT_ONLY) return TRUE;
-  if (type.compare(2, std::string::npos, "Node") == 0) {
-    const SoX3DTypeInfo::FieldInfo field = {
-      name.c_str(), type.c_str(), SoX3DTypeInfo::INPUT_OUTPUT, 0, NULL, NULL, NULL, FALSE, NULL, FALSE
-    };
-    return this->readNodes(&field);
+  const SoX3DTypeInfo::FieldInfo * field = this->builder.addField(line, access, type, name);
+  if (!field) {
+    this->builder.error(line, "\"%s\" is not a type of field.", type.c_str());
+    return FALSE;
   }
-  return this->parser.readField(type.c_str(), NULL, 1.0) || this->fail();
+  SbBool found;
+  std::string prototypefield;
+  if (!this->readIS(prototypefield, found)) return FALSE;
+  if (found) {
+    if (*field->name) this->builder.addIS(line, name, prototypefield);
+    return TRUE;
+  }
+  if (access == SoX3DTypeInfo::INPUT_ONLY || access == SoX3DTypeInfo::OUTPUT_ONLY) return TRUE;
+  if (type.compare(2, std::string::npos, "Node") == 0) {
+    this->builder.beginNodes(field);
+    return this->readNodes(field);
+  }
+  return this->builder.readField(this->parser, field) || this->fail();
 }
 
 // Reads the fields of the current node and the brace after them.

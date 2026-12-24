@@ -2,6 +2,8 @@
 set(COIN_X3D_FILES
 	X3DAnchor.cpp
 	X3DAppearance.cpp
+	X3DAudioClip.cpp
+	X3DAudioData.cpp
 	X3DBackground.cpp
 	X3DBackgroundNode.cpp
 	X3DBillboard.cpp
@@ -12,6 +14,7 @@ set(COIN_X3D_FILES
 	X3DBooleanToggle.cpp
 	X3DBooleanTrigger.cpp
 	X3DBox.cpp
+	X3DBrowser.cpp
 	X3DClassicReader.cpp
 	X3DCollision.cpp
 	X3DColor.cpp
@@ -19,6 +22,7 @@ set(COIN_X3D_FILES
 	X3DColorRGBA.cpp
 	X3DComposedGeometryNode.cpp
 	X3DCone.cpp
+	X3DContext.cpp
 	X3DCoordinate.cpp
 	X3DCoordinateInterpolator.cpp
 	X3DCylinder.cpp
@@ -26,10 +30,13 @@ set(COIN_X3D_FILES
 	X3DDB.cpp
 	X3DDirectionalLight.cpp
 	X3DDragSensorNode.cpp
+	X3DEcmaScript.cpp
 	X3DElevationGrid.cpp
 	X3DEnvironmentalSensorNode.cpp
 	X3DEvents.cpp
+	X3DExecutionContext.cpp
 	X3DExtrusion.cpp
+	X3DFieldRef.cpp
 	X3DFields.cpp
 	X3DFog.cpp
 	X3DFontStyle.cpp
@@ -64,6 +71,8 @@ set(COIN_X3D_FILES
 	X3DMetadataInteger.cpp
 	X3DMetadataSet.cpp
 	X3DMetadataString.cpp
+	X3DMovieDecoder.cpp
+	X3DMovieTexture.cpp
 	X3DMultiChannelNode.cpp
 	X3DMultiTexture.cpp
 	X3DMultiTextureCoordinate.cpp
@@ -83,14 +92,21 @@ set(COIN_X3D_FILES
 	X3DPolyline2D.cpp
 	X3DPolypoint2D.cpp
 	X3DPositionInterpolator.cpp
+	X3DProtoDeclaration.cpp
 	X3DProximitySensor.cpp
 	X3DRectangle2D.cpp
+	X3DRoute.cpp
 	X3DScalarInterpolator.cpp
 	X3DScene.cpp
 	X3DSceneBuilder.cpp
+	X3DScript.cpp
+	X3DScriptEngine.cpp
+	X3DScriptNode.cpp
 	X3DSelectorNode.cpp
 	X3DSequencerNode.cpp
 	X3DShape.cpp
+	X3DSound.cpp
+	X3DSoundSourceNode.cpp
 	X3DSphere.cpp
 	X3DSphereSensor.cpp
 	X3DSpotLight.cpp
@@ -114,11 +130,13 @@ set(COIN_X3D_FILES
 	X3DTriangleStripSet.cpp
 	X3DTypeInfo.cpp
 	X3DUnlitGeometryNode.cpp
+	X3DUpdates.cpp
 	X3DUrl.cpp
 	X3DValueParser.cpp
 	X3DViewpoint.cpp
 	X3DViewpointNode.cpp
 	X3DVisibilitySensor.cpp
+	X3DWeakNode.cpp
 	X3DWorldInfo.cpp
 	X3DXMLReader.cpp
 )
@@ -129,7 +147,11 @@ set(COIN_X3D_INTERNAL_FILES
 	SoX3DChildListP.h
 	SoX3DCollisionActionP.h
 	SoX3DColorPackerP.h
+	SoX3DContextP.h
+	SoX3DEcmaScriptLibraryP.h
+	SoX3DEcmaScriptP.h
 	SoX3DEventsP.h
+	SoX3DFieldRefP.h
 	SoX3DInputFieldsP.h
 	SoX3DLightsP.h
 	SoX3DMacrosP.h
@@ -138,13 +160,17 @@ set(COIN_X3D_INTERNAL_FILES
 	SoX3DOwnCoordinatesP.h
 	SoX3DPerThreadP.h
 	SoX3DPointerP.h
+	SoX3DProtoDeclarationP.h
 	SoX3DPrototypeP.h
 	SoX3DReadersP.h
+	SoX3DRouteP.h
 	SoX3DSceneBuilderP.h
 	SoX3DTextureUnitsP.h
+	SoX3DUpdatesP.h
 	SoX3DUrlP.h
 	SoX3DValueParserP.h
 	SoX3DViewP.h
+	SoX3DWeakNodeP.h
 	generated/SoX3DNodeFieldsP.h
 )
 

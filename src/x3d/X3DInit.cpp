@@ -57,6 +57,7 @@
 #include <Inventor/X3Dfields/SoSFMatrix3f.h>
 #include <Inventor/X3Dfields/SoSFMatrix4d.h>
 
+#include "x3d/SoX3DEcmaScriptP.h"
 #include "x3d/SoX3DEventsP.h"
 
 /*!
@@ -74,6 +75,9 @@ so_x3d_init(void)
   SoMFImage::initClass();
 
   SoX3DEvents::init();
+#ifdef HAVE_X3D_SCRIPTING
+  SoX3DEcmaScript::init();
+#endif // HAVE_X3D_SCRIPTING
 
   SoX3DBindableNode::initClass();
   SoX3DBackgroundNode::initClass();
@@ -88,16 +92,19 @@ so_x3d_init(void)
   SoX3DKeyDeviceSensorNode::initClass();
   SoX3DLineGeometryNode::initClass();
   SoX3DMultiChannelNode::initClass();
+  SoX3DScriptNode::initClass();
   SoX3DSelectorNode::initClass();
   SoX3DSequencerNode::initClass();
-  SoX3DTexture2DNode::initClass();
   SoX3DTimeDependentNode::initClass();
+  SoX3DSoundSourceNode::initClass();
+  SoX3DTexture2DNode::initClass();
   SoX3DTransformationNode::initClass();
   SoX3DUnlitGeometryNode::initClass();
   SoX3DViewpointNode::initClass();
 
   SoX3DAnchor::initClass();
   SoX3DAppearance::initClass();
+  SoX3DAudioClip::initClass();
   SoX3DBackground::initClass();
   SoX3DBillboard::initClass();
   SoX3DBooleanFilter::initClass();
@@ -141,6 +148,7 @@ so_x3d_init(void)
   SoX3DMetadataInteger::initClass();
   SoX3DMetadataSet::initClass();
   SoX3DMetadataString::initClass();
+  SoX3DMovieTexture::initClass();
   SoX3DMultiTexture::initClass();
   SoX3DMultiTextureCoordinate::initClass();
   SoX3DMultiTextureTransform::initClass();
@@ -159,7 +167,9 @@ so_x3d_init(void)
   SoX3DRectangle2D::initClass();
   SoX3DScalarInterpolator::initClass();
   SoX3DScene::initClass();
+  SoX3DScript::initClass();
   SoX3DShape::initClass();
+  SoX3DSound::initClass();
   SoX3DSphere::initClass();
   SoX3DSphereSensor::initClass();
   SoX3DSpotLight::initClass();

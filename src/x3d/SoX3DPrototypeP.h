@@ -49,9 +49,25 @@
 class SoField;
 class SoX3DPrototype;
 
+// A field which is declared in a prototype or a script.
+struct SoX3DDeclaration {
+  SoX3DDeclaration(const std::string & fieldname, const std::string & fieldtype, const SoX3DTypeInfo::AccessType access)
+    : name(fieldname), type(fieldtype) {
+    const SoX3DTypeInfo::FieldInfo description = {
+      this->name.c_str(), this->type.c_str(), access, 1, NULL, NULL, NULL, FALSE, NULL, FALSE
+    };
+    this->info = description;
+  }
+  std::string name, type;
+  SoX3DTypeInfo::FieldInfo info; // this uses the strings
+private:
+  SoX3DDeclaration(const SoX3DDeclaration &); // not implemented
+  SoX3DDeclaration & operator=(const SoX3DDeclaration &);
+};
+
 // A call of SoX3DSceneBuilder, to be done for each instance of a prototype.
 struct SoX3DCommand {
-  enum Type { BEGIN, DEFINE, VALUE, NODES, IS, END, USE, ROUTE };
+  enum Type { BEGIN, FIELD, DEFINE, VALUE, NODES, IS, END, USE, ROUTE };
 
   SoX3DCommand(const Type commandtype, const int linenumber) : type(commandtype), line(linenumber), info(NULL) { }
 
@@ -59,6 +75,7 @@ struct SoX3DCommand {
   int line;
   const SoX3DTypeInfo::NodeInfo * info;      // BEGIN, unless it is an instance
   std::shared_ptr<SoX3DPrototype> prototype; // BEGIN, for an instance
+  std::shared_ptr<const SoX3DDeclaration> field; // FIELD
   std::string names[4];
   std::shared_ptr<const SoField> value;
 };
@@ -67,9 +84,9 @@ struct SoX3DCommand {
 // does not depend on where it is used.
 class SoX3DPrototype {
 public:
-  struct Field {
-    std::string name, type;
-    SoX3DTypeInfo::FieldInfo info;         // this uses the strings
+  struct Field : public SoX3DDeclaration {
+    Field(const std::string & fieldname, const std::string & fieldtype, const SoX3DTypeInfo::AccessType access)
+      : SoX3DDeclaration(fieldname, fieldtype, access) { }
     std::shared_ptr<const SoField> value;  // the default, unless it has nodes
     std::vector<SoX3DCommand> nodes;       // the default, if it has nodes
   };
@@ -83,9 +100,18 @@ public:
     return NULL;
   }
 
+  // The same with another name.
+  std::shared_ptr<SoX3DPrototype> copy(const std::string & newname) const {
+    const std::shared_ptr<SoX3DPrototype> result(new SoX3DPrototype(*this));
+    result->name = newname;
+    result->active = FALSE;
+    return result;
+  }
+
   std::string name;
   SoX3DUrl::Context context; // of the file it is in
-  std::vector<std::unique_ptr<Field> > fields;
+  std::vector<std::shared_ptr<Field> > fields;
+  std::vector<std::shared_ptr<SoX3DPrototype> > prototypes; // which are declared in it
   std::vector<SoX3DCommand> body;
   SbBool external; // the body is in another file
   SbBool searched;
@@ -106,6 +132,7 @@ public:
 
   std::map<std::string, Prototypes> files;
   Prototypes external;
+  std::vector<std::shared_ptr<SoX3DLibrary> > others; // of other scenes
 };
 
 #endif // !COIN_SOX3DPROTOTYPEP_H
