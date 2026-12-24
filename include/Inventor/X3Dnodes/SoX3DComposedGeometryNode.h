@@ -33,16 +33,13 @@
 #ifndef COIN_SOX3DCOMPOSEDGEOMETRYNODE_H
 #define COIN_SOX3DCOMPOSEDGEOMETRYNODE_H
 
-#include <Inventor/X3Dnodes/SoX3DGeometryNode.h>
+#include <Inventor/X3Dnodes/SoX3DMeshGeometryNode.h>
 #include <Inventor/fields/SoMFNode.h>
 #include <Inventor/fields/SoSFBool.h>
 #include <Inventor/fields/SoSFNode.h>
 
-class SoX3DComposedGeometryNodeP;
-class SoX3DMesh;
-
-class COIN_DLL_API SoX3DComposedGeometryNode : public SoX3DGeometryNode {
-  typedef SoX3DGeometryNode inherited;
+class COIN_DLL_API SoX3DComposedGeometryNode : public SoX3DMeshGeometryNode {
+  typedef SoX3DMeshGeometryNode inherited;
   SO_NODE_ABSTRACT_HEADER(SoX3DComposedGeometryNode);
 
 public:
@@ -59,27 +56,11 @@ public:
   SoSFBool solid;
   SoSFNode texCoord;
 
-  void GLRender(SoGLRenderAction * action) override;
-  void getPrimitiveCount(SoGetPrimitiveCountAction * action) override;
-  void callback(SoCallbackAction * action) override;
-  void rayPick(SoRayPickAction * action) override;
-  void notify(SoNotList * list) override;
-
 protected:
   SoX3DComposedGeometryNode(void);
   virtual ~SoX3DComposedGeometryNode();
 
-  virtual void createFaces(SoX3DMesh & mesh) = 0;
-
-  void generatePrimitives(SoAction * action) override;
-  void computeBBox(SoAction * action, SbBox3f & box, SbVec3f & center) override;
-
-private:
-  const SoX3DMesh & getMesh(void);
-  SbBool traverseProperties(SoAction * action);
-  void setupTextureCoordinates(SoAction * action, const SoX3DMesh & mesh);
-
-  SoX3DComposedGeometryNodeP * pimpl;
+  void getProperties(Properties & properties) override;
 };
 
 #endif // !COIN_SOX3DCOMPOSEDGEOMETRYNODE_H

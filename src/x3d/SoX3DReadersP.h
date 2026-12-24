@@ -41,9 +41,11 @@
 
 #include <Inventor/SbBasic.h>
 
+class SoInput;
 class SoX3DSceneBuilder;
 
 // These return FALSE if there is an error, which has been reported then.
+SbBool so_x3d_read(SoInput * in, SoX3DSceneBuilder & builder);
 SbBool so_x3d_read_classic(const std::string & text, SoX3DSceneBuilder & builder);
 SbBool so_x3d_read_xml(const std::string & text, SoX3DSceneBuilder & builder);
 

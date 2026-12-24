@@ -44,6 +44,7 @@
 #include <Inventor/sensors/SoFieldSensor.h>
 
 #include "coindefs.h"
+#include "x3d/SoX3DEventsP.h"
 
 // For the input-only fields, like set_coordIndex, which just set another
 // field. Events are processed immediately.
@@ -71,7 +72,7 @@ private:
     }
     static void changed(void * closure, SoSensor * COIN_UNUSED_ARG(sensor)) {
       Link * link = static_cast<Link *>(closure);
-      link->target->copyFrom(*link->input);
+      if (SoX3DEvents::canSend(link->target)) link->target->copyFrom(*link->input);
     }
     SoField * input;
     SoField * target;

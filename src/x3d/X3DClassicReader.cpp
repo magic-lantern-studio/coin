@@ -39,6 +39,9 @@
 #include "x3d/SoX3DReadersP.h"
 
 #include <cstring>
+#include <vector>
+
+#include <Inventor/fields/SoMFString.h>
 
 #include "x3d/SoX3DSceneBuilderP.h"
 #include "x3d/SoX3DValueParserP.h"
@@ -64,7 +67,12 @@ private:
   SbBool readNode(const std::string & keyword, const std::string & field);
   SbBool readBody(void);
   SbBool readNodes(const SoX3DTypeInfo::FieldInfo * field);
-  SbBool readDeclaration(const std::string & access);
+  SbBool readDeclaration(const SoX3DTypeInfo::AccessType access);
+  SbBool readIS(std::string & name, SbBool & found);
+  SbBool readPrototype(void);
+  SbBool readExternalPrototype(void);
+  SbBool readInterface(const SbBool values);
+  SbBool readName(std::string & name);
   SbBool readRoute(void);
   SbBool skipBlock(const char first, const char last);
 
@@ -189,30 +197,89 @@ SoX3DClassicReader::readStatement(const std::string & keyword, SbBool & found)
   std::string name;
   found = TRUE;
   if (keyword == "ROUTE") return this->readRoute();
-  if (keyword == "PROTO") {
-    if (!this->readId(name)) return FALSE;
-    this->builder.addPrototype(line, name, "PROTO");
-    return this->skipBlock('[', ']') && this->skipBlock('{', '}');
+  if (keyword == "PROTO") return this->readPrototype();
+  if (keyword == "EXTERNPROTO") return this->readExternalPrototype();
+  if (keyword == "IMPORT") {
+    std::string inlinename;
+    if (!this->readId(inlinename) || !this->expect('.') || !this->readId(name)) return FALSE;
+    std::string other = name;
+    if (!this->readName(other)) return FALSE;
+    this->builder.addImport(line, inlinename, name, other);
+    return TRUE;
   }
-  if (keyword == "EXTERNPROTO") {
+  if (keyword == "EXPORT") {
     if (!this->readId(name)) return FALSE;
-    this->builder.addPrototype(line, name, "EXTERNPROTO");
-    if (!this->skipBlock('[', ']')) return FALSE;
-    return this->parser.readField("MFString", NULL, 1.0) || this->fail();
-  }
-  if (keyword == "IMPORT" || keyword == "EXPORT") {
-    this->builder.unsupported(line, keyword + " is");
-    if (!this->readId(name)) return FALSE;
-    if (keyword == "IMPORT" && (!this->expect('.') || !this->readId(name))) return FALSE;
-    // The new name is optional in the text of the standard.
-    SoX3DValueParser ahead = this->parser;
-    if (ahead.readId(name) && name == "AS") {
-      this->parser = ahead;
-      return this->readId(name);
-    }
+    std::string other = name;
+    if (!this->readName(other)) return FALSE;
+    this->builder.addExport(line, name, other);
     return TRUE;
   }
   found = FALSE;
+  return TRUE;
+}
+
+// Reads a new name after AS. It is optional in the text of the standard.
+SbBool
+SoX3DClassicReader::readName(std::string & name)
+{
+  SoX3DValueParser ahead = this->parser;
+  std::string word;
+  if (!ahead.readId(word) || word != "AS") return TRUE;
+  this->parser = ahead;
+  return this->readId(name);
+}
+
+// Reads the name of a field after IS, if that is next.
+SbBool
+SoX3DClassicReader::readIS(std::string & name, SbBool & found)
+{
+  found = FALSE;
+  if (!this->parser.skipSpace() || this->parser.peek() != 'I') return TRUE;
+  SoX3DValueParser ahead = this->parser;
+  std::string word;
+  if (!ahead.readId(word) || word != "IS") return TRUE;
+  found = TRUE;
+  this->parser = ahead;
+  return this->readId(name);
+}
+
+SbBool
+SoX3DClassicReader::readPrototype(void)
+{
+  const int line = this->parser.getLine();
+  std::string name;
+  if (++this->depth > SoX3DDB::getLimits().depth) {
+    this->builder.error(line, "Prototypes are nested deeper than the limit of %d.", SoX3DDB::getLimits().depth);
+    return FALSE;
+  }
+  if (!this->readId(name)) return FALSE;
+  this->builder.beginPrototype(name);
+  if (!this->readInterface(TRUE) || !this->expect('{')) return FALSE;
+  this->builder.beginPrototypeBody();
+  while (this->parser.skipSpace() && this->parser.peek() != '}') {
+    std::string keyword;
+    SbBool found;
+    if (!this->readId(keyword) || !this->readStatement(keyword, found)) return FALSE;
+    if (!found && !this->readNode(keyword, "")) return FALSE;
+  }
+  if (!this->expect('}')) return FALSE;
+  this->builder.endPrototype(line);
+  this->depth--;
+  return TRUE;
+}
+
+SbBool
+SoX3DClassicReader::readExternalPrototype(void)
+{
+  std::string name;
+  if (!this->readId(name)) return FALSE;
+  this->builder.beginPrototype(name);
+  SoMFString urls;
+  if (!this->readInterface(FALSE)) return FALSE;
+  if (!this->parser.readField("MFString", &urls, 1.0)) return this->fail();
+  std::vector<std::string> list;
+  for (int i = 0; i < urls.getNum(); i++) list.push_back(urls[i].getString());
+  this->builder.endExternalPrototype(list);
   return TRUE;
 }
 
@@ -256,10 +323,9 @@ SoX3DClassicReader::readNode(const std::string & keyword, const std::string & fi
 }
 
 static SbBool
-can_have_declarations(const char * type)
+can_have_declarations(const std::string & type)
 {
-  return strcmp(type, "Script") == 0 || strcmp(type, "ComposedShader") == 0 ||
-    strcmp(type, "PackagedShader") == 0 || strcmp(type, "ShaderProgram") == 0;
+  return type == "Script" || type == "ComposedShader" || type == "PackagedShader" || type == "ShaderProgram";
 }
 
 static SbBool
@@ -276,10 +342,55 @@ is_field_type(const std::string & type)
   return FALSE;
 }
 
+// The access types also have the names from VRML97.
+static SbBool
+get_access(const std::string & name, SoX3DTypeInfo::AccessType & access)
+{
+  if (name == "inputOnly" || name == "eventIn") access = SoX3DTypeInfo::INPUT_ONLY;
+  else if (name == "outputOnly" || name == "eventOut") access = SoX3DTypeInfo::OUTPUT_ONLY;
+  else if (name == "inputOutput" || name == "exposedField") access = SoX3DTypeInfo::INPUT_OUTPUT;
+  else if (name == "initializeOnly" || name == "field") access = SoX3DTypeInfo::INITIALIZE_ONLY;
+  else return FALSE;
+  return TRUE;
+}
+
+// Reads the fields of a prototype, which have values if it is not in another file.
+SbBool
+SoX3DClassicReader::readInterface(const SbBool values)
+{
+  if (!this->expect('[')) return FALSE;
+  while (this->parser.skipSpace() && this->parser.peek() != ']') {
+    const int line = this->parser.getLine();
+    std::string word, type, name;
+    SoX3DTypeInfo::AccessType access;
+    if (!this->readId(word)) return FALSE;
+    if (!get_access(word, access)) {
+      this->builder.error(line, "Expected the access type of a field instead of \"%s\".", word.c_str());
+      return FALSE;
+    }
+    if (!this->readId(type)) return FALSE;
+    const SbBool known = is_field_type(type);
+    if (known && !this->readId(name)) return FALSE;
+    const SoX3DTypeInfo::FieldInfo * field = known ? this->builder.addInterfaceField(line, access, type, name) : NULL;
+    if (!field) {
+      this->builder.error(line, "\"%s\" is not a type of field.", type.c_str());
+      return FALSE;
+    }
+    if (!values || access == SoX3DTypeInfo::INPUT_ONLY || access == SoX3DTypeInfo::OUTPUT_ONLY) continue;
+    if (type.compare(2, std::string::npos, "Node") == 0) {
+      this->builder.beginDefaultNodes();
+      if (!this->readNodes(field)) return FALSE;
+      this->builder.endDefaultNodes();
+    }
+    else if (!this->builder.readDefault(this->parser)) return this->fail();
+  }
+  return this->expect(']');
+}
+
 // Reads the declaration of a field in a script or shader. Those nodes are not
 // supported, so this only finds the end of it.
 SbBool
-SoX3DClassicReader::readDeclaration(const std::string & access)
+SoX3DClassicReader::readDeclaration(const SoX3DTypeInfo::AccessType access)
 {
   std::string type, name;
   if (!this->readId(type)) return FALSE;
@@ -288,7 +399,9 @@ SoX3DClassicReader::readDeclaration(const std::string & access)
     return FALSE;
   }
   if (!this->readId(name)) return FALSE;
-  if (access == "inputOnly" || access == "outputOnly") return TRUE;
+  SbBool found;
+  if (!this->readIS(name, found)) return FALSE;
+  if (found || access == SoX3DTypeInfo::INPUT_ONLY || access == SoX3DTypeInfo::OUTPUT_ONLY) return TRUE;
   if (type.compare(2, std::string::npos, "Node") == 0) {
     const SoX3DTypeInfo::FieldInfo field = {
       name.c_str(), type.c_str(), SoX3DTypeInfo::INPUT_OUTPUT, 0, NULL, NULL, NULL, FALSE, NULL, FALSE
@@ -310,28 +423,35 @@ SoX3DClassicReader::readBody(void)
     if (!this->readStatement(name, found)) return FALSE;
     if (found) continue;
 
-    const SoX3DTypeInfo::NodeInfo * info = this->builder.getNodeInfo();
-    const SoX3DTypeInfo::FieldInfo * field = info->findField(name.c_str());
-    if (!field && can_have_declarations(info->name) &&
-        (name == "inputOnly" || name == "outputOnly" || name == "inputOutput" || name == "initializeOnly")) {
-      if (!this->readDeclaration(name)) return FALSE;
+    std::string prototypefield;
+    if (!this->readIS(prototypefield, found)) return FALSE;
+    if (found) {
+      this->builder.addIS(line, name, prototypefield);
+      continue;
+    }
+    const std::string type = this->builder.getNodeType();
+    const SoX3DTypeInfo::FieldInfo * field = this->builder.findField(name);
+    SoX3DTypeInfo::AccessType access;
+    if (!field && can_have_declarations(type) && get_access(name, access)) {
+      if (!this->readDeclaration(access)) return FALSE;
       continue;
     }
     if (!field) {
-      this->builder.error(line, "%s has no field \"%s\".", info->name, name.c_str());
+      this->builder.error(line, "%s has no field \"%s\".", type.c_str(), name.c_str());
       return FALSE;
     }
     if (field->access == SoX3DTypeInfo::INPUT_ONLY || field->access == SoX3DTypeInfo::OUTPUT_ONLY) {
       this->builder.error(line, "The field \"%s\" of %s is for events, and can not have a value.",
-                          name.c_str(), info->name);
+                          name.c_str(), type.c_str());
       return FALSE;
     }
     if (strcmp(field->type + 2, "Node") == 0) {
+      this->builder.beginNodes(field);
       if (!this->readNodes(field)) return FALSE;
     }
     else if (!this->builder.readField(this->parser, field)) {
       this->builder.error(this->parser.getLine(), "%s, in the field \"%s\" of %s.",
-                          this->parser.getError().c_str(), field->name, info->name);
+                          this->parser.getError().c_str(), field->name, type.c_str());
       return FALSE;
     }
   }

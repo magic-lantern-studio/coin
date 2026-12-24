@@ -75,6 +75,7 @@
 #include <Inventor/sensors/SoFieldSensor.h>
 
 #include "coindefs.h"
+#include "x3d/SoX3DEventsP.h"
 #include "x3d/SoX3DMacrosP.h"
 
 SO_NODE_ABSTRACT_SOURCE(SoX3DInterpolatorNode);
@@ -144,7 +145,8 @@ void
 SoX3DInterpolatorNode::setFractionCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor))
 {
   SoX3DInterpolatorNode * thisp = static_cast<SoX3DInterpolatorNode *>(closure);
-  thisp->interpolate(thisp->set_fraction.getValue());
+  // There is only one output, value_changed.
+  if (SoX3DEvents::canSend(thisp)) thisp->interpolate(thisp->set_fraction.getValue());
 }
 
 #endif // HAVE_X3D

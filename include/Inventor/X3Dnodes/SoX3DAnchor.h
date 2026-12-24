@@ -1,0 +1,67 @@
+/**************************************************************************\
+ * Copyright (c) Kongsberg Oil & Gas Technologies AS
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ *
+ * Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * Redistributions in binary form must reproduce the above copyright
+ * notice, this list of conditions and the following disclaimer in the
+ * documentation and/or other materials provided with the distribution.
+ *
+ * Neither the name of the copyright holder nor the names of its
+ * contributors may be used to endorse or promote products derived from
+ * this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+\**************************************************************************/
+
+#ifndef COIN_SOX3DANCHOR_H
+#define COIN_SOX3DANCHOR_H
+
+#include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
+#include <Inventor/fields/SoMFString.h>
+#include <Inventor/fields/SoSFString.h>
+
+class SbString;
+class SoX3DAnchor;
+
+class COIN_DLL_API SoX3DAnchor : public SoX3DGroupingNode {
+  typedef SoX3DGroupingNode inherited;
+  SO_NODE_HEADER(SoX3DAnchor);
+
+public:
+  static void initClass(void);
+  SoX3DAnchor(void);
+
+  SoSFString description;
+  SoMFString parameter;
+  SoMFString url;
+
+  typedef void FetchURLCB(const SbString & url, void * closure, SoX3DAnchor * anchor);
+  static void setFetchURLCallBack(FetchURLCB * callback, void * closure);
+
+protected:
+  virtual ~SoX3DAnchor();
+
+private:
+  friend class SoX3DPointer;
+  SbString getFirstURL(void) const;
+  void fetchURL(const SbString & location);
+};
+
+#endif // !COIN_SOX3DANCHOR_H

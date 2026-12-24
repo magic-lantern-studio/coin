@@ -76,6 +76,7 @@
 
 #include "coindefs.h"
 #include "x3d/SoX3DBindingStackP.h"
+#include "x3d/SoX3DEventsP.h"
 #include "x3d/SoX3DMacrosP.h"
 
 SO_NODE_ABSTRACT_SOURCE(SoX3DBindableNode);
@@ -137,9 +138,12 @@ void
 SoX3DBindableNode::setBindCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor))
 {
   SoX3DBindableNode * thisp = static_cast<SoX3DBindableNode *>(closure);
+  // Binding changes other nodes too, so there can be a loop without an output
+  // sending twice.
+  if (!SoX3DEvents::canSend(thisp)) return;
   const SbBool on = thisp->set_bind.getValue();
   if (thisp->stack) thisp->stack->bind(thisp, on);
-  else if (on != thisp->isBound.getValue()) thisp->setBound(on, SbTime::getTimeOfDay());
+  else if (on != thisp->isBound.getValue()) thisp->setBound(on, SoX3DEvents::getTime());
 }
 
 void

@@ -1,5 +1,6 @@
 // Tests for the X3D nodes, fields and type information. Usage: CoinX3DTest <case>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,10 @@
 #include <string>
 #include <vector>
 
+#include <Inventor/actions/SoHandleEventAction.h>
+#include <Inventor/events/SoKeyboardEvent.h>
+#include <Inventor/events/SoLocation2Event.h>
+#include <Inventor/events/SoMouseButtonEvent.h>
 #include <Inventor/SbImage.h>
 #include <Inventor/SbViewportRegion.h>
 #include <Inventor/SoDB.h>
@@ -1828,9 +1833,9 @@ void testRenderTextures()
 // Lights, bindable nodes and time
 
 int maxlights;
-SoCallbackAction::Response countLights(void *, SoCallbackAction * action, const SoNode *)
+SoCallbackAction::Response countLights(void * shape, SoCallbackAction * action, const SoNode * node)
 {
-  maxlights = SoLightElement::getLights(action->getState()).getLength();
+  if (node == shape) maxlights = SoLightElement::getLights(action->getState()).getLength();
   return SoCallbackAction::CONTINUE;
 }
 
@@ -1838,7 +1843,7 @@ int getNumLights(SoNode * root, SoNode * shape)
 {
   maxlights = -1;
   SoCallbackAction action;
-  action.addPreCallback(shape->getTypeId(), countLights, NULL);
+  action.addPreCallback(shape->getTypeId(), countLights, shape);
   action.apply(root);
   return maxlights;
 }
@@ -1930,6 +1935,17 @@ struct Events {
   std::string text;
 };
 template <class Field> std::string eventText(const Field & field);
+template <> std::string eventText(const SoSFString & field) { return field.getValue().getString(); }
+std::string eventText(const SbVec3f & v)
+{
+  char buffer[96];
+  // Rounded, and without a sign for zero.
+  const auto round = [](float x) { return double(std::round(x * 1000) / 1000 + 0.0f); };
+  snprintf(buffer, sizeof(buffer), "(%g %g %g)", round(v[0]), round(v[1]), round(v[2]));
+  return buffer;
+}
+template <> std::string eventText(const SoSFVec3f & field) { return eventText(field.getValue()); }
+template <> std::string eventText(const SoSFInt32 & field) { return std::to_string(field.getValue()); }
 template <> std::string eventText(const SoSFBool & field) { return field.getValue() ? "TRUE" : "FALSE"; }
 template <> std::string eventText(const SoSFFloat & field)
 {
@@ -2165,6 +2181,1031 @@ SbBool readSideImage(const SbString & filename, SbImage * image, void *)
   return FALSE;
 }
 
+class Messages {
+public:
+  Messages() {
+    SoReadError::setHandlerCallback(store, &this->errors);
+    SoDebugError::setHandlerCallback(store, &this->warnings);
+  }
+  ~Messages() {
+    SoReadError::setHandlerCallback(SoReadError::getHandlerCallback(), NULL);
+    SoDebugError::setHandlerCallback(print, NULL);
+    SoReadError::setHandlerCallback(print, NULL);
+  }
+  std::string errors, warnings;
+private:
+  static void store(const SoError * error, void * data) {
+    *static_cast<std::string *>(data) += std::string(error->getDebugString().getString()) + "\n";
+  }
+  static void print(const SoError * error, void *) {
+    std::cerr << error->getDebugString().getString() << '\n';
+  }
+};
+
+SoX3DScene * readClassic(const std::string & nodes);
+
+// Coin joins several events for a field if they are in the same notification, so
+// this is for events which are processed one at a time.
+void testEvents()
+{
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  {
+    SoX3DBooleanFilter * filter = new SoX3DBooleanFilter;
+    filter->ref();
+    Recorder<SoSFBool> r1(events, filter->inputTrue, "true"), r2(events, filter->inputFalse, "false");
+    Recorder<SoSFBool> r3(events, filter->inputNegate, "negate");
+    filter->set_boolean = TRUE;
+    expect("true=TRUE negate=FALSE", "BooleanFilter");
+    filter->set_boolean = FALSE;
+    expect("false=FALSE negate=TRUE", "BooleanFilter");
+    filter->set_boolean = FALSE;
+    expect("false=FALSE negate=TRUE", "BooleanFilter with the same value");
+    filter->unref();
+  }
+  {
+    SoX3DBooleanToggle * toggle = new SoX3DBooleanToggle;
+    toggle->ref();
+    Recorder<SoSFBool> r1(events, toggle->toggle, "toggle");
+    toggle->set_boolean = TRUE;
+    toggle->set_boolean = FALSE;
+    expect("toggle=TRUE", "BooleanToggle");
+    toggle->set_boolean = TRUE;
+    expect("toggle=FALSE", "BooleanToggle");
+    toggle->unref();
+  }
+  {
+    SoX3DBooleanTrigger * trigger = new SoX3DBooleanTrigger;
+    trigger->ref();
+    SoX3DIntegerTrigger * integer = new SoX3DIntegerTrigger;
+    integer->ref();
+    SoX3DTimeTrigger * time = new SoX3DTimeTrigger;
+    time->ref();
+    integer->integerKey = 7;
+    integer->set_boolean.connectFrom(&trigger->triggerTrue, FALSE, TRUE);
+    time->set_boolean.connectFrom(&trigger->triggerTrue, FALSE, TRUE);
+    Recorder<SoSFBool> r1(events, trigger->triggerTrue, "true");
+    Recorder<SoSFInt32> r2(events, integer->triggerValue, "value");
+    const double before = SbTime::getTimeOfDay().getValue();
+    trigger->set_triggerTime = SbTime(5);
+    expect("true=TRUE value=7", "triggers");
+    const double sent = time->triggerTime.getValue().getValue();
+    check(sent >= before && sent <= SbTime::getTimeOfDay().getValue(), "TimeTrigger");
+    integer->set_boolean.disconnect();
+    integer->set_boolean = FALSE;
+    expect("value=7", "IntegerTrigger with FALSE");
+    // A copy does not send an event.
+    SoX3DIntegerTrigger * copy = static_cast<SoX3DIntegerTrigger *>(integer->copy());
+    copy->ref();
+    copy->integerKey = 8;
+    copy->set_boolean = TRUE;
+    check(copy->triggerValue.getValue() == 8, "copy of a trigger");
+    expect("", "the original of the copy");
+    copy->unref();
+    trigger->unref();
+    integer->unref();
+    time->unref();
+  }
+  {
+    SoX3DIntegerSequencer * sequencer = new SoX3DIntegerSequencer;
+    sequencer->ref();
+    static const float keys[] = { 0, 0.25f, 0.5f };
+    static const int32_t values[] = { 10, 20, 30 };
+    sequencer->key.setValues(0, 3, keys);
+    sequencer->keyValue.setValues(0, 3, values);
+    Recorder<SoSFInt32> r1(events, sequencer->value_changed, "value");
+    for (int i = -1; i <= 10; i++) sequencer->set_fraction = i / 10.0f;
+    expect("value=10 value=20 value=30", "one event for each interval");
+    sequencer->next = TRUE;
+    sequencer->next = FALSE;
+    sequencer->next = TRUE;
+    sequencer->previous = TRUE;
+    sequencer->previous = TRUE;
+    sequencer->previous = FALSE;
+    expect("value=10 value=20 value=10 value=30", "next and previous");
+    sequencer->keyValue.setNum(1);
+    sequencer->previous = TRUE;
+    expect("value=10", "fewer values than before");
+    sequencer->keyValue.setNum(0);
+    sequencer->previous = TRUE;
+    sequencer->next = TRUE;
+    sequencer->set_fraction = 0;
+    expect("", "no values");
+    sequencer->unref();
+
+    SoX3DBooleanSequencer * booleans = new SoX3DBooleanSequencer;
+    booleans->ref();
+    booleans->keyValue.set1Value(0, FALSE);
+    booleans->keyValue.set1Value(1, TRUE);
+    Recorder<SoSFBool> r2(events, booleans->value_changed, "value");
+    booleans->next = TRUE;
+    booleans->next = TRUE;
+    expect("value=FALSE value=TRUE", "BooleanSequencer");
+    booleans->unref();
+  }
+  {
+    // A loop of two filters would never end if each output could send again.
+    SoX3DBooleanFilter * a = new SoX3DBooleanFilter, * b = new SoX3DBooleanFilter;
+    a->ref();
+    b->ref();
+    b->set_boolean.connectFrom(&a->inputNegate, FALSE, TRUE);
+    a->set_boolean.connectFrom(&b->inputNegate, FALSE, TRUE);
+    Recorder<SoSFBool> r1(events, a->inputNegate, "a"), r2(events, b->inputNegate, "b");
+    Messages messages;
+    a->set_boolean = TRUE;
+    expect("a=FALSE b=TRUE", "loop");
+    a->set_boolean = FALSE;
+    expect("a=TRUE b=FALSE", "loop with the next event");
+    check(messages.warnings.empty() && messages.errors.empty(), "messages for a loop");
+    a->set_boolean.disconnect();
+    b->set_boolean.disconnect();
+    a->unref();
+    b->unref();
+  }
+  {
+    // A long chain, where all events have the time of the first one.
+    std::vector<SoX3DTimeTrigger *> times;
+    std::vector<SoX3DBooleanTrigger *> booleans;
+    for (int i = 0; i < 100; i++) {
+      times.push_back(new SoX3DTimeTrigger);
+      booleans.push_back(new SoX3DBooleanTrigger);
+      times[i]->ref();
+      booleans[i]->ref();
+      booleans[i]->set_triggerTime.connectFrom(&times[i]->triggerTime, FALSE, TRUE);
+      if (i > 0) times[i]->set_boolean.connectFrom(&booleans[i - 1]->triggerTrue, FALSE, TRUE);
+    }
+    times[0]->set_boolean = TRUE;
+    const SbTime first = times[0]->triggerTime.getValue();
+    check(first != SbTime::zero() && times[99]->triggerTime.getValue() == first, "one time in a cascade");
+    SbTime::sleep(2);
+    times[0]->set_boolean = TRUE;
+    check(times[99]->triggerTime.getValue() > first, "another time in the next cascade");
+
+    // Events from a time sensor have its time.
+    SoDB::setRealTimeInterval(SbTime::zero());
+    setTime(1000);
+    SoX3DTimeSensor * sensor = new SoX3DTimeSensor;
+    sensor->ref();
+    sensor->startTime = SbTime(1001);
+    times[0]->set_boolean.connectFrom(&sensor->isActive, FALSE, TRUE);
+    setTime(1001.5);
+    check(sensor->isActive.getValue() && times[99]->triggerTime.getValue() == SbTime(1001.5),
+          "events from a time sensor");
+    for (int i = 0; i < 100; i++) {
+      times[i]->unref();
+      booleans[i]->unref();
+    }
+    sensor->unref();
+  }
+  {
+    // Viewpoints which bind each other.
+    SoX3DViewpoint * a = new SoX3DViewpoint, * b = new SoX3DViewpoint;
+    a->ref();
+    b->ref();
+    b->set_bind.connectFrom(&a->isBound, FALSE, TRUE);
+    a->set_bind.connectFrom(&b->isBound, FALSE, TRUE);
+    Messages messages;
+    a->set_bind = TRUE;
+    check(a->isBound.getValue() && b->isBound.getValue() && messages.warnings.empty(), "loop with binding");
+    check(a->bindTime.getValue() == b->bindTime.getValue(), "same time for binding");
+    a->set_bind.disconnect();
+    b->set_bind.disconnect();
+    a->unref();
+    b->unref();
+  }
+}
+
+void testSwitch()
+{
+  SoX3DSwitch * node = new SoX3DSwitch;
+  node->ref();
+  SoX3DBox * boxes[3];
+  for (int i = 0; i < 3; i++) {
+    boxes[i] = new SoX3DBox;
+    boxes[i]->size.setValue(float(2 * i + 2), 2, 2);
+    node->addChild(boxes[i]);
+  }
+  SoGetBoundingBoxAction bbox(SbViewportRegion(100, 100));
+  SoRayPickAction pick(SbViewportRegion(100, 100));
+  pick.setRay(SbVec3f(0.5f, 0.5f, 10), SbVec3f(0, 0, -1));
+  for (int i = -2; i < 5; i++) {
+    node->whichChoice = i;
+    const bool valid = i >= 0 && i < 3;
+    check(node->getChosenChild() == (valid ? boxes[i] : NULL), "getChosenChild");
+    bbox.apply(node);
+    check(valid ? near(bbox.getBoundingBox().getMax(), SbVec3f(float(i + 1), 1, 1)) :
+          bbox.getBoundingBox().isEmpty(), "bounding box of the choice");
+    pick.apply(node);
+    check(valid ? pick.getPickedPoint() && pick.getPickedPoint()->getPath()->getTail() == boxes[i] :
+          !pick.getPickedPoint(), "pick the choice");
+    SoGetPrimitiveCountAction count;
+    count.apply(node);
+    check(count.getTriangleCount() == (valid ? 12 : 0), "primitive count of the choice");
+    SoSearchAction search;
+    search.setType(SoX3DBox::getClassTypeId());
+    search.setInterest(SoSearchAction::ALL);
+    search.apply(node);
+    check(search.getPaths().getLength() == (valid ? 1 : 0), "search");
+    search.setSearchingAll(TRUE);
+    search.apply(node);
+    check(search.getPaths().getLength() == 3, "search all");
+  }
+
+  // Paths, inside a group.
+  SoX3DGroup * root = new SoX3DGroup;
+  root->ref();
+  root->addChild(node);
+  SoPath * path = new SoPath(root);
+  path->ref();
+  path->append(0);
+  path->append(1);
+  node->whichChoice = 1;
+  bbox.apply(path);
+  check(near(bbox.getBoundingBox().getMax(), SbVec3f(2, 1, 1)), "path to the choice");
+  node->whichChoice = 0;
+  bbox.apply(path);
+  check(bbox.getBoundingBox().isEmpty(), "path to another child");
+  path->unref();
+
+  // Lights in it, both for the group and all of the scene.
+  SoX3DDirectionalLight * light = new SoX3DDirectionalLight;
+  SoX3DGroup * lit = new SoX3DGroup;
+  lit->addChild(light);
+  SoX3DBox * inside = new SoX3DBox;
+  lit->addChild(inside);
+  node->addChild(lit);
+  SoX3DBox * outside = new SoX3DBox;
+  root->addChild(outside);
+  node->whichChoice = 3;
+  check(getNumLights(root, inside) == 1 && getNumLights(root, outside) == 0, "light in a switch");
+  SoX3DScene * scene = new SoX3DScene;
+  scene->ref();
+  scene->addChild(root);
+  light->global = TRUE;
+  check(getNumLights(scene, outside) == 1, "global light in a switch");
+  node->whichChoice = 0;
+  check(getNumLights(scene, outside) == 0, "global light which is not used");
+  node->whichChoice = 3;
+  check(getNumLights(scene, outside) == 1, "global light which is used again");
+  scene->unref();
+  root->unref();
+  node->unref();
+}
+
+void testElevationGrid()
+{
+  SoX3DElevationGrid * grid = new SoX3DElevationGrid;
+  grid->ref();
+  check(getTriangles(grid).points.empty(), "empty grid");
+  grid->xDimension = 3;
+  grid->zDimension = 2;
+  grid->xSpacing = 2;
+  grid->zSpacing = 3;
+  static const float heights[] = { 0, 0, 0, 0, 1, 0 };
+  grid->set_height.setValues(0, 6, heights);
+  check(grid->height.getNum() == 6, "set_height");
+  Triangles t = getTriangles(grid);
+  // From the first corner to the opposite one, in the order of the standard.
+  static const float expected[][3] = {
+    { 0, 0, 0 }, { 0, 0, 3 }, { 2, 1, 3 }, { 0, 0, 0 }, { 2, 1, 3 }, { 2, 0, 0 },
+    { 2, 0, 0 }, { 2, 1, 3 }, { 4, 0, 3 }, { 2, 0, 0 }, { 4, 0, 3 }, { 4, 0, 0 } };
+  check(t.points.size() == 12, "two quadrilaterals");
+  for (int i = 0; i < 4; i++) {
+    // Any of the corners can be the first.
+    bool same = false;
+    for (int j = 0; j < 3; j++) {
+      bool all = true;
+      for (int k = 0; k < 3; k++) all = all && near(t.points[3 * i + (j + k) % 3], SbVec3f(expected[3 * i + k]));
+      same = same || all;
+    }
+    check(same, "triangle " + std::to_string(i));
+    check(triangleNormal(t, i)[1] > 0, "the front is up");
+  }
+  SoGetBoundingBoxAction bbox(SbViewportRegion(100, 100));
+  bbox.apply(grid);
+  check(near(bbox.getBoundingBox().getMin(), SbVec3f(0, 0, 0)) &&
+        near(bbox.getBoundingBox().getMax(), SbVec3f(4, 1, 3)), "bounding box");
+  grid->ccw = FALSE;
+  check(triangleNormal(getTriangles(grid), 0)[1] < 0 || getTriangles(grid).normals[0][1] < 0, "clockwise");
+  grid->ccw = TRUE;
+
+  // Pick from above, and not from below as it is solid.
+  SoRayPickAction pick(SbViewportRegion(100, 100));
+  pick.setRay(SbVec3f(1.9f, 10, 2.9f), SbVec3f(0, -1, 0));
+  pick.apply(grid);
+  check(pick.getPickedPoint() != NULL, "pick from above");
+
+  // Colors and normals.
+  grid->color = makeColors(6);
+  t = getTriangles(grid);
+  for (size_t i = 0; i < t.points.size(); i++) {
+    const int index = int(t.points[i][0] / 2 + 3 * (t.points[i][2] / 3) + 0.5f);
+    check(t.colors[i] == getTriangles(grid).colors[i] &&
+          t.colors[i] == static_cast<SoX3DColor *>(grid->color.getValue())->color[index], "color for each vertex");
+  }
+  grid->colorPerVertex = FALSE;
+  t = getTriangles(grid);
+  check(t.colors[0] == SbColor(1, 0, 0) && t.colors[6] == SbColor(0, 1, 0), "color for each quadrilateral");
+  SoX3DNormal * normal = new SoX3DNormal;
+  normal->vector.set1Value(0, 0, 0, 1);
+  normal->vector.set1Value(1, 1, 0, 0);
+  grid->normal = normal;
+  grid->normalPerVertex = FALSE;
+  t = getTriangles(grid);
+  check(near(t.normals[0], SbVec3f(0, 0, 1)) && near(t.normals[6], SbVec3f(1, 0, 0)), "normal for each quadrilateral");
+  grid->normal = NULL;
+  grid->normalPerVertex = TRUE;
+  grid->creaseAngle = 3;
+  t = getTriangles(grid);
+  SbVec3f shared;
+  int found = 0;
+  for (size_t i = 0; i < t.points.size(); i++) {
+    if (!near(t.points[i], SbVec3f(2, 0, 0))) continue;
+    check(found++ == 0 || near(shared, t.normals[i]), "smooth normals");
+    shared = t.normals[i];
+  }
+
+  SoSeparator * textured = new SoSeparator;
+  textured->ref();
+  SoTexture2 * texture = new SoTexture2;
+  const unsigned char pixels[] = { 0, 255 };
+  texture->image.setValue(SbVec2s(2, 1), 1, pixels);
+  textured->addChild(texture);
+  textured->addChild(grid);
+  t = getTriangles(textured);
+  for (size_t i = 0; i < t.points.size(); i++) {
+    check(near(SbVec3f(t.texcoords[i][0], t.texcoords[i][1], 0),
+               SbVec3f(t.points[i][0] / 4, t.points[i][2] / 3, 0)), "default texture coordinates");
+  }
+  textured->unref();
+
+  // Changes, and dimensions which do not match.
+  grid->height.set1Value(0, 5.0f);
+  bbox.apply(grid);
+  check(bbox.getBoundingBox().getMax()[1] == 5, "changed height");
+  SoX3DElevationGrid * copy = static_cast<SoX3DElevationGrid *>(grid->copy());
+  copy->ref();
+  check(getTriangles(copy).points.size() == 12, "copy");
+  copy->unref();
+  {
+    Messages messages;
+    grid->zDimension = 2147483647;
+    check(getTriangles(grid).points.size() == 12, "too few heights");
+    check(messages.warnings.find("There are only 6 heights") != std::string::npos, messages.warnings);
+  }
+  grid->xDimension = 2147483647;
+  check(getTriangles(grid).points.empty(), "too few heights for a row");
+  grid->xDimension = -1;
+  grid->zDimension = -1;
+  check(getTriangles(grid).points.empty(), "negative dimensions");
+  grid->xDimension = 1;
+  grid->zDimension = 6;
+  check(getTriangles(grid).points.empty(), "one column");
+  grid->unref();
+}
+
+void testPointLights()
+{
+  // A white square facing the camera, 2 from the light.
+  SoSeparator * scene = new SoSeparator;
+  scene->ref();
+  SoOrthographicCamera * camera = new SoOrthographicCamera;
+  camera->position.setValue(0, 0, 10);
+  camera->nearDistance = 1;
+  camera->farDistance = 20;
+  camera->height = 4;
+  scene->addChild(camera);
+  SoEnvironment * environment = new SoEnvironment;
+  environment->ambientIntensity = 0;
+  scene->addChild(environment);
+  SoX3DGroup * root = new SoX3DGroup;
+  scene->addChild(root);
+  SoX3DShape * shape = new SoX3DShape;
+  SoX3DAppearance * appearance = new SoX3DAppearance;
+  SoX3DMaterial * material = new SoX3DMaterial;
+  material->diffuseColor.setValue(1, 1, 1);
+  material->ambientIntensity = 1;
+  appearance->material = material;
+  shape->appearance = appearance;
+  // Fine enough for the lighting to be right between the vertices.
+  SoX3DElevationGrid * grid = new SoX3DElevationGrid;
+  grid->xDimension = 81;
+  grid->zDimension = 81;
+  grid->xSpacing = 0.05f;
+  grid->zSpacing = 0.05f;
+  grid->height.setNum(81 * 81);
+  float * heights = grid->height.startEditing();
+  std::fill(heights, heights + 81 * 81, 0.0f);
+  grid->height.finishEditing();
+  shape->geometry = grid;
+  SoX3DTransform * transform = new SoX3DTransform;
+  transform->rotation.setValue(SbVec3f(1, 0, 0), float(M_PI) / 2); // up is towards the camera
+  transform->translation.setValue(-2, 2, 0);
+  transform->addChild(shape);
+  root->addChild(transform);
+
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  renderer.setComponents(SoOffscreenRenderer::RGB);
+  if (!renderer.render(scene)) {
+    scene->unref();
+    throw Skip();
+  }
+  const auto expect = [&](int x, float value, const std::string & what) {
+    for (int frame = 0; frame < 2; frame++) {
+      check(renderer.render(scene), "render");
+      const float red = pixel(renderer, x, 50)[0];
+      check(std::fabs(red - value) < 0.03f, what + ": " + std::to_string(red) + " instead of " + std::to_string(value));
+    }
+  };
+  // What is lit by a light 2 in front, at 1 from the middle.
+  const float side = std::cos(std::atan(0.5f));
+  expect(50, 0, "no light");
+  SoX3DPointLight * point = new SoX3DPointLight;
+  point->location.setValue(0, 0, 2);
+  root->addChild(point); // after the shape
+  expect(50, 1, "PointLight");
+  expect(75, side, "PointLight at the side");
+  point->attenuation.setValue(0, 1, 0);
+  expect(50, 0.5f, "linear attenuation");
+  point->attenuation.setValue(0, 0, 1);
+  expect(50, 0.25f, "quadratic attenuation");
+  point->attenuation.setValue(2, 0, 0);
+  expect(50, 0.5f, "constant attenuation");
+  point->attenuation.setValue(0, 0, 0);
+  expect(50, 1, "no attenuation");
+  point->intensity = 0.25f;
+  point->ambientIntensity = 0.5f;
+  expect(50, 0.75f, "intensity and ambient intensity");
+  point->on = FALSE;
+  expect(50, 0, "PointLight which is off");
+  root->removeChild(point);
+
+  SoX3DSpotLight * spot = new SoX3DSpotLight;
+  spot->location.setValue(0, 0, 2);
+  root->addChild(spot);
+  const float angle = std::atan(0.5f); // 1 from the middle
+  spot->beamWidth = 0.7f;
+  spot->cutOffAngle = 0.7f;
+  expect(50, 1, "SpotLight");
+  expect(75, side, "inside the beam");
+  expect(95, 0, "outside the cut off angle");
+  spot->beamWidth = 2; // the same as the cut off angle
+  expect(75, side, "beam width larger than the cut off angle");
+  spot->beamWidth = angle - 0.3f;
+  spot->cutOffAngle = angle + 0.3f;
+  expect(50, 1, "the middle of the light");
+  expect(75, side / 2, "between the angles");
+  spot->attenuation.setValue(0, 1, 0);
+  expect(50, 0.5f, "attenuation of a SpotLight");
+  spot->attenuation.setValue(1, 0, 0);
+  spot->direction.setValue(1, 0, -2);
+  expect(75, side, "direction");
+  spot->direction.setValue(0, 0, 1);
+  spot->ambientIntensity = 0.5f;
+  expect(50, 0, "ambient light outside the cone");
+  scene->unref();
+
+  // They are for all of the scene by default.
+  SoX3DScene * x3d = readClassic("Group { children [ PointLight { } SpotLight { } ] } Shape { geometry DEF BOX Box { } }");
+  check(x3d && getNumLights(x3d, x3d->getNamedNode("BOX")) == 2, "global by default");
+  x3d->unref();
+}
+
+// *************************************************************************
+// Sensors for what the user does
+
+// A scene seen from 0 0 10, with 0.1 for each pixel and 0 0 in the middle.
+class User {
+public:
+  User(const std::string & nodes, bool perspective = false) : root(new SoSeparator), time(100)
+  {
+    this->root->ref();
+    if (perspective) this->camera = new SoPerspectiveCamera;
+    else {
+      SoOrthographicCamera * orthographic = new SoOrthographicCamera;
+      orthographic->height = 10;
+      this->camera = orthographic;
+    }
+    this->camera->position.setValue(0, 0, 10);
+    this->camera->nearDistance = 1;
+    this->camera->farDistance = 100;
+    this->root->addChild(this->camera);
+    this->scene = readClassic(nodes);
+    check(this->scene != NULL, "scene for events");
+    this->root->addChild(this->scene);
+    this->scene->unref(); // that of readClassic()
+  }
+  ~User() { this->root->unref(); }
+  template <class Node> Node * get(const char * name)
+  {
+    SoNode * node = this->scene->getNamedNode(name);
+    check(node && node->isOfType(Node::getClassTypeId()), std::string("no node ") + name);
+    return static_cast<Node *>(node);
+  }
+  bool send(SoEvent & event, float x, float y)
+  {
+    event.setTime(SbTime(this->time += 1));
+    event.setPosition(SbVec2s(short(50 + x * 10), short(50 + y * 10)));
+    SoHandleEventAction action(SbViewportRegion(100, 100));
+    action.setEvent(&event);
+    action.apply(this->root);
+    return action.isHandled() != 0;
+  }
+  bool move(float x, float y)
+  {
+    SoLocation2Event event;
+    return this->send(event, x, y);
+  }
+  bool button(float x, float y, bool down, SoMouseButtonEvent::Button which = SoMouseButtonEvent::BUTTON1)
+  {
+    SoMouseButtonEvent event;
+    event.setButton(which);
+    event.setState(down ? SoButtonEvent::DOWN : SoButtonEvent::UP);
+    return this->send(event, x, y);
+  }
+  bool key(SoKeyboardEvent::Key key, bool down = true, char character = 0)
+  {
+    SoKeyboardEvent event;
+    event.setKey(key);
+    event.setState(down ? SoButtonEvent::DOWN : SoButtonEvent::UP);
+    if (character) event.setPrintableCharacter(character);
+    return this->send(event, 0, 0);
+  }
+  SoSeparator * root;
+  SoCamera * camera;
+  SoX3DScene * scene;
+  double time;
+};
+
+void testTouch()
+{
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  {
+    User user("DEF G Transform { translation 1 0 0 scale 2 2 2 children [ Shape { geometry Box { size 1 1 1 } } DEF T TouchSensor { } ] }"
+              "Transform { translation -3 0 0 children Shape { geometry Box { } } }");
+    SoX3DTouchSensor * touch = user.get<SoX3DTouchSensor>("T");
+    Recorder<SoSFBool> r1(events, touch->isOver, "over"), r2(events, touch->isActive, "active");
+    Recorder<SoSFTime> r3(events, touch->touchTime, "touch");
+    check(!user.move(4, 4) && !user.move(1, 0) && !user.move(1.5f, 0.5f), "moving is not handled");
+    expect("over=TRUE", "pointer over the geometry");
+    check(near(touch->hitPoint_changed.getValue(), SbVec3f(0.25f, 0.25f, 0.5f)), "hitPoint_changed");
+    check(near(touch->hitNormal_changed.getValue(), SbVec3f(0, 0, 1)), "hitNormal_changed");
+    user.move(-3, 0);
+    expect("over=FALSE", "pointer over other geometry");
+    check(!user.button(-3, 0, true) && !user.button(-3, 0, false), "click on other geometry");
+    check(user.button(1, 0, true), "press is handled");
+    expect("over=TRUE active=TRUE", "press without moving there first");
+    check(user.button(1, 0, false), "release is handled");
+    expect("active=FALSE touch=" + std::to_string(int(user.time)), "click");
+    user.button(1, 0, true);
+    check(user.move(-3, 0), "moving while active is handled");
+    user.button(-3, 0, false);
+    expect("active=TRUE over=FALSE active=FALSE", "release somewhere else");
+    user.button(-3, 0, true);
+    user.move(1, 0);
+    user.button(1, 0, false);
+    expect("over=TRUE", "press somewhere else");
+    user.button(1, 0, true, SoMouseButtonEvent::BUTTON2);
+    user.button(1, 0, false, SoMouseButtonEvent::BUTTON2);
+    expect("", "other button");
+    user.button(1, 0, true);
+    touch->enabled = FALSE;
+    expect("active=TRUE active=FALSE over=FALSE", "disabled while active");
+    user.move(1.1f, 0);
+    touch->enabled = TRUE;
+    user.move(1, 0);
+    user.button(1, 0, false);
+    expect("", "enabled while the button is pressed");
+    user.button(1, 0, true);
+    expect("over=TRUE active=TRUE", "pressed again");
+    // The sensor is removed by its own event, and destroyed when released.
+    SoX3DTransform * group = user.get<SoX3DTransform>("G");
+    group->removeChild(touch);
+    user.move(1.2f, 0);
+    user.button(1.2f, 0, false);
+    events.text.clear();
+    check(!user.button(1, 0, true), "removed sensor");
+    expect("", "removed sensor");
+  }
+  {
+    // Which of several sensors are used.
+    User user("DEF OUTER TouchSensor { } Group { children [ DEF A TouchSensor { } DEF B TouchSensor { } DEF P PlaneSensor { } "
+              "Group { children Transform { translation -2 0 0 children Shape { geometry Box { } } } } ] }"
+              "Transform { translation 2 0 0 children Shape { geometry Box { } } }");
+    SoX3DTouchSensor * outer = user.get<SoX3DTouchSensor>("OUTER"), * a = user.get<SoX3DTouchSensor>("A"), * b = user.get<SoX3DTouchSensor>("B");
+    SoX3DPlaneSensor * plane = user.get<SoX3DPlaneSensor>("P");
+    user.button(-2, 0, true);
+    check(a->isActive.getValue() && b->isActive.getValue() && plane->isActive.getValue() && !outer->isActive.getValue() &&
+          !outer->isOver.getValue(), "all sensors of the innermost group");
+    user.move(2, 0);
+    check(!a->isOver.getValue() && !outer->isOver.getValue() && a->isActive.getValue(), "no events for others while active");
+    user.button(2, 0, false);
+    user.move(2, 0);
+    check(outer->isOver.getValue() && !a->isActive.getValue(), "root sensor");
+    a->enabled = FALSE;
+    user.button(-2, 0, true);
+    check(!a->isActive.getValue() && b->isActive.getValue(), "one is disabled");
+    user.button(-2, 0, false);
+    b->enabled = FALSE;
+    plane->enabled = FALSE;
+    user.button(-2, 0, true);
+    check(outer->isActive.getValue(), "all of the innermost are disabled");
+    user.button(-2, 0, false);
+  }
+  {
+    // One sensor in two places, and texture coordinates without a texture.
+    User user("Transform { translation -2 0 0 children [ DEF T TouchSensor { } DEF S Shape { geometry IndexedFaceSet {"
+              " coordIndex [ 0 1 2 3 ] coord Coordinate { point [ -1 -1 0, 1 -1 0, 1 1 0, -1 1 0 ] } } } ] }"
+              "Transform { translation 2 0 0 children [ USE T USE S ] }");
+    SoX3DTouchSensor * touch = user.get<SoX3DTouchSensor>("T");
+    Recorder<SoSFBool> r1(events, touch->isOver, "over");
+    user.move(-2, 0);
+    check(near(touch->hitPoint_changed.getValue(), SbVec3f(0, 0, 0)), "first place");
+    user.move(2.5f, 0.5f);
+    check(near(touch->hitPoint_changed.getValue(), SbVec3f(0.5f, 0.5f, 0)), "second place");
+    expect("over=TRUE", "from one place to the other");
+    check((touch->hitTexCoord_changed.getValue() - SbVec2f(0.75f, 0.75f)).length() < 1e-4f, "hitTexCoord_changed");
+  }
+  {
+    // Two scenes where one is in the other, and a copy.
+    User user("DEF T TouchSensor { } Shape { geometry Box { } }");
+    SoX3DTouchSensor * touch = user.get<SoX3DTouchSensor>("T");
+    user.button(0, 0, true);
+    SoX3DScene * copy = static_cast<SoX3DScene *>(user.scene->copy());
+    copy->ref();
+    SoX3DTouchSensor * touchcopy = static_cast<SoX3DTouchSensor *>(copy->getNamedNode("T"));
+    check(touch->isActive.getValue() && !touchcopy->isActive.getValue() && !touchcopy->isOver.getValue(), "copy is not active");
+    copy->unref();
+    user.button(0, 0, false);
+    SoX3DScene * outer = readClassic("DEF T TouchSensor { }");
+    outer->addChild(user.scene);
+    user.root->replaceChild(user.scene, outer);
+    user.button(0, 0, true);
+    check(touch->isActive.getValue() && !static_cast<SoX3DTouchSensor *>(outer->getNamedNode("T"))->isOver.getValue(),
+          "scene in a scene");
+    user.button(0, 0, false);
+    outer->unref();
+    user.scene = outer;
+  }
+}
+
+void testDrag()
+{
+  {
+    User user("DEF T Transform { children [ DEF P PlaneSensor { } Shape { geometry Box { } } ] }");
+    SoX3DPlaneSensor * plane = user.get<SoX3DPlaneSensor>("P");
+    user.button(0.5f, 0.5f, true);
+    check(plane->translation_changed.getValue() == SbVec3f(0, 0, 0), "nothing is sent before it moves");
+    user.move(2, 1);
+    check(near(plane->trackPoint_changed.getValue(), SbVec3f(2, 1, 1)), "trackPoint_changed");
+    check(near(plane->translation_changed.getValue(), SbVec3f(1.5f, 0.5f, 0)), "translation_changed");
+    check(plane->offset.getValue() == SbVec3f(0, 0, 0), "offset during the drag");
+    user.button(2, 1, false);
+    check(near(plane->offset.getValue(), SbVec3f(1.5f, 0.5f, 0)), "offset after the drag");
+    user.button(0, 0, true);
+    user.button(0, 0, false);
+    check(near(plane->offset.getValue(), SbVec3f(1.5f, 0.5f, 0)), "offset after a click");
+    plane->autoOffset = FALSE;
+    plane->minPosition.setValue(-1, 5);
+    plane->maxPosition.setValue(1, 4); // Y is not limited
+    user.button(0, 0, true);
+    user.move(3, 3);
+    check(near(plane->translation_changed.getValue(), SbVec3f(1, 3.5f, 0)), "limited translation");
+    check(near(plane->trackPoint_changed.getValue(), SbVec3f(3, 3, 1)), "trackPoint_changed is not limited");
+    plane->minPosition.setValue(0, 0);
+    plane->maxPosition.setValue(0, 10);
+    user.move(3, 2);
+    check(near(plane->translation_changed.getValue(), SbVec3f(0, 2.5f, 0)), "line");
+    user.button(3, 3, false);
+    check(near(plane->offset.getValue(), SbVec3f(1.5f, 0.5f, 0)), "without autoOffset");
+
+    // The coordinate system is the one from when the button was pressed, so
+    // geometry which is moved by the sensor follows the pointer.
+    plane->maxPosition.setValue(-1, -1);
+    plane->offset.setValue(0, 0, 0);
+    plane->autoOffset = TRUE;
+    SoX3DTransform * transform = user.get<SoX3DTransform>("T");
+    transform->scale.setValue(0.5f, 0.5f, 0.5f);
+    transform->rotation.setValue(SbVec3f(0, 0, 1), float(M_PI) / 2);
+    user.button(0, 0, true);
+    user.move(1, 0);
+    check(near(plane->translation_changed.getValue(), SbVec3f(0, -2, 0)), "rotated and scaled group");
+    transform->rotation.setValue(SbVec3f(0, 0, 1), 0);
+    user.move(1, 0);
+    check(near(plane->translation_changed.getValue(), SbVec3f(0, -2, 0)), "the group is changed during the drag");
+    user.button(0, 0, false);
+  }
+  {
+    // On a floor, in perspective.
+    User user("DEF P PlaneSensor { axisRotation 1 0 0 -1.5707963 } Transform { translation 0 -2 0 children Shape { geometry Box { size 20 2 20 } } }", true);
+    SoX3DPlaneSensor * plane = user.get<SoX3DPlaneSensor>("P");
+    user.button(0, -2, true);
+    user.move(1, -3);
+    const SbVec3f moved = plane->translation_changed.getValue();
+    check(std::fabs(moved[1]) < 1e-3f && moved[2] > 1 && moved[0] > 0.1f, "plane which is rotated: " + eventText(moved));
+    check(std::fabs(plane->trackPoint_changed.getValue()[1] + 1) < 1e-3f, "point on the floor");
+    user.move(1, 3);
+    check(plane->translation_changed.getValue() == moved, "above the horizon");
+    user.button(1, 3, false);
+  }
+  const SbVec3f z(0, 0, 1);
+  SbVec3f v;
+  {
+    User user("DEF S SphereSensor { } Shape { geometry Sphere { } }");
+    SoX3DSphereSensor * sphere = user.get<SoX3DSphereSensor>("S");
+    user.button(0, 0, true);
+    user.move(0.5f, 0);
+    const float depth = std::sqrt(0.75f);
+    check(near(sphere->trackPoint_changed.getValue(), SbVec3f(0.5f, 0, depth)), "point on the sphere");
+    sphere->rotation_changed.getValue().multVec(z, v);
+    check(near(v, SbVec3f(0.5f, 0, depth)), "SphereSensor");
+    user.button(0.5f, 0, false);
+    check(sphere->offset.getValue().equals(sphere->rotation_changed.getValue(), 1e-5f), "offset of a SphereSensor");
+    user.button(0, 0, true);
+    user.move(0, 3);
+    check(near(sphere->trackPoint_changed.getValue(), SbVec3f(0, 1, 0)), "outside of the sphere");
+    // First the one before, and then a quarter of a turn around X.
+    sphere->rotation_changed.getValue().multVec(z, v);
+    check(near(v, SbVec3f(0.5f, depth, 0)), "rotation after an offset: " + eventText(v));
+    user.button(0, 3, false);
+  }
+  {
+    // Seen from the inside, the point moves with the pointer on the far side.
+    User user("DEF S SphereSensor { } Shape { geometry Sphere { radius 5 } }");
+    SoX3DSphereSensor * sphere = user.get<SoX3DSphereSensor>("S");
+    user.camera->position.setValue(0, 0, 1);
+    user.button(0, 0, true);
+    user.move(3, 0);
+    check(near(sphere->trackPoint_changed.getValue(), SbVec3f(3, 0, -4)), "sphere from the inside: " +
+          eventText(sphere->trackPoint_changed.getValue()));
+    user.button(3, 0, false);
+  }
+  {
+    User user("DEF C CylinderSensor { } Shape { geometry Cylinder { } }");
+    SoX3DCylinderSensor * cylinder = user.get<SoX3DCylinderSensor>("C");
+    SbVec3f axis;
+    float angle;
+    user.button(0, 0.5f, true);
+    user.move(0.5f, 0);
+    cylinder->rotation_changed.getValue(axis, angle);
+    check(near(axis, SbVec3f(0, 1, 0)) && std::fabs(angle - float(M_PI) / 6) < 1e-3f, "CylinderSensor");
+    check(near(cylinder->trackPoint_changed.getValue(), SbVec3f(0.5f, 0, std::sqrt(0.75f))), "point on the cylinder");
+    user.move(4, 0);
+    cylinder->rotation_changed.getValue(axis, angle);
+    check(std::fabs(angle - float(M_PI) / 2) < 1e-3f, "outside of the cylinder");
+    user.button(4, 0, false);
+    check(std::fabs(cylinder->offset.getValue() - float(M_PI) / 2) < 1e-3f, "offset of a CylinderSensor");
+    cylinder->minAngle = 0;
+    cylinder->maxAngle = 1.7f;
+    user.button(0, 0, true);
+    user.move(0.5f, 0);
+    user.button(0.5f, 0, false);
+    check(std::fabs(cylinder->offset.getValue() - 1.7f) < 1e-3f, "limited angle");
+  }
+  {
+    User user("DEF C CylinderSensor { axisRotation 1 0 0 1.5707963 } Shape { geometry Box { size 4 4 1 } }");
+    SoX3DCylinderSensor * cylinder = user.get<SoX3DCylinderSensor>("C");
+    user.button(1, 0, true);
+    user.move(0, 1);
+    cylinder->rotation_changed.getValue().multVec(SbVec3f(1, 0, 0), v);
+    check(near(v, SbVec3f(0, 1, 0)), "disk: " + eventText(v));
+    check(near(cylinder->trackPoint_changed.getValue(), SbVec3f(0, 1, 0.5f)), "point on the disk");
+    user.move(-1, 0);
+    user.move(0, -1);
+    user.move(1, 0);
+    user.move(0, 1);
+    user.button(0, 1, false);
+    check(std::fabs(cylinder->offset.getValue() - 2.5f * float(M_PI)) < 1e-3f, "more than a turn: " +
+          std::to_string(cylinder->offset.getValue()));
+  }
+}
+
+std::string fetched;
+void fetch(const SbString & url, void * closure, SoX3DAnchor * anchor)
+{
+  fetched += std::string(url.getString()) + " " + anchor->parameter[0].getString() + (closure == &fetched ? "" : " closure") + "\n";
+}
+
+void testAnchor()
+{
+  User user("DEF FIRST Viewpoint { } DEF SECOND Viewpoint { position 0 0 20 } "
+            "DEF A Anchor { url \"#SECOND\" children Shape { geometry Box { } } }"
+            "Transform { translation 3 0 0 children [ DEF T TouchSensor { } "
+            "  DEF B Anchor { url [ \"\" \"other.x3d#V\" ] parameter \"target=x\" children Shape { geometry Box { } } } ] }");
+  SoX3DViewpoint * first = user.get<SoX3DViewpoint>("FIRST"), * second = user.get<SoX3DViewpoint>("SECOND");
+  check(user.scene->getBoundViewpoint() == first, "first viewpoint");
+  check(user.button(0, 0, true) && !second->isBound.getValue(), "press");
+  user.button(3, 3, false);
+  check(first->isBound.getValue(), "released somewhere else");
+  user.button(0, 0, true);
+  user.button(0, 0, false);
+  check(second->isBound.getValue() && user.scene->getBoundViewpoint() == second, "link to a viewpoint");
+
+  SoX3DTouchSensor * touch = user.get<SoX3DTouchSensor>("T");
+  user.button(3, 0, true);
+  user.button(3, 0, false);
+  check(fetched.empty() && !touch->isOver.getValue(), "without a callback");
+  SoX3DAnchor::setFetchURLCallBack(fetch, &fetched);
+  user.button(3, 0, true);
+  user.button(3, 0, false);
+  check(fetched == "other.x3d#V target=x\n", "callback: " + fetched);
+  user.get<SoX3DAnchor>("B")->url.setNum(0);
+  user.button(3, 0, true);
+  check(touch->isActive.getValue(), "an anchor without a link is not used");
+  user.button(3, 0, false);
+  SoX3DAnchor::setFetchURLCallBack(NULL, NULL);
+}
+
+void testKeys()
+{
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  typedef SoKeyboardEvent Key;
+  {
+    User user("Switch { children DEF K KeySensor { } }");
+    SoX3DKeySensor * sensor = user.get<SoX3DKeySensor>("K");
+    Recorder<SoSFBool> r1(events, sensor->isActive, "active"), r2(events, sensor->shiftKey, "shift");
+    Recorder<SoSFBool> r3(events, sensor->controlKey, "control"), r4(events, sensor->altKey, "alt");
+    Recorder<SoSFString> r5(events, sensor->keyPress, "press"), r6(events, sensor->keyRelease, "release");
+    Recorder<SoSFInt32> r7(events, sensor->actionKeyPress, "action"), r8(events, sensor->actionKeyRelease, "end");
+    check(user.key(Key::A) && user.key(Key::A, false), "handled");
+    expect("active=TRUE press=a active=FALSE release=a", "character");
+    user.key(Key::LEFT_SHIFT);
+    user.key(Key::A, true, 'A');
+    user.key(Key::A, true, 'A');
+    user.key(Key::LEFT_SHIFT, false);
+    user.key(Key::A, false, 'a');
+    expect("active=TRUE shift=TRUE press=A press=A shift=FALSE active=FALSE release=a", "shift and repeated key");
+    user.key(Key::RIGHT_CONTROL);
+    user.key(Key::RIGHT_CONTROL, false);
+    user.key(Key::LEFT_ALT);
+    user.key(Key::LEFT_ALT, false);
+    expect("active=TRUE control=TRUE active=FALSE control=FALSE active=TRUE alt=TRUE active=FALSE alt=FALSE", "other modifiers");
+    const Key::Key keys[] = { Key::F1, Key::F12, Key::HOME, Key::END, Key::PAGE_UP, Key::PAGE_DOWN,
+                              Key::UP_ARROW, Key::DOWN_ARROW, Key::LEFT_ARROW, Key::RIGHT_ARROW };
+    const int numbers[] = { 1, 12, 13, 14, 15, 16, 17, 18, 19, 20 };
+    for (int i = 0; i < 10; i++) {
+      user.key(keys[i]);
+      user.key(keys[i], false);
+      const std::string number = std::to_string(numbers[i]);
+      expect("active=TRUE action=" + number + " active=FALSE end=" + number, "action key");
+    }
+    user.key(Key::O, true, char(0xf8));
+    check(!strcmp(sensor->keyPress.getValue().getString(), "\xc3\xb8"), "UTF-8");
+    events.text.clear();
+    sensor->enabled = FALSE;
+    expect("active=FALSE", "disabled while a key is pressed");
+    check(!user.key(Key::B), "disabled sensor does not use keys");
+    expect("", "disabled");
+  }
+  {
+    User user("DEF S StringSensor { }");
+    SoX3DStringSensor * sensor = user.get<SoX3DStringSensor>("S");
+    Recorder<SoSFBool> r1(events, sensor->isActive, "active");
+    Recorder<SoSFString> r2(events, sensor->enteredText, "text"), r3(events, sensor->finalText, "final");
+    user.key(Key::BACKSPACE);
+    user.key(Key::LEFT_SHIFT);
+    user.key(Key::F1);
+    expect("", "keys which are not characters");
+    user.key(Key::H, true, 'H');
+    user.key(Key::H, false, 'H');
+    user.key(Key::O, true, char(0xf8));
+    user.key(Key::BACKSPACE);
+    user.key(Key::I);
+    user.key(Key::PERIOD);
+    user.key(Key::RETURN);
+    expect("active=TRUE text=H text=H\xc3\xb8 text=H text=Hi text=Hi. final=Hi. active=FALSE", "StringSensor");
+    check(sensor->enteredText.getValue().getLength() == 0, "text is empty afterwards");
+    sensor->deletionAllowed = FALSE;
+    user.key(Key::A);
+    user.key(Key::BACKSPACE);
+    expect("active=TRUE text=a", "no deletion");
+    sensor->enabled = FALSE;
+    sensor->enabled = TRUE;
+    user.key(Key::B);
+    expect("active=FALSE active=TRUE text=b", "disabled and enabled");
+  }
+}
+
+void testEnvironmental()
+{
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  User user("DEF V Viewpoint { centerOfRotation 0 1 0 } DEF I NavigationInfo { type \"FLY\" }"
+            "Transform { translation 5 0 0 children DEF T Transform { rotation 0 1 0 1.5707963 children ["
+            "  DEF P ProximitySensor { size 2 4 6 } DEF Z ProximitySensor { size 0 100 100 } ] } }"
+            "DEF G Group { children DEF S VisibilitySensor { center 0 0 -5 size 2 2 2 } } Shape { geometry Box { } }", true);
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  const auto look = [&](float x, float y, float z, float turn) {
+    user.camera->position.setValue(x, y, z);
+    user.camera->orientation.setValue(SbVec3f(0, 1, 0), turn);
+    if (!renderer.render(user.root)) throw Skip();
+    SoDB::getSensorManager()->processDelayQueue(TRUE);
+  };
+  SoX3DProximitySensor * sensor = user.get<SoX3DProximitySensor>("P");
+  SoX3DVisibilitySensor * visibility = user.get<SoX3DVisibilitySensor>("S");
+  // The viewer is used to seeing the scene, but the box is small.
+  visibility->enabled = FALSE;
+  look(0, 0, 10, 0);
+  Recorder<SoSFBool> r1(events, sensor->isActive, "active");
+  Recorder<SoSFVec3f> r2(events, sensor->position_changed, "position");
+  Recorder<SoSFVec3f> r3(events, sensor->centerOfRotation_changed, "center");
+  Recorder<SoSFTime> r4(events, sensor->enterTime, "enter"), r5(events, sensor->exitTime, "exit");
+  const auto without = [&](const char * name) { // the time is not known
+    const size_t start = events.text.find(name);
+    if (start == std::string::npos) return;
+    const size_t end = events.text.find(' ', start);
+    events.text.erase(start, end == std::string::npos ? end : end + 1 - start);
+    if (!events.text.empty() && events.text.back() == ' ') events.text.pop_back();
+  };
+  // The box is 6 along X and 2 along Z, around 5 0 0.
+  look(0, 0, 0, 0);
+  expect("", "outside");
+  look(3, 1, 0.5f, 0);
+  without("enter=");
+  expect("active=TRUE position=(-0.5 1 -2)", "enter");
+  check(sensor->enterTime.getValue().getValue() > 1e9, "enterTime");
+  check(sensor->orientation_changed.getValue().equals(SbRotation(SbVec3f(0, 1, 0), -float(M_PI) / 2), 1e-4f), "orientation_changed");
+  look(3, 1, 0.5f, 0);
+  expect("", "nothing has changed");
+  look(3, 1, 0.5f, 0.5f);
+  expect("", "turned");
+  check(sensor->orientation_changed.getValue().equals(SbRotation(SbVec3f(0, 1, 0), 0.5f - float(M_PI) / 2), 1e-4f), "turned orientation");
+  user.get<SoX3DNavigationInfo>("I")->type = "LOOKAT";
+  SoDB::getSensorManager()->processDelayQueue(TRUE);
+  expect("center=(0 1 -5)", "center of rotation");
+  user.get<SoX3DViewpoint>("V")->centerOfRotation.setValue(0, 2, 0);
+  SoDB::getSensorManager()->processDelayQueue(TRUE);
+  expect("center=(0 2 -5)", "changed center of rotation");
+  user.get<SoX3DTransform>("T")->translation.setValue(0, 0.5f, 0);
+  SoDB::getSensorManager()->processDelayQueue(TRUE);
+  expect("position=(-0.5 0.5 -2) center=(0 1.5 -5)", "the sensor is moved");
+  look(30, 0, 0, 0);
+  without("exit=");
+  expect("active=FALSE position=(0 -0.5 25)", "exit");
+  look(5, 0, 0, 0);
+  events.text.clear();
+  sensor->enabled = FALSE;
+  SoDB::getSensorManager()->processDelayQueue(TRUE);
+  without("exit=");
+  expect("active=FALSE", "disabled");
+  sensor->enabled = TRUE;
+  SoDB::getSensorManager()->processDelayQueue(TRUE);
+  check(sensor->isActive.getValue(), "enabled while inside");
+  user.get<SoX3DTransform>("T")->removeChild(sensor);
+  SoDB::getSensorManager()->processDelayQueue(TRUE);
+  check(!sensor->isActive.getValue(), "removed while inside");
+  user.scene->addChild(sensor);
+  look(0, 0, 0, 0);
+  check(sensor->isActive.getValue(), "added in another place");
+  check(!user.get<SoX3DProximitySensor>("Z")->isActive.getValue(), "box without volume");
+
+  // The time when the viewer passed the side of the box.
+  look(0, 0, 5, 0);
+  look(0, 0, 5.001f, 0);
+  const double before = SbTime::getTimeOfDay().getValue();
+  look(0, 0, 1, 0); // from outside at 3
+  const double after = SbTime::getTimeOfDay().getValue();
+  const double enter = sensor->enterTime.getValue().getValue();
+  check(sensor->isActive.getValue() && enter > before - 0.25 && enter <= after, "interpolated time");
+
+  visibility->enabled = TRUE;
+  Recorder<SoSFBool> r6(events, visibility->isActive, "visible");
+  events.text.clear();
+  look(20, 0, 10, 0);
+  events.text.clear();
+  look(0, 0, 10, 0);
+  check(visibility->isActive.getValue(), "visible");
+  look(0, 0, 10, float(M_PI));
+  check(!visibility->isActive.getValue(), "behind");
+  look(0, 0, 10, 0.7f);
+  check(!visibility->isActive.getValue(), "to the side");
+  look(0, 0, -5, 0);
+  check(visibility->isActive.getValue(), "inside the box");
+  look(0, 0, 10, 0.35f);
+  check(visibility->isActive.getValue(), "partly in view");
+  // A second place for it.
+  SoX3DTransform * other = new SoX3DTransform;
+  other->translation.setValue(100, 0, 0);
+  other->addChild(visibility);
+  user.scene->addChild(other);
+  look(100, 0, 10, 0);
+  check(visibility->isActive.getValue(), "visible in the other place");
+}
+
 void testBackground()
 {
   SoSeparator * root = new SoSeparator;
@@ -2277,26 +3318,6 @@ void testBackground()
 // Readers
 
 // Collects the messages while it exists.
-class Messages {
-public:
-  Messages() {
-    SoReadError::setHandlerCallback(store, &this->errors);
-    SoDebugError::setHandlerCallback(store, &this->warnings);
-  }
-  ~Messages() {
-    SoReadError::setHandlerCallback(SoReadError::getHandlerCallback(), NULL);
-    SoDebugError::setHandlerCallback(print, NULL);
-    SoReadError::setHandlerCallback(print, NULL);
-  }
-  std::string errors, warnings;
-private:
-  static void store(const SoError * error, void * data) {
-    *static_cast<std::string *>(data) += std::string(error->getDebugString().getString()) + "\n";
-  }
-  static void print(const SoError * error, void *) {
-    std::cerr << error->getDebugString().getString() << '\n';
-  }
-};
 
 // Returns the scene with a reference, or NULL.
 SoX3DScene * readText(const std::string & text)
@@ -2462,7 +3483,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 50, "number of node types: " + std::to_string(tested));
+  check(tested == 71, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -2671,10 +3692,42 @@ void testReadErrors()
   expectWarning(c + "DEF A Group { } ROUTE A.children TO A.bboxSize", "can not receive events");
   expectWarning(c + "DEF A TimeSensor { } ROUTE A.time TO A.loop", "do not have the same type");
   expectWarning(c + "DEF A TimeSensor { } ROUTE A.time TO B.loop", "no node with the name \"B\"");
-  expectWarning(c + "PROTO P [ inputOutput SFFloat a 1 ] { Group { } } P { a 2 } Group { }", "PROTO is not supported yet");
-  expectWarning(c + "EXTERNPROTO P [ inputOutput SFFloat a ] \"p.x3dv\" P { } Group { }", "EXTERNPROTO is not");
-  expectWarning(c + "Group { children [ EXTERNPROTO P [ ] [ \"p.x3dv\" ] P { } Group { } ] }", "EXTERNPROTO is not");
-  expectWarning(c + "IMPORT I.a AS b EXPORT c AS d EXPORT e Group { }", "IMPORT is not supported yet");
+  // Prototypes
+  expectError(c + "PROTO P [ inputOutput SFFoo a 1 ] { Group { } }", "\"SFFoo\" is not a type of field");
+  expectError(c + "PROTO P [ foo SFBool a TRUE ] { Group { } }", "access type of a field instead of \"foo\"");
+  expectError(c + "PROTO P [ inputOutput SFBool a ] { Group { } }", "Expected TRUE or FALSE");
+  expectError(c + "PROTO P [ ] { Group { }", "Expected \"}\"");
+  expectError(c + "PROTO P [ ] { Group { } } P { b 1 }", "P has no field \"b\"");
+  expectError(c + "PROTO P [ inputOnly SFBool a ] { Group { } } P { a TRUE }", "is for events");
+  expectWarning(c + "PROTO P [ ] { } P { } Group { }", "no node in the prototype P");
+  expectWarning(c + "PROTO P [ ] { P { } Group { } } P { } Group { }", "no node type \"P\"", 2);
+  expectWarning(c + "PROTO P [ ] { Group { } } PROTO P [ ] { Transform { } } P { }", "already a prototype P");
+  expectWarning(c + "PROTO P [ inputOutput SFBool a TRUE inputOutput SFBool a FALSE ] { Group { } } P { }", "more than one field \"a\"");
+  expectWarning(c + "PROTO P [ ] { Group { children IS a } } P { }", "P has no field \"a\"");
+  expectWarning(c + "PROTO P [ inputOutput SFBool a TRUE ] { TimeSensor { foo IS a } } P { }", "TimeSensor has no field \"foo\"");
+  expectWarning(c + "PROTO P [ inputOutput SFBool a TRUE ] { TimeSensor { cycleInterval IS a } } P { }", "do not have the same type");
+  expectWarning(c + "PROTO P [ inputOnly SFVec3f a ] { Group { bboxSize IS a } } P { }", "access types which fit");
+  expectWarning(c + "PROTO P [ inputOutput SFVec3f a 1 1 1 ] { Box { size IS a } } Shape { geometry P { } }", "access types which fit");
+  expectWarning(c + "Group { bboxSize IS a }", "IS can only be used in a prototype");
+  expectWarning(c + "PROTO P [ ] { Box { } } P { } Group { }", "Box can not be a root node");
+  expectWarning(c + "PROTO P [ ] { Box { } } Shape { appearance P { } }", "Box can not be in the field \"appearance\"");
+  expectWarning(c + "PROTO P [ inputOutput SFBool a TRUE ] { Group { } } DEF X P { } DEF T TimeSensor { } ROUTE X.b TO T.loop", "no field \"b\"", 2);
+  expectWarning(c + "PROTO P [ inputOnly SFBool a ] { Group { } } DEF X P { } DEF T TimeSensor { } ROUTE X.a TO T.loop", "can not send events", 2);
+  expectWarning(c + "EXTERNPROTO P [ inputOutput SFFloat a ] \"p.x3dv\" P { a 1 } P { } Group { }", "prototype P could not be found");
+  expectWarning(c + "Group { children [ EXTERNPROTO P [ ] [ \"p.x3dv\" ] P { } Group { } ] }", "prototype P could not be found");
+  expectWarning(c + "PROTO P [ ] { Extrusion { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "Extrusion (component", 2);
+  {
+    // What is wrong in a prototype is only reported once.
+    Messages once;
+    readClassic("PROTO P [ ] { Group { children USE A } } P { } P { } P { }")->unref();
+    check(once.warnings.find('\n') == once.warnings.length() - 1, "messages for instances: " + once.warnings);
+  }
+  expectWarning(c + "IMPORT I.a AS b Group { }", "no Inline node with the name \"I\"");
+  expectWarning(c + "EXPORT c AS d Group { }", "no node with the name \"c\"");
+  expectWarning(c + "DEF I Inline { } IMPORT I.a EXPORT a", "is imported, and can not be exported");
+  expectWarning(c + "DEF I Inline { } IMPORT I.a Group { children USE a }", "is imported, and can not be used with USE", 2);
+  expectWarning(c + "Inline { url \"none.x3d\" }", "Could not read the file \"none.x3d\"");
+  expectWarning(c + "PROTO P [ ] { Group { } IMPORT I.a } P { }", "IMPORT in a prototype is not supported yet");
   expectWarning(c + "Script { inputOnly SFTime t outputOnly MFNode n inputOutput SFNode m DEF G Group { }\n"
                 "initializeOnly MFVec3f v [ 1 2 3 ] url \"javascript: { }\" } USE G", "Script (component Scripting, level 1)");
   {
@@ -2710,7 +3763,16 @@ void testReadErrors()
   expectWarning(x + "<Shape><Box/><Sphere/></Shape>" + end, "can only have one node");
   expectWarning(x + "<Group><Box/></Group>" + end, "Box can not be in Group");
   expectWarning(x + "<Shape><Box containerField='children'/></Shape>" + end, "Shape has no field \"children\"");
-  expectWarning(x + "<ProtoDeclare name='P'><ProtoBody><Group/></ProtoBody></ProtoDeclare><ProtoInstance name='P'/><Group/>" + end, "ProtoDeclare is not supported yet");
+  expectWarning(x + "<ProtoDeclare name='P'><ProtoBody><Group/></ProtoBody></ProtoDeclare><ProtoInstance name='P'/>" + end, "");
+  expectWarning(x + "<ProtoInstance name='P'/><Group/>" + end, "no prototype \"P\"");
+  expectWarning(x + "<ProtoDeclare/><ProtoInstance/><Group/>" + end, "must have a name");
+  expectWarning(x + "<ProtoDeclare name='P'><Group/></ProtoDeclare><Group/>" + end, "\"Group\" can not be here");
+  expectWarning(x + "<ProtoDeclare name='P'><ProtoInterface><field name='a' type='SFBool'/></ProtoInterface>"
+                "<ProtoBody><Group/></ProtoBody></ProtoDeclare><Group/>" + end, "a type and accessType");
+  expectWarning(x + "<ProtoDeclare name='P'><ProtoBody><Group/></ProtoBody></ProtoDeclare>"
+                "<ProtoInstance name='P'><fieldValue name='a' value='1'/></ProtoInstance>" + end, "P has no field \"a\"");
+  expectWarning(x + "<ProtoDeclare name='P'><ProtoBody><Group><IS><connect/></IS></Group></ProtoBody></ProtoDeclare><Group/>" + end, "a nodeField and a protoField");
+  expectWarning(x + "<IMPORT inlineDEF='a'/><Group/>" + end, "IMPORT element are not complete");
   expectWarning(x + "<Foo><Bar/></Foo><Group/>" + end, "no node type \"Foo\"");
   expectWarning(x + "<Script><![CDATA[ if (a < b) { } ]]></Script><Group/>" + end, "Script (component");
   expectWarning(x + "<ROUTE fromNode='a'/><Group/>" + end, "must have the attribute");
@@ -2740,6 +3802,32 @@ void testReadErrors()
     many += "DEF G" + std::to_string(i) + " Group { children [ " + last + last + "] }\n";
   }
   expectError(many, "more than the limit of 1e+09 nodes");
+  // The same with prototypes, which would need the memory too.
+  std::string protos = c + "PROTO P0 [ ] { Group { } }", values = c + "PROTO P [ ] { Shape { geometry IndexedFaceSet { coordIndex [";
+  for (int i = 1; i < 40; i++) {
+    const std::string last = " P" + std::to_string(i - 1) + " { }";
+    protos += "PROTO P" + std::to_string(i) + " [ ] { Group { children [" + last + last + " ] } }\n";
+  }
+  SoX3DDB::Limits small = old;
+  small.prototypesize = 1e4;
+  SoX3DDB::setLimits(small);
+  expectError(protos + "P39 { }", "made from prototypes is larger than the limit");
+  SoX3DDB::setLimits(old);
+  std::string chain = c + "PROTO P0 [ ] { Group { } }";
+  for (int i = 1; i < 2000; i++) chain += "PROTO P" + std::to_string(i) + " [ ] { P" + std::to_string(i - 1) + " { } }\n";
+  expectError(chain + "P1999 { }", "Prototypes are nested deeper than the limit of 500");
+  expectWarning(chain + "P400 { }", "");
+  std::string nested = c;
+  for (int i = 0; i < 600; i++) nested += "PROTO P [ ] { ";
+  expectError(nested, "nested deeper than the limit of 500");
+  {
+    SoX3DDB::setLimits(small);
+    for (int i = 0; i < 10000; i++) values += "0 1 2 -1 ";
+    values += "] } } }";
+    for (int i = 0; i < 40; i++) values += " P { }";
+    expectError(values, "made from prototypes is larger than the limit");
+    SoX3DDB::setLimits(old);
+  }
   SoX3DDB::Limits limits = old;
   limits.bytes = 100;
   SoX3DDB::setLimits(limits);
@@ -2760,6 +3848,311 @@ SoCallbackAction::Response countNode(void * number, SoCallbackAction *, const So
 {
   ++*static_cast<int *>(number);
   return SoCallbackAction::CONTINUE;
+}
+
+SoNode * named(SoX3DScene * scene, const char * name)
+{
+  SoNode * node = scene->getNamedNode(name);
+  check(node != NULL, std::string("no node ") + name);
+  return node;
+}
+
+void testPrototypes()
+{
+  // The same in both encodings.
+  const char * classic =
+    "PROTO Look [ inputOutput SFColor color 1 0 0 inputOnly SFFloat shine outputOnly SFColor out initializeOnly SFString name \"x\" ] {\n"
+    "  Appearance { material DEF M Material { diffuseColor IS color set_shininess IS shine } }\n"
+    "  DEF C ColorInterpolator { value_changed IS out }\n"
+    "}\n"
+    "PROTO Thing [ inputOutput SFVec3f position 1 2 3 inputOutput SFColor color 0 1 0\n"
+    "  inputOutput SFNode shape Sphere { radius 4 } inputOutput MFNode more [ Shape { } DEF G Group { } ]\n"
+    "  inputOnly SFFloat fraction outputOnly SFVec3f moved ] {\n"
+    "  PROTO Inner [ inputOutput MFNode nodes [ ] ] { Group { children IS nodes } }\n"
+    "  DEF T Transform { translation IS position children [\n"
+    "    Shape { appearance Look { color IS color } geometry IS shape }\n"
+    "    Inner { nodes IS more }\n"
+    "  ] }\n"
+    "  DEF P PositionInterpolator { key [ 0 1 ] keyValue [ 0 0 0, 2 0 0 ] set_fraction IS fraction value_changed IS moved }\n"
+    "  ROUTE P.value_changed TO T.set_scale\n"
+    "}\n"
+    "DEF A Thing { }\n"
+    "DEF B Thing { position 7 8 9 color 0 0 1 shape DEF BOX Box { } more [ ] }\n"
+    "DEF C Thing { more Transform { } }\n"
+    "DEF S ScalarInterpolator { key [ 0 1 ] keyValue [ 0 1 ] }\n"
+    "DEF T Transform { children USE B }\n"
+    "ROUTE S.value_changed TO A.fraction\n"
+    "ROUTE A.moved TO B.position\n"
+    "ROUTE B.position_changed TO C.set_position\n"
+    "ROUTE A.moved TO T.translation\n"
+    "Shape { appearance DEF L Look { color 1 1 0 } }\n"
+    "ROUTE L.color_changed TO B.color\n"
+    "ROUTE S.value_changed TO L.shine\n";
+  const char * xml =
+    "<ProtoDeclare name='Look'><ProtoInterface>\n"
+    "  <field name='color' type='SFColor' accessType='inputOutput' value='1 0 0'/><field name='shine' type='SFFloat' accessType='inputOnly'/>\n"
+    "  <field name='out' type='SFColor' accessType='outputOnly'/><field name='name' type='SFString' accessType='initializeOnly' value='x'/>\n"
+    "</ProtoInterface><ProtoBody>\n"
+    "  <Appearance><Material DEF='M'><IS><connect nodeField='diffuseColor' protoField='color'/><connect nodeField='set_shininess' protoField='shine'/></IS></Material></Appearance>\n"
+    "  <ColorInterpolator DEF='C'><IS><connect nodeField='value_changed' protoField='out'/></IS></ColorInterpolator>\n"
+    "</ProtoBody></ProtoDeclare>\n"
+    "<ProtoDeclare name='Thing'><ProtoInterface>\n"
+    "  <field name='position' type='SFVec3f' accessType='inputOutput' value='1 2 3'/><field name='color' type='SFColor' accessType='inputOutput' value='0 1 0'/>\n"
+    "  <field name='shape' type='SFNode' accessType='inputOutput'><Sphere radius='4'/></field>\n"
+    "  <field name='more' type='MFNode' accessType='inputOutput'><Shape/><Group DEF='G'/></field>\n"
+    "  <field name='fraction' type='SFFloat' accessType='inputOnly'/><field name='moved' type='SFVec3f' accessType='outputOnly'/>\n"
+    "</ProtoInterface><ProtoBody>\n"
+    "  <ProtoDeclare name='Inner'><ProtoInterface><field name='nodes' type='MFNode' accessType='inputOutput'/></ProtoInterface>\n"
+    "    <ProtoBody><Group><IS><connect nodeField='children' protoField='nodes'/></IS></Group></ProtoBody></ProtoDeclare>\n"
+    "  <Transform DEF='T'><IS><connect nodeField='translation' protoField='position'/></IS>\n"
+    "    <Shape><IS><connect nodeField='geometry' protoField='shape'/></IS>\n"
+    "      <ProtoInstance name='Look' containerField='appearance'><IS><connect nodeField='color' protoField='color'/></IS></ProtoInstance></Shape>\n"
+    "    <ProtoInstance name='Inner'><IS><connect nodeField='nodes' protoField='more'/></IS></ProtoInstance>\n"
+    "  </Transform>\n"
+    "  <PositionInterpolator DEF='P' key='0 1' keyValue='0 0 0, 2 0 0'><IS><connect nodeField='set_fraction' protoField='fraction'/>"
+    "<connect nodeField='value_changed' protoField='moved'/></IS></PositionInterpolator>\n"
+    "  <ROUTE fromNode='P' fromField='value_changed' toNode='T' toField='set_scale'/>\n"
+    "</ProtoBody></ProtoDeclare>\n"
+    "<ProtoInstance name='Thing' DEF='A'/>\n"
+    "<ProtoInstance name='Thing' DEF='B'><fieldValue name='position' value='7 8 9'/><fieldValue name='color' value='0 0 1'/>\n"
+    "  <fieldValue name='shape'><Box DEF='BOX'/></fieldValue><fieldValue name='more'/></ProtoInstance>\n"
+    "<ProtoInstance name='Thing' DEF='C'><fieldValue name='more'><Transform/></fieldValue></ProtoInstance>\n"
+    "<ScalarInterpolator DEF='S' key='0 1' keyValue='0 1'/>\n"
+    "<Transform DEF='T'><ProtoInstance name='Thing' USE='B'/></Transform>\n"
+    "<ROUTE fromNode='S' fromField='value_changed' toNode='A' toField='fraction'/>\n"
+    "<ROUTE fromNode='A' fromField='moved' toNode='B' toField='position'/>\n"
+    "<ROUTE fromNode='B' fromField='position_changed' toNode='C' toField='set_position'/>\n"
+    "<ROUTE fromNode='A' fromField='moved' toNode='T' toField='translation'/>\n"
+    "<Shape><ProtoInstance name='Look' DEF='L'><fieldValue name='color' value='1 1 0'/></ProtoInstance></Shape>\n"
+    "<ROUTE fromNode='L' fromField='color_changed' toNode='B' toField='color'/>\n"
+    "<ROUTE fromNode='S' fromField='value_changed' toNode='L' toField='shine'/>\n";
+  Messages messages;
+  SoX3DScene * scenes[] = { readClassic(classic), readXml(xml) };
+  check(messages.errors.empty() && messages.warnings.empty(), messages.errors + messages.warnings);
+  compareScenes(scenes[0], scenes[1]);
+  for (int i = 0; i < 2; i++) {
+    SoX3DScene * scene = scenes[i];
+    SoX3DTransform * a = static_cast<SoX3DTransform *>(named(scene, "A")), * b = static_cast<SoX3DTransform *>(named(scene, "B"));
+    SoX3DTransform * c = static_cast<SoX3DTransform *>(named(scene, "C")), * t = static_cast<SoX3DTransform *>(named(scene, "T"));
+    check(scene->getNumChildren() == 6 && scene->getChild(0) == a, "an instance is its first node");
+    check(!scene->getNamedNode("M") && !scene->getNamedNode("G") && !scene->getNamedNode("P"), "names are only in the prototype");
+    check(a->translation.getValue() == SbVec3f(1, 2, 3) && b->translation.getValue() == SbVec3f(7, 8, 9), "values");
+    SoX3DShape * shapes[] = { static_cast<SoX3DShape *>(a->getChild(0)), static_cast<SoX3DShape *>(b->getChild(0)), static_cast<SoX3DShape *>(c->getChild(0)) };
+    SoX3DMaterial * materials[3];
+    for (int j = 0; j < 3; j++) {
+      materials[j] = static_cast<SoX3DMaterial *>(static_cast<SoX3DAppearance *>(shapes[j]->appearance.getValue())->material.getValue());
+    }
+    check(materials[0]->diffuseColor.getValue() == SbColor(0, 1, 0) && materials[1]->diffuseColor.getValue() == SbColor(0, 0, 1),
+          "value which is passed on");
+    check(shapes[0]->geometry.getValue()->isOfType(SoX3DSphere::getClassTypeId()) && shapes[1]->geometry.getValue() == named(scene, "BOX"),
+          "nodes as values");
+    check(shapes[0]->geometry.getValue() != shapes[2]->geometry.getValue(), "each instance has its own nodes");
+    SoX3DGroup * groups[] = { static_cast<SoX3DGroup *>(a->getChild(1)), static_cast<SoX3DGroup *>(b->getChild(1)), static_cast<SoX3DGroup *>(c->getChild(1)) };
+    check(groups[0]->getNumChildren() == 2 && groups[1]->getNumChildren() == 0 && groups[2]->getNumChildren() == 1, "lists of nodes");
+    check(t->getChild(0) == b, "USE of an instance");
+
+    // Events, through the fields of the instances.
+    static_cast<SoX3DScalarInterpolator *>(named(scene, "S"))->set_fraction = 0.5f;
+    const SbVec3f moved(1, 0, 0);
+    check(near(a->scale.getValue(), moved), "route in a prototype");
+    check(near(t->translation.getValue(), moved) && near(b->translation.getValue(), moved) && near(c->translation.getValue(), moved),
+          "events between instances");
+    check(near(a->translation.getValue(), SbVec3f(1, 2, 3)) && near(c->scale.getValue(), SbVec3f(1, 1, 1)), "other instances");
+    SoX3DAppearance * look = static_cast<SoX3DAppearance *>(named(scene, "L"));
+    check(static_cast<SoX3DMaterial *>(look->material.getValue())->shininess.getValue() == 0.5f, "set_ name in IS");
+    static_cast<SoX3DMaterial *>(look->material.getValue())->diffuseColor.setValue(0.5f, 0.5f, 0.5f);
+    check(materials[1]->diffuseColor.getValue() == SbColor(0.5f, 0.5f, 0.5f), "change in an instance");
+  }
+  SoX3DScene * copy = static_cast<SoX3DScene *>(scenes[0]->copy(TRUE));
+  copy->ref();
+  scenes[0]->unref();
+  scenes[1]->unref();
+  static_cast<SoX3DScalarInterpolator *>(named(copy, "S"))->set_fraction = 1;
+  check(near(static_cast<SoX3DTransform *>(named(copy, "C"))->translation.getValue(), SbVec3f(2, 0, 0)), "events in a copy");
+  copy->unref();
+
+  // Nodes after the first one work, but are not in the scene.
+  User user("PROTO P [ outputOnly SFString key ] { Shape { geometry Box { } } KeySensor { keyPress IS key } Transform { translation 5 0 0 children Shape { geometry Box { } } } }"
+            "DEF P P { } DEF S StringSensor { } DEF W WorldInfo { }");
+  user.key(SoKeyboardEvent::A);
+  SoGetBoundingBoxAction bbox(SbViewportRegion(100, 100));
+  bbox.apply(user.scene);
+  check(near(bbox.getBoundingBox().getMax(), SbVec3f(1, 1, 1)), "only the first node is seen");
+  check(messages.warnings.empty(), messages.warnings);
+}
+
+void writeFile(const std::string & name, const std::string & text)
+{
+  FILE * file = fopen(("x3dprototest/" + name).c_str(), "wb");
+  check(file != NULL, "file " + name);
+  fputs(text.c_str(), file);
+  fclose(file);
+}
+
+SoX3DScene * readFile(const char * name)
+{
+  SoInput in;
+  check(in.openFile((std::string("x3dprototest/") + name).c_str()), std::string("open ") + name);
+  SoX3DScene * scene = SoX3DDB::readAll(&in);
+  if (scene) scene->ref();
+  return scene;
+}
+
+void testExternalFiles()
+{
+  check(system("mkdir -p x3dprototest/sub") == 0, "directory");
+  // Prototypes which use others, also in a loop, with files relative to each.
+  writeFile("main.x3dv", std::string(classicHeader) +
+    "EXTERNPROTO One [ inputOutput SFVec3f a inputOnly SFVec3f in ] [ \"none.x3d#One\" \"sub/protos.x3d#One\" ]\n"
+    "EXTERNPROTO First [ ] \"sub/protos.x3d\"\nEXTERNPROTO Loop [ ] \"sub/loop.x3dv#Loop\"\nEXTERNPROTO Missing [ ] \"sub/protos.x3d#Missing\"\n"
+    "EXTERNPROTO Other [ initializeOnly SFFloat x ] \"sub/protos.x3d#One\"\n"
+    "DEF A One { a 1 0 0 } DEF B One { } DEF F First { } DEF V PositionInterpolator { key 0 keyValue 3 3 3 } ROUTE V.value_changed TO B.in\n");
+  writeFile("sub/protos.x3d", "<X3D version='3.3' profile='Immersive'><Scene><ProtoDeclare name='Zero'><ProtoBody><Group/></ProtoBody></ProtoDeclare>"
+    "<ExternProtoDeclare name='Two' url='\"two.x3dv#Two\"'><field name='b' type='SFVec3f' accessType='inputOutput'/></ExternProtoDeclare>"
+    "<ProtoDeclare name='One'><ProtoInterface><field name='a' type='SFVec3f' accessType='inputOutput' value='9 9 9'/><field name='in' type='SFVec3f' accessType='inputOnly'/></ProtoInterface>"
+    "<ProtoBody><ProtoInstance name='Two'><IS><connect nodeField='b' protoField='a'/><connect nodeField='b' protoField='in'/></IS></ProtoInstance></ProtoBody></ProtoDeclare>"
+    "<Unknown/><Inline url='\"none.x3d\"'/></Scene></X3D>");
+  writeFile("sub/two.x3dv", std::string(classicHeader) +
+    "PROTO Two [ inputOutput SFVec3f b 0 0 0 ] { Transform { translation IS b children DEF T Shape { appearance Appearance { texture ImageTexture { url \"proto test image.x3dtest\" } } } } }");
+  writeFile("sub/proto test image.x3dtest", "");
+  writeFile("sub/loop.x3dv", std::string(classicHeader) + "EXTERNPROTO Pool [ ] \"pool.x3dv#Pool\" PROTO Loop [ ] { Group { children Pool { } } }");
+  writeFile("sub/pool.x3dv", std::string(classicHeader) + "EXTERNPROTO Loop [ ] \"loop.x3dv#Loop\" PROTO Pool [ ] { Group { children Loop { } } }");
+  SbImage::addReadImageCB(readTestImage, NULL);
+  {
+    Messages messages;
+    SoX3DScene * scene = readFile("main.x3dv");
+    check(scene && messages.errors.empty() && messages.warnings.empty(), "external prototypes: " + messages.errors + messages.warnings);
+    SoX3DTransform * a = static_cast<SoX3DTransform *>(named(scene, "A")), * b = static_cast<SoX3DTransform *>(named(scene, "B"));
+    check(a->translation.getValue() == SbVec3f(1, 0, 0) && b->translation.getValue() == SbVec3f(9, 9, 9), "values");
+    check(named(scene, "F")->isOfType(SoX3DGroup::getClassTypeId()), "without a name in the URL");
+    static_cast<SoX3DPositionInterpolator *>(named(scene, "V"))->set_fraction = 0;
+    check(b->translation.getValue() == SbVec3f(3, 3, 3), "event to an external prototype");
+    SoX3DAppearance * appearance = static_cast<SoX3DAppearance *>(static_cast<SoX3DShape *>(a->getChild(0))->appearance.getValue());
+    SbVec2s size;
+    int components = 0;
+    static_cast<SoX3DImageTexture *>(appearance->texture.getValue())->getImage().getValue(size, components);
+    check(components > 0, "texture next to the prototype");
+    scene->unref();
+  }
+  const auto expect = [&](const std::string & nodes, const std::string & message) {
+    writeFile("other.x3dv", classicHeader + nodes);
+    Messages messages;
+    SoX3DScene * scene = readFile("other.x3dv");
+    check(scene && (message.empty() ? messages.warnings.empty() : messages.warnings.find(message) != std::string::npos),
+          nodes + ": " + messages.warnings + messages.errors);
+    return scene;
+  };
+  expect("EXTERNPROTO Loop [ ] \"sub/loop.x3dv#Loop\" Loop { }", "can not be used inside itself")->unref();
+  expect("EXTERNPROTO Missing [ ] \"sub/protos.x3d#Missing\" Missing { }", "Missing could not be found")->unref();
+  expect("EXTERNPROTO One [ inputOutput SFFloat a ] \"sub/protos.x3d#One\" One { a 1 }", "is not the same as in its file")->unref();
+
+  // Inline, with names of its own.
+  const std::string part = "DEF T Transform { children [ DEF S Shape { geometry Box { } } DEF P PlaneSensor { } ] } DEF V Viewpoint { position 0 0 50 }"
+    "DEF K KeySensor { } PROTO Q [ inputOutput SFVec3f v 0 0 0 ] { Transform { translation IS v } } DEF Q Q { } "
+    "EXPORT T AS Moved EXPORT Q EXPORT V EXPORT K ";
+  writeFile("sub/part.x3dv", classicHeader + part + "Inline { url \"deep.x3d\" }");
+  writeFile("sub/deep.x3d", "<X3D version='3.3' profile='Immersive'><Scene><Transform DEF='T' translation='10 0 0'><Shape><Box/></Shape></Transform><EXPORT localDEF='T' AS='Deep'/></Scene></X3D>");
+  const std::string user = "DEF T PositionInterpolator { key 0 keyValue 0 4 0 } DEF I Inline { url [ \"none.x3dv\" \"sub/part.x3dv\" ] } "
+    "DEF J Inline { load FALSE url \"sub/part.x3dv\" } DEF END Transform { } "
+    "IMPORT I.Moved AS M IMPORT I.Q IMPORT J.Moved AS N "
+    "ROUTE T.value_changed TO M.set_translation ROUTE T.value_changed TO Q.v ROUTE Q.v_changed TO N.translation ROUTE M.translation TO END.scale";
+  SoX3DScene * scene = expect(user, "");
+  SoX3DInline * i = static_cast<SoX3DInline *>(named(scene, "I")), * j = static_cast<SoX3DInline *>(named(scene, "J"));
+  check(i->getScene() && i->getNumChildren() == 5 && !j->getScene() && j->getNumChildren() == 0, "load");
+  check(scene->getBoundViewpoint() == i->getScene()->getNamedNode("V"), "viewpoint in an inline file");
+  SoX3DPositionInterpolator * source = static_cast<SoX3DPositionInterpolator *>(named(scene, "T"));
+  SoX3DTransform * moved = static_cast<SoX3DTransform *>(named(i->getScene(), "T"));
+  SoX3DTransform * end = static_cast<SoX3DTransform *>(named(scene, "END"));
+  source->set_fraction = 0;
+  check(moved->translation.getValue() == SbVec3f(0, 4, 0) && end->scale.getValue() == SbVec3f(0, 4, 0), "events to and from an inline file");
+  check(static_cast<SoX3DTransform *>(named(i->getScene(), "Q"))->translation.getValue() == SbVec3f(0, 4, 0), "event to an exported instance");
+  SoGetBoundingBoxAction bbox(SbViewportRegion(100, 100));
+  bbox.apply(scene);
+  check(near(bbox.getBoundingBox().getMax(), SbVec3f(11, 5, 1)), "nodes of nested files");
+  // Loaded later, and removed again.
+  j->load = TRUE;
+  j->update();
+  SoX3DTransform * later = static_cast<SoX3DTransform *>(named(j->getScene(), "T"));
+  check(later != moved, "each has its own nodes");
+  source->keyValue.set1Value(0, 0, 6, 0);
+  source->set_fraction = 0;
+  check(later->translation.getValue() == SbVec3f(0, 6, 0), "event to a file which is loaded later");
+  i->load = FALSE;
+  SoDB::getSensorManager()->processDelayQueue(TRUE);
+  check(!i->getScene() && i->getNumChildren() == 0, "removed");
+  source->set_fraction = 0;
+  i->load = TRUE;
+  i->update();
+  source->keyValue.set1Value(0, 0, 7, 0);
+  source->set_fraction = 0;
+  check(static_cast<SoX3DTransform *>(named(i->getScene(), "T"))->translation.getValue() == SbVec3f(0, 7, 0), "loaded again");
+
+  // The file is not part of what is written, and a copy reads it again.
+  std::vector<char> buffer;
+  const std::string text = write(i, FALSE, buffer);
+  check(text.find("part.x3dv") != std::string::npos && text.find("X3DTransform") == std::string::npos, "written: " + text);
+  SoX3DScene * copy = static_cast<SoX3DScene *>(scene->copy());
+  copy->ref();
+  check(copy->getBoundViewpoint() != NULL && copy->getBoundViewpoint() != scene->getBoundViewpoint(), "copy");
+  copy->unref();
+  copy = static_cast<SoX3DScene *>(scene->copy(TRUE));
+  copy->ref();
+  (void) copy->getBoundViewpoint(); // reads the files
+  SoX3DTransform * copyend = static_cast<SoX3DTransform *>(named(copy, "END"));
+  const SbVec3f before = copyend->scale.getValue();
+  source->keyValue.set1Value(0, 0, 8, 0);
+  source->set_fraction = 0;
+  check(end->scale.getValue() == SbVec3f(0, 8, 0) && copyend->scale.getValue() == before, "a copy does not get events from the original");
+  SoX3DPositionInterpolator * copysource = static_cast<SoX3DPositionInterpolator *>(named(copy, "T"));
+  copysource->keyValue.set1Value(0, 0, 9, 0);
+  copysource->set_fraction = 0;
+  check(copyend->scale.getValue() == SbVec3f(0, 9, 0) && end->scale.getValue() == SbVec3f(0, 8, 0), "events to and from a file in a copy");
+  copy->unref();
+  scene->unref();
+
+  // Sensors and anchors in an inline file.
+  {
+    writeFile("sub/click.x3dv", std::string(classicHeader) + "DEF NEAR Viewpoint { } DEF FAR Viewpoint { position 0 0 99 } Anchor { url \"#FAR\" children Shape { geometry Box { } } }"
+              "Transform { translation 3 0 0 children [ DEF T TouchSensor { } Shape { geometry Box { } } ] } DEF K KeySensor { }");
+    User clicker("DEF FAR Viewpoint { } DEF I Inline { url \"x3dprototest/sub/click.x3dv\" }");
+    SoX3DScene * inner = static_cast<SoX3DInline *>(named(clicker.scene, "I"))->getScene();
+    clicker.button(0, 0, true);
+    clicker.button(0, 0, false);
+    check(clicker.scene->getBoundViewpoint() == inner->getNamedNode("FAR"), "names for an anchor");
+    clicker.button(3, 0, true);
+    check(static_cast<SoX3DTouchSensor *>(named(inner, "T"))->isActive.getValue(), "sensor in an inline file");
+    clicker.button(3, 0, false);
+    clicker.key(SoKeyboardEvent::A);
+    check(static_cast<SoX3DKeySensor *>(named(inner, "K"))->isActive.getValue(), "key sensor in an inline file");
+  }
+
+  writeFile("self.x3dv", std::string(classicHeader) + "Group { } Inline { url \"self.x3dv\" } Inline { url \"x3dprototest/self.x3dv\" }");
+  {
+    Messages messages;
+    scene = readFile("self.x3dv");
+    check(scene && messages.warnings.find("as it is inside itself") != std::string::npos, "file in itself: " + messages.warnings);
+    scene->unref();
+  }
+  writeFile("scene.iv", "#Inventor V2.1 ascii\nSeparator { Cube { width 8 } }\n");
+  scene = expect("Inline { url \"scene.iv\" }", "");
+  bbox.apply(scene);
+  check(near(bbox.getBoundingBox().getMax(), SbVec3f(4, 1, 1)), "Inventor file");
+  scene->unref();
+  expect("DEF I Inline { url \"sub/part.x3dv\" } IMPORT I.T DEF X Transform { } ROUTE X.scale TO T.scale", "does not export a node with the name \"T\"")->unref();
+  expect("DEF I Inline { url \"sub/part.x3dv\" } IMPORT I.Moved DEF X Transform { } ROUTE X.scale TO Moved.foo", "has no field \"foo\"")->unref();
+  writeFile("bad.x3dv", std::string(classicHeader) + "Group {");
+  {
+    writeFile("other.x3dv", std::string(classicHeader) + "Inline { url [ \"bad.x3dv\" \"scene.iv\" ] }");
+    Messages messages;
+    scene = readFile("other.x3dv");
+    check(scene && messages.errors.find("bad.x3dv:3: Expected") != std::string::npos && scene->getNumChildren() == 1 &&
+          static_cast<SoX3DInline *>(scene->getChild(0))->getNumChildren() == 1, "the next file is used after an error");
+    scene->unref();
+  }
+  SbImage::removeReadImageCB(readTestImage, NULL);
+  const char * names[] = { "sub/protos.x3d", "sub/two.x3dv", "sub/proto test image.x3dtest", "sub/loop.x3dv", "sub/pool.x3dv", "sub/part.x3dv", "sub/deep.x3d",
+                           "sub/click.x3dv", "main.x3dv", "other.x3dv", "self.x3dv", "scene.iv", "bad.x3dv", "sub", "" };
+  for (size_t k = 0; k < sizeof(names) / sizeof(names[0]); k++) remove((std::string("x3dprototest/") + names[k]).c_str());
 }
 
 void testReadFiles()
@@ -2955,10 +4348,12 @@ int main(int argc, char ** argv)
     { "textures", testTextures }, { "texcoords", testTexCoords },
     { "rendertextures", testRenderTextures },
     { "lights", testLights }, { "bindable", testBindable },
-    { "time", testTime }, { "background", testBackground },
+    { "time", testTime }, { "background", testBackground }, { "events", testEvents }, { "switch", testSwitch },
+    { "elevationgrid", testElevationGrid }, { "pointlights", testPointLights },
+    { "touch", testTouch }, { "drag", testDrag }, { "anchor", testAnchor }, { "keys", testKeys }, { "environmental", testEnvironmental },
     { "readfields", testReadFields }, { "readscene", testReadScene },
     { "readerrors", testReadErrors }, { "readfiles", testReadFiles },
-    { "scene", testScene } };
+    { "scene", testScene }, { "prototypes", testPrototypes }, { "externalfiles", testExternalFiles } };
 
   SoDB::init();
   SoInteraction::init();

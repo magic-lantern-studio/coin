@@ -99,6 +99,7 @@
 #include <Inventor/sensors/SoFieldSensor.h>
 
 #include "coindefs.h"
+#include "x3d/SoX3DEventsP.h"
 #include "x3d/SoX3DMacrosP.h"
 
 class SoX3DTimeDependentNodeP {
@@ -172,6 +173,7 @@ SoX3DTimeDependentNodeP::update(const double now)
     return;
   }
   this->updating = TRUE;
+  SoX3DEvents::start(SbTime(now));
   if (!this->active) this->activate(now);
   else {
     const double stop = PUBLIC(this)->stopTime.getValue().getValue();

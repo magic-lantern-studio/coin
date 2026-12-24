@@ -68,32 +68,11 @@
 
 #include <Inventor/X3Dnodes/SoX3DDirectionalLight.h>
 
-#include <Inventor/SbColor4f.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
-#include <Inventor/elements/SoGLLightIdElement.h>
-#include <Inventor/elements/SoLightElement.h>
-#include <Inventor/elements/SoModelMatrixElement.h>
-#include <Inventor/elements/SoViewingMatrixElement.h>
-#include <Inventor/lists/SoNodeList.h>
-#include <Inventor/misc/SoState.h>
-#include <Inventor/system/gl.h>
 
+#include "x3d/SoX3DLightsP.h"
 #include "x3d/SoX3DMacrosP.h"
-
-// Grouping nodes and the scene add the lights before the other children are
-// traversed. They must not be added again when they are reached.
-static SbBool
-is_added(SoState * state, const SoNode * light)
-{
-  const SoNodeList & lights = SoLightElement::getLights(state);
-  if (lights.find(light) < 0) return FALSE;
-  const SbMatrix matrix = SoModelMatrixElement::get(state) * SoViewingMatrixElement::get(state);
-  for (int i = 0; i < lights.getLength(); i++) {
-    if (lights[i] == light && SoLightElement::getMatrix(state, i).equals(matrix, 1e-4f)) return TRUE;
-  }
-  return FALSE;
-}
 
 SO_NODE_SOURCE(SoX3DDirectionalLight);
 
@@ -135,23 +114,17 @@ void
 SoX3DDirectionalLight::GLRender(SoGLRenderAction * action)
 {
   SoState * state = action->getState();
-  if (!this->on.getValue() || is_added(state, this)) return;
+  if (!this->on.getValue() || SoX3DLights::isAdded(state, this)) return;
 
   inherited::GLRender(action);
-  const int index = SoGLLightIdElement::get(state);
-  if (index < 0) return; // too many lights
-  SbColor4f ambient;
-  ambient.setValue(this->color.getValue().getValue());
-  ambient *= this->ambientIntensity.getValue();
-  ambient[3] = 1.0f;
-  glLightfv(GLenum(GL_LIGHT0 + index), GL_AMBIENT, ambient.getValue());
+  SoX3DLights::setAmbient(state, this->color.getValue(), this->ambientIntensity.getValue());
 }
 
 // Doc in parent
 void
 SoX3DDirectionalLight::callback(SoCallbackAction * action)
 {
-  if (this->on.getValue() && !is_added(action->getState(), this)) inherited::callback(action);
+  if (this->on.getValue() && !SoX3DLights::isAdded(action->getState(), this)) inherited::callback(action);
 }
 
 #endif // HAVE_X3D

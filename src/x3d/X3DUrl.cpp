@@ -56,23 +56,29 @@ SoX3DUrl::getInputDirectories(void)
   return directories;
 }
 
-static thread_local const SoX3DUrl::Directories * read_directories = NULL;
+static thread_local const SoX3DUrl::Context * read_context = NULL;
 
-SoX3DUrl::ReadScope::ReadScope(const Directories & directories)
-  : previous(read_directories)
+SoX3DUrl::ReadScope::ReadScope(const Context & context)
+  : previous(read_context)
 {
-  read_directories = &directories;
+  read_context = &context;
 }
 
 SoX3DUrl::ReadScope::~ReadScope()
 {
-  read_directories = this->previous;
+  read_context = this->previous;
 }
 
 SoX3DUrl::Directories
 SoX3DUrl::getReadDirectories(void)
 {
-  return read_directories ? *read_directories : Directories();
+  return read_context ? read_context->directories : Directories();
+}
+
+const SoX3DUrl::Context *
+SoX3DUrl::getContext(void)
+{
+  return read_context;
 }
 
 // Whether the string starts with a URL scheme. A single letter is a drive.

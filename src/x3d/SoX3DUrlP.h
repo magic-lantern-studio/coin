@@ -37,6 +37,8 @@
 #error this is a private header file
 #endif // !COIN_INTERNAL
 
+#include <memory>
+#include <string>
 #include <vector>
 
 #include <Inventor/SbString.h>
@@ -49,15 +51,24 @@ public:
   // The directories SoInput uses at the moment.
   static Directories getInputDirectories(void);
 
-  // While it exists, nodes which are made in this thread get the directories from
-  // getReadDirectories(). They must exist as long.
+  // About the file which is being read.
+  struct Context {
+    Directories directories;
+    std::vector<std::string> files;  // this one, after those it is inlined by
+    std::shared_ptr<int> numfiles;   // how many there are in all
+  };
+
+  // While it exists, nodes which are made in this thread get the context from
+  // getContext(). It must exist as long.
   class ReadScope {
   public:
-    ReadScope(const Directories & directories);
+    ReadScope(const Context & context);
     ~ReadScope();
   private:
-    const Directories * previous;
+    const Context * previous;
   };
+  // Returns NULL if there is no such object.
+  static const Context * getContext(void);
   // Returns an empty list if there is no such object.
   static Directories getReadDirectories(void);
 

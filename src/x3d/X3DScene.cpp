@@ -72,15 +72,26 @@
 #include <Inventor/SbString.h>
 #include <Inventor/SbViewportRegion.h>
 #include <Inventor/SoPath.h>
+#include <Inventor/X3Dnodes/SoX3DAnchor.h>
 #include <Inventor/X3Dnodes/SoX3DBackgroundNode.h>
+#include <Inventor/X3Dnodes/SoX3DEnvironmentalSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
+#include <Inventor/X3Dnodes/SoX3DInline.h>
+#include <Inventor/X3Dnodes/SoX3DKeyDeviceSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DNavigationInfo.h>
+#include <Inventor/X3Dnodes/SoX3DPointingDeviceSensorNode.h>
+#include <Inventor/X3Dnodes/SoX3DSwitch.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
+#include <Inventor/actions/SoHandleEventAction.h>
 #include <Inventor/elements/SoModelMatrixElement.h>
+#include <Inventor/elements/SoProjectionMatrixElement.h>
+#include <Inventor/elements/SoViewingMatrixElement.h>
+#include <Inventor/events/SoKeyboardEvent.h>
+#include <Inventor/errors/SoDebugError.h>
 #include <Inventor/fields/SoSFBool.h>
 #include <Inventor/misc/SoChildList.h>
 #include <Inventor/misc/SoState.h>
@@ -90,7 +101,11 @@
 #include "coindefs.h"
 #include "x3d/SoX3DBindingStackP.h"
 #include "x3d/SoX3DChildListP.h"
+#include "x3d/SoX3DEventsP.h"
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DNodeRefP.h"
+#include "x3d/SoX3DPointerP.h"
+#include "x3d/SoX3DViewP.h"
 
 class SoX3DSceneP {
 public:
@@ -101,21 +116,32 @@ public:
 
   // More than this is not useful, as OpenGL has few lights.
   static const size_t MAXLIGHTS = 256;
+  // How many places all of the environmental sensors can be in.
+  static const size_t MAXINSTANCES = 10000;
 
   SoX3DSceneP(SoX3DScene * scene)
     : master(scene), sensor(syncCB, this), dirty(TRUE), syncing(FALSE), structureversion(0),
-      camera(NULL), lastviewpoint(NULL) { }
+      camera(NULL), lastviewpoint(NULL), haspointing(FALSE), hasview(FALSE), numinstances(0)
+  {
+    this->view.hasprevious = FALSE;
+  }
 
   static void syncCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor)) {
     static_cast<SoX3DSceneP *>(closure)->sync();
+    static_cast<SoX3DSceneP *>(closure)->updateSensors();
   }
   void sync(void);
   void collect(void);
   SbBool collect(SoNode * node);
+  void collectKept(SoX3DSceneP & destination) const;
   void updateCamera(void);
   SbMatrix getMatrix(const Chain & chain) const;
+  SbBool isUsed(const Chain & chain) const;
   template <class Action> void addLights(Action * action, void (SoNode::*method)(Action *));
   void renderBackground(SoGLRenderAction * action);
+  void setView(SoState * state);
+  void updateSensors(void);
+  SbBool handleKey(SoHandleEventAction * action);
 
   struct Component { SbString name; int level; };
   struct Meta { SbString name, content; };
@@ -127,6 +153,9 @@ public:
   std::vector<Meta> meta;
   std::vector<Unit> units;
   std::map<std::string, SoNode *> names; // these have a reference
+  std::vector<SoNode *> kept; // nodes of prototypes which are not in the scene, also with a reference
+  std::map<std::string, SoX3DNodeRef> exports; // and these
+  std::vector<SoX3DImportRoute> importroutes; // and these
 
   SoOneShotSensor sensor;
   SbBool dirty; // nodes have been added or removed
@@ -138,7 +167,8 @@ public:
   std::vector<SoX3DBindableNode *> bindables[NUM_KINDS];
   std::map<const SoNode *, Chain> chains; // to the first instance of those
   std::vector<std::pair<SoNode *, Chain> > lights;
-  std::set<const SoNode *> nolights; // groups without lights which have been searched
+  std::set<const SoNode *> single; // groups which only have to be searched once
+  std::vector<SoX3DKeyDeviceSensorNode *> keysensors;
   Chain current;
 
   SoX3DBindingStack stacks[NUM_KINDS];
@@ -147,6 +177,16 @@ public:
   const SoX3DBindableNode * lastviewpoint;
   SbVec3f lastposition; // of the viewpoint
   SbRotation lastorientation;
+
+  SoX3DPointer pointer;
+  SbBool haspointing; // whether there are nodes which need it
+
+  typedef std::map<SoX3DEnvironmentalSensorNode *, std::vector<Chain> > EnvironmentalSensors;
+  EnvironmentalSensors environmental;
+  std::set<SoX3DEnvironmentalSensorNode *> updated; // these have a reference
+  SoX3DView view;
+  SbBool hasview; // it has been rendered
+  size_t numinstances;
 };
 
 #define PRIVATE(obj) ((obj)->pimpl)
@@ -154,13 +194,14 @@ public:
 
 SO_NODE_SOURCE(SoX3DScene);
 
-// Returns whether there are lights below the node.
+// Returns whether there is something below the node for which all of the places it
+// is in matter.
 SbBool
 SoX3DSceneP::collect(SoNode * node)
 {
   // Most nodes are not interesting, and this skips what is used several times.
   // It also keeps the time linear if groups use the same groups again and again.
-  if (this->nolights.count(node)) return FALSE;
+  if (this->single.count(node)) return FALSE;
 
   if (node->isOfType(SoX3DBindableNode::getClassTypeId())) {
     int kind = -1;
@@ -176,17 +217,44 @@ SoX3DSceneP::collect(SoNode * node)
     if (this->lights.size() < MAXLIGHTS) this->lights.push_back(std::make_pair(node, this->current));
     return this->lights.size() < MAXLIGHTS;
   }
+  if (node->isOfType(SoX3DEnvironmentalSensorNode::getClassTypeId())) {
+    if (this->numinstances >= MAXINSTANCES) return FALSE;
+    this->environmental[static_cast<SoX3DEnvironmentalSensorNode *>(node)].push_back(this->current);
+    this->numinstances++;
+    return TRUE;
+  }
+  if (node->isOfType(SoX3DInline::getClassTypeId())) {
+    SoX3DInline * inlinenode = static_cast<SoX3DInline *>(node);
+    inlinenode->update();
+    if (inlinenode->getScene()) inlinenode->getScene()->pimpl->collectKept(*this);
+  }
+  if (node->isOfType(SoX3DKeyDeviceSensorNode::getClassTypeId())) {
+    this->keysensors.push_back(static_cast<SoX3DKeyDeviceSensorNode *>(node));
+    this->single.insert(node);
+    return FALSE;
+  }
+  if (node->isOfType(SoX3DPointingDeviceSensorNode::getClassTypeId()) ||
+      node->isOfType(SoX3DAnchor::getClassTypeId())) this->haspointing = TRUE;
   if (!node->isOfType(SoGroup::getClassTypeId())) return FALSE;
 
-  SbBool haslights = FALSE;
+  SbBool several = FALSE;
   const SoChildList * children = node->getChildren();
   for (int i = 0; children && i < children->getLength(); i++) {
     this->current.push_back(i);
-    if (this->collect((*children)[i])) haslights = TRUE;
+    if (this->collect((*children)[i])) several = TRUE;
     this->current.pop_back();
   }
-  if (!haslights) this->nolights.insert(node);
-  return haslights;
+  if (!several) this->single.insert(node);
+  return several;
+}
+
+// Key sensors do not have to be in the scene.
+void
+SoX3DSceneP::collectKept(SoX3DSceneP & destination) const
+{
+  for (size_t i = 0; i < this->kept.size(); i++) {
+    if (this->kept[i]->isOfType(SoX3DKeyDeviceSensorNode::getClassTypeId())) (void) destination.collect(this->kept[i]);
+  }
 }
 
 void
@@ -195,10 +263,15 @@ SoX3DSceneP::collect(void)
   for (int i = 0; i < NUM_KINDS; i++) this->bindables[i].clear();
   this->chains.clear();
   this->lights.clear();
-  this->nolights.clear();
+  this->keysensors.clear();
+  this->environmental.clear();
+  this->numinstances = 0;
+  this->haspointing = FALSE;
+  this->single.clear();
   this->current.clear();
   (void) this->collect(PUBLIC(this));
-  this->nolights.clear();
+  this->collectKept(*this);
+  this->single.clear();
 }
 
 // Brings what depends on the contents of the scene up to date.
@@ -269,6 +342,19 @@ SoX3DSceneP::updateCamera(void)
   wanted->unref();
 }
 
+// Whether a node is not in a part of a switch which is not used.
+SbBool
+SoX3DSceneP::isUsed(const Chain & chain) const
+{
+  const SoNode * node = PUBLIC(this);
+  for (size_t i = 0; i < chain.size(); i++) {
+    if (node->isOfType(SoX3DSwitch::getClassTypeId()) &&
+        static_cast<const SoX3DSwitch *>(node)->whichChoice.getValue() != chain[i]) return FALSE;
+    node = (*node->getChildren())[chain[i]];
+  }
+  return TRUE;
+}
+
 // Adds the lights for all of the scene: those which are root nodes, and those
 // which are global. They do nothing when they are traversed later.
 template <class Action> void
@@ -282,6 +368,7 @@ SoX3DSceneP::addLights(Action * action, void (SoNode::*method)(Action *))
       const SoField * global = light->getField("global");
       if (!global || !static_cast<const SoSFBool *>(global)->getValue()) continue;
     }
+    if (!this->isUsed(chain)) continue;
     const SbMatrix old = SoModelMatrixElement::get(state);
     SoModelMatrixElement::mult(state, light, this->getMatrix(chain));
     (light->*method)(action);
@@ -303,6 +390,94 @@ SoX3DSceneP::renderBackground(SoGLRenderAction * action)
   state->pop();
 }
 
+// Stores the view the scene is rendered with, and has the sensors updated if it is
+// another one. They can not send events while it is being rendered.
+void
+SoX3DSceneP::setView(SoState * state)
+{
+  if (this->environmental.empty()) return;
+  const SbMatrix toworld = SoModelMatrixElement::get(state);
+  const SbMatrix toeye = toworld * SoViewingMatrixElement::get(state);
+  const SbMatrix toclip = toeye * SoProjectionMatrixElement::get(state);
+  if (this->hasview && toclip == this->view.scenetoclip) return;
+  if (toeye.det4() == 0.0f) return;
+  this->view.scenetoclip = toclip;
+  this->view.cameratoscene = toeye.inverse();
+  this->hasview = TRUE;
+  this->sensor.schedule();
+}
+
+void
+SoX3DSceneP::updateSensors(void)
+{
+  if (!this->hasview) return;
+  const SbTime now = SbTime::getTimeOfDay();
+  this->view.hasprevious = this->view.hasprevious && now - this->view.time < SbTime(0.25);
+  this->view.previoustime = this->view.time;
+  this->view.time = now;
+  this->view.hascenter = FALSE;
+  SoX3DNavigationInfo * info = static_cast<SoX3DNavigationInfo *>(this->stacks[NAVIGATIONINFO].getBound());
+  SoNode * viewpoint = this->stacks[VIEWPOINT].getBound();
+  if (info && viewpoint && viewpoint->isOfType(SoX3DViewpoint::getClassTypeId()) && info->type.find("LOOKAT") >= 0) {
+    this->view.hascenter = TRUE;
+    this->getMatrix(this->chains[viewpoint]).multVecMatrix(
+      static_cast<SoX3DViewpoint *>(viewpoint)->centerOfRotation.getValue(), this->view.center);
+  }
+
+  // The events can change the scene, so everything is computed before them.
+  std::vector<std::pair<SoX3DEnvironmentalSensorNode *, std::vector<SbMatrix> > > updates;
+  EnvironmentalSensors::const_iterator it;
+  for (it = this->environmental.begin(); it != this->environmental.end(); ++it) {
+    std::vector<SbMatrix> matrices;
+    for (size_t i = 0; i < it->second.size(); i++) {
+      const SbMatrix matrix = this->getMatrix(it->second[i]);
+      if (matrix.det4() != 0.0f) matrices.push_back(matrix);
+    }
+    updates.push_back(std::make_pair(it->first, matrices));
+    if (this->updated.insert(it->first).second) it->first->ref();
+  }
+  // Those which have been removed.
+  std::vector<SoX3DEnvironmentalSensorNode *> removed;
+  std::set<SoX3DEnvironmentalSensorNode *>::const_iterator old;
+  for (old = this->updated.begin(); old != this->updated.end(); ++old) {
+    if (this->environmental.count(*old)) continue;
+    updates.push_back(std::make_pair(*old, std::vector<SbMatrix>()));
+    removed.push_back(*old);
+  }
+
+  {
+    const SoX3DEvents::Scope scope(now);
+    for (size_t i = 0; i < updates.size(); i++) {
+      const std::vector<SbMatrix> & matrices = updates[i].second;
+      updates[i].first->update(this->view, matrices.empty() ? NULL : &matrices[0], int(matrices.size()));
+    }
+  }
+  for (size_t i = 0; i < removed.size(); i++) {
+    this->updated.erase(removed[i]);
+    removed[i]->unref();
+  }
+  this->view.cameratoscene.multVecMatrix(SbVec3f(0.0f, 0.0f, 0.0f), this->view.previousposition);
+  this->view.hasprevious = TRUE;
+}
+
+// Returns whether the key is used by a sensor.
+SbBool
+SoX3DSceneP::handleKey(SoHandleEventAction * action)
+{
+  const SoEvent * event = action->getEvent();
+  if (!event->isOfType(SoKeyboardEvent::getClassTypeId())) return FALSE;
+  const std::vector<SoX3DKeyDeviceSensorNode *> sensors = this->keysensors;
+  SbBool used = FALSE;
+  // Nothing is removed by the events until all of the sensors are done.
+  const SoX3DEvents::Scope scope(event->getTime() == SbTime::zero() ? SbTime::getTimeOfDay() : event->getTime());
+  for (size_t i = 0; i < sensors.size(); i++) {
+    if (!sensors[i]->enabled.getValue()) continue;
+    sensors[i]->processKey(static_cast<const SoKeyboardEvent *>(event));
+    used = TRUE;
+  }
+  return used;
+}
+
 /*!
   Constructor.
 */
@@ -320,10 +495,27 @@ SoX3DScene::~SoX3DScene()
 {
   SoX3DSceneP * pimpl = PRIVATE(this);
   PRIVATE(this) = NULL; // for notify()
-  pimpl->sensor.unschedule();
+  if (pimpl->sensor.isScheduled()) pimpl->sensor.unschedule();
   std::map<std::string, SoNode *>::iterator it;
   for (it = pimpl->names.begin(); it != pimpl->names.end(); ++it) it->second->unref();
   if (pimpl->camera) pimpl->camera->unref();
+  for (size_t i = 0; i < pimpl->importroutes.size(); i++) {
+    for (int j = 0; j < 2; j++) {
+      const SoX3DImportRoute::End & end = pimpl->importroutes[i].ends[j];
+      if (end.inlinenode) {
+        end.inlinenode->removeImporter(this);
+        end.inlinenode->unref();
+      }
+      else if (end.node.node) end.node.node->unref();
+    }
+  }
+  std::map<std::string, SoX3DNodeRef>::iterator exported;
+  for (exported = pimpl->exports.begin(); exported != pimpl->exports.end(); ++exported) {
+    if (exported->second.node) exported->second.node->unref();
+  }
+  for (size_t i = 0; i < pimpl->kept.size(); i++) pimpl->kept[i]->unref();
+  std::set<SoX3DEnvironmentalSensorNode *>::iterator node;
+  for (node = pimpl->updated.begin(); node != pimpl->updated.end(); ++node) (*node)->unref();
   delete pimpl;
 }
 
@@ -523,6 +715,71 @@ SoX3DScene::getNamedNode(const SbName & name) const
   return it == PRIVATE(this)->names.end() ? NULL : it->second;
 }
 
+// Keeps a node which is not in the scene, but sends or gets events.
+void
+SoX3DScene::keepNode(SoNode * node)
+{
+  node->ref();
+  PRIVATE(this)->kept.push_back(node);
+  PRIVATE(this)->dirty = TRUE;
+}
+
+void
+SoX3DScene::setExport(const std::string & name, const SoX3DNodeRef & node)
+{
+  if (node.node) node.node->ref();
+  SoX3DNodeRef & destination = PRIVATE(this)->exports[name];
+  if (destination.node) destination.node->unref();
+  destination = node;
+}
+
+void
+SoX3DScene::addImportRoute(const SoX3DImportRoute & route)
+{
+  PRIVATE(this)->importroutes.push_back(route);
+  for (int i = 0; i < 2; i++) {
+    const SoX3DImportRoute::End & end = route.ends[i];
+    if (end.inlinenode) {
+      end.inlinenode->ref();
+      end.inlinenode->addImporter(this);
+    }
+    else if (end.node.node) end.node.node->ref();
+  }
+}
+
+// Makes the routes to nodes in other files, if those have been read. When they are
+// removed, the connections of the nodes in them are too.
+void
+SoX3DScene::connectImports(void)
+{
+  for (size_t i = 0; i < PRIVATE(this)->importroutes.size(); i++) {
+    const SoX3DImportRoute & route = PRIVATE(this)->importroutes[i];
+    SoX3DNodeRef nodes[2];
+    SbBool ready = TRUE;
+    std::string problem;
+    for (int j = 0; j < 2; j++) {
+      const SoX3DImportRoute::End & end = route.ends[j];
+      if (!end.inlinenode) {
+        nodes[j] = end.node;
+        continue;
+      }
+      const SoX3DScene * scene = end.inlinenode->getScene();
+      if (!scene) ready = FALSE;
+      else {
+        const std::map<std::string, SoX3DNodeRef> & exports = PRIVATE(scene)->exports;
+        const std::map<std::string, SoX3DNodeRef>::const_iterator it = exports.find(end.exported);
+        if (it != exports.end()) nodes[j] = it->second;
+        else problem = "The file does not export a node with the name \"" + end.exported + "\".";
+      }
+    }
+    if (!ready) continue;
+    if (problem.empty()) problem = SoX3DNodeRef::connect(nodes[0], route.ends[0].field, nodes[1], route.ends[1].field);
+    if (!problem.empty()) {
+      SoDebugError::postWarning("SoX3DScene", "%sROUTE: %s", route.location.c_str(), problem.c_str());
+    }
+  }
+}
+
 /*!
   Returns the bound viewpoint, or \c NULL if there is none.
 */
@@ -595,6 +852,7 @@ void
 SoX3DScene::GLRenderBelowPath(SoGLRenderAction * action)
 {
   PRIVATE(this)->sync();
+  PRIVATE(this)->setView(action->getState());
   PRIVATE(this)->renderBackground(action);
   SoState * state = action->getState();
   state->push();
@@ -608,12 +866,31 @@ void
 SoX3DScene::GLRenderInPath(SoGLRenderAction * action)
 {
   PRIVATE(this)->sync();
+  PRIVATE(this)->setView(action->getState());
   PRIVATE(this)->renderBackground(action);
   SoState * state = action->getState();
   state->push();
   PRIVATE(this)->addLights(action, &SoNode::GLRender);
   inherited::GLRenderInPath(action);
   state->pop();
+}
+
+// Doc in parent
+void
+SoX3DScene::handleEvent(SoHandleEventAction * action)
+{
+  PRIVATE(this)->sync();
+  // The sensors have all events while the button is pressed.
+  if (!PRIVATE(this)->pointer.isPressed()) {
+    inherited::handleEvent(action);
+    if (action->isHandled()) return;
+    if (PRIVATE(this)->handleKey(action)) {
+      action->setHandled();
+      return;
+    }
+    if (!PRIVATE(this)->haspointing) return;
+  }
+  if (PRIVATE(this)->pointer.handleEvent(action, this)) action->setHandled();
 }
 
 // Doc in parent
@@ -634,6 +911,20 @@ SoX3DScene::notify(SoNotList * list)
   inherited::notify(list);
 }
 
+// Connections are only made to the copy of a node if it is known from the start
+// that there will be one.
+SoNode *
+SoX3DScene::addToCopyDict(void) const
+{
+  const SbBool first = SoFieldContainer::checkCopy(this) == NULL;
+  SoNode * copy = inherited::addToCopyDict();
+  if (!first) return copy;
+  for (size_t i = 0; i < PRIVATE(this)->kept.size(); i++) (void) PRIVATE(this)->kept[i]->addToCopyDict();
+  std::map<std::string, SoNode *>::const_iterator it;
+  for (it = PRIVATE(this)->names.begin(); it != PRIVATE(this)->names.end(); ++it) (void) it->second->addToCopyDict();
+  return copy;
+}
+
 // Doc in parent
 void
 SoX3DScene::copyContents(const SoFieldContainer * from, SbBool copyconnections)
@@ -645,10 +936,40 @@ SoX3DScene::copyContents(const SoFieldContainer * from, SbBool copyconnections)
   PRIVATE(this)->components = source->components;
   PRIVATE(this)->meta = source->meta;
   PRIVATE(this)->units = source->units;
+  for (size_t i = 0; i < source->kept.size(); i++) {
+    SoFieldContainer * node = SoFieldContainer::findCopy(source->kept[i], copyconnections);
+    if (node) this->keepNode(static_cast<SoNode *>(node));
+  }
   std::map<std::string, SoNode *>::const_iterator it;
   for (it = source->names.begin(); it != source->names.end(); ++it) {
     SoFieldContainer * node = SoFieldContainer::findCopy(it->second, copyconnections);
     if (node) this->setNamedNode(it->first.c_str(), static_cast<SoNode *>(node));
+  }
+
+  const auto find = [&](const SoNode * node) -> SoNode * {
+    return SoFieldContainer::checkCopy(node) ?
+      static_cast<SoNode *>(SoFieldContainer::findCopy(node, copyconnections)) : NULL;
+  };
+  std::map<std::string, SoX3DNodeRef>::const_iterator exported;
+  for (exported = source->exports.begin(); exported != source->exports.end(); ++exported) {
+    this->setExport(exported->first, exported->second.copy(find));
+  }
+  for (size_t i = 0; i < source->importroutes.size() && copyconnections; i++) {
+    SoX3DImportRoute route = source->importroutes[i];
+    for (int j = 0; j < 2; j++) {
+      SoX3DImportRoute::End & end = route.ends[j];
+      if (end.inlinenode) end.inlinenode = static_cast<SoX3DInline *>(find(end.inlinenode));
+      else end.node = end.node.copy(find);
+    }
+    this->addImportRoute(route);
+    // Files are read again for the copy, but it was connected to the original nodes.
+    const SoX3DImportRoute::End & from = source->importroutes[i].ends[0];
+    if (!from.inlinenode || route.ends[1].inlinenode || !from.inlinenode->getScene()) continue;
+    const std::map<std::string, SoX3DNodeRef> & others = PRIVATE(from.inlinenode->getScene())->exports;
+    exported = others.find(from.exported);
+    if (exported != others.end()) {
+      SoX3DNodeRef::disconnect(exported->second, from.field, route.ends[1].node, route.ends[1].field);
+    }
   }
 }
 

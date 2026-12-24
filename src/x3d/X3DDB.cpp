@@ -62,11 +62,16 @@
   The size of the file, after it has been decompressed. The default is 1 GB.
 
   \var int SoX3DDB::Limits::depth
-  How deep nodes can be nested. The default is 500.
+  How deep nodes, and prototypes, can be nested. The default is 500.
 
   \var double SoX3DDB::Limits::instances
   The number of nodes in the scene when those which are used several times are
   counted each time. The default is 1e9.
+
+  \var double SoX3DDB::Limits::prototypesize
+  How much can be made from prototypes, as a small file can use them for a scene
+  which is very large. This is about the number of nodes, and large values count
+  too. The default is one million.
 */
 
 #include <Inventor/X3Dnodes/SoX3DDB.h>
@@ -80,7 +85,7 @@
 #include "x3d/SoX3DReadersP.h"
 #include "x3d/SoX3DSceneBuilderP.h"
 
-static SoX3DDB::Limits x3d_limits = { size_t(1) << 30, 500, 1e9 };
+static SoX3DDB::Limits x3d_limits = { size_t(1) << 30, 500, 1e9, 1e6 };
 
 /*!
   Sets the limits for files which are read after this.
@@ -130,6 +135,31 @@ SoX3DDB::isX3DFile(SoInput * in)
   return found;
 }
 
+// Reads all of a file, in any of the encodings.
+SbBool
+so_x3d_read(SoInput * in, SoX3DSceneBuilder & builder)
+{
+  // SoInput::read() has the syntax of Inventor files.
+  std::string text;
+  (void) in->isValidFile(); // reads the header, or puts it back
+  char c;
+  while (in->get(c)) {
+    if (text.length() >= x3d_limits.bytes) {
+      builder.error(0, "The file is larger than the limit of %.0f bytes.", double(x3d_limits.bytes));
+      return FALSE;
+    }
+    text += c;
+  }
+  if (in->hasReadError()) {
+    builder.error(0, "The file could not be read.");
+    return FALSE;
+  }
+  if (text.compare(0, 3, "\xef\xbb\xbf") == 0) text.erase(0, 3); // byte order mark
+
+  return !text.empty() && text[0] == '#' ?
+    so_x3d_read_classic(text, builder) : so_x3d_read_xml(text, builder);
+}
+
 /*!
   Reads all of \a in. Returns \c NULL if there is an error.
 */
@@ -138,27 +168,7 @@ SoX3DDB::readAll(SoInput * in)
 {
   const char * filename = in->getCurFileName();
   SoX3DSceneBuilder builder(filename ? filename : "", x3d_limits);
-
-  // SoInput::read() has the syntax of Inventor files.
-  std::string text;
-  (void) in->isValidFile(); // reads the header, or puts it back
-  char c;
-  while (in->get(c)) {
-    if (text.length() >= x3d_limits.bytes) {
-      builder.error(0, "The file is larger than the limit of %.0f bytes.", double(x3d_limits.bytes));
-      return NULL;
-    }
-    text += c;
-  }
-  if (in->hasReadError()) {
-    builder.error(0, "The file could not be read.");
-    return NULL;
-  }
-  if (text.compare(0, 3, "\xef\xbb\xbf") == 0) text.erase(0, 3); // byte order mark
-
-  const SbBool ok = !text.empty() && text[0] == '#' ?
-    so_x3d_read_classic(text, builder) : so_x3d_read_xml(text, builder);
-  return ok ? builder.finish() : NULL;
+  return so_x3d_read(in, builder) ? builder.finish() : NULL;
 }
 
 #endif // HAVE_X3D

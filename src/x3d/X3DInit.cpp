@@ -57,6 +57,8 @@
 #include <Inventor/X3Dfields/SoSFMatrix3f.h>
 #include <Inventor/X3Dfields/SoSFMatrix4d.h>
 
+#include "x3d/SoX3DEventsP.h"
+
 /*!
   Initializes all X3D field and node classes. Called from SoDB::init().
 */
@@ -71,20 +73,33 @@ so_x3d_init(void)
   SoMFMatrix4d::initClass();
   SoMFImage::initClass();
 
+  SoX3DEvents::init();
+
   SoX3DBindableNode::initClass();
   SoX3DBackgroundNode::initClass();
   SoX3DGeometryNode::initClass();
+  SoX3DMeshGeometryNode::initClass();
   SoX3DComposedGeometryNode::initClass();
+  SoX3DPointingDeviceSensorNode::initClass();
+  SoX3DDragSensorNode::initClass();
+  SoX3DEnvironmentalSensorNode::initClass();
   SoX3DGroupingNode::initClass();
   SoX3DInterpolatorNode::initClass();
+  SoX3DKeyDeviceSensorNode::initClass();
   SoX3DMultiChannelNode::initClass();
+  SoX3DSequencerNode::initClass();
   SoX3DTexture2DNode::initClass();
   SoX3DTimeDependentNode::initClass();
   SoX3DUnlitGeometryNode::initClass();
   SoX3DViewpointNode::initClass();
 
+  SoX3DAnchor::initClass();
   SoX3DAppearance::initClass();
   SoX3DBackground::initClass();
+  SoX3DBooleanFilter::initClass();
+  SoX3DBooleanSequencer::initClass();
+  SoX3DBooleanToggle::initClass();
+  SoX3DBooleanTrigger::initClass();
   SoX3DBox::initClass();
   SoX3DColor::initClass();
   SoX3DColorInterpolator::initClass();
@@ -93,7 +108,9 @@ so_x3d_init(void)
   SoX3DCoordinate::initClass();
   SoX3DCoordinateInterpolator::initClass();
   SoX3DCylinder::initClass();
+  SoX3DCylinderSensor::initClass();
   SoX3DDirectionalLight::initClass();
+  SoX3DElevationGrid::initClass();
   SoX3DGroup::initClass();
   SoX3DImageTexture::initClass();
   SoX3DIndexedFaceSet::initClass();
@@ -101,6 +118,10 @@ so_x3d_init(void)
   SoX3DIndexedTriangleFanSet::initClass();
   SoX3DIndexedTriangleSet::initClass();
   SoX3DIndexedTriangleStripSet::initClass();
+  SoX3DInline::initClass();
+  SoX3DIntegerSequencer::initClass();
+  SoX3DIntegerTrigger::initClass();
+  SoX3DKeySensor::initClass();
   SoX3DLineSet::initClass();
   SoX3DMaterial::initClass();
   SoX3DMetadataBoolean::initClass();
@@ -117,22 +138,32 @@ so_x3d_init(void)
   SoX3DNormalInterpolator::initClass();
   SoX3DOrientationInterpolator::initClass();
   SoX3DPixelTexture::initClass();
+  SoX3DPlaneSensor::initClass();
+  SoX3DPointLight::initClass();
   SoX3DPointSet::initClass();
   SoX3DPositionInterpolator::initClass();
+  SoX3DProximitySensor::initClass();
   SoX3DScalarInterpolator::initClass();
   SoX3DScene::initClass();
   SoX3DShape::initClass();
   SoX3DSphere::initClass();
+  SoX3DSphereSensor::initClass();
+  SoX3DSpotLight::initClass();
+  SoX3DStringSensor::initClass();
+  SoX3DSwitch::initClass();
   SoX3DTextureCoordinate::initClass();
   SoX3DTextureCoordinateGenerator::initClass();
   SoX3DTextureProperties::initClass();
   SoX3DTextureTransform::initClass();
   SoX3DTimeSensor::initClass();
+  SoX3DTimeTrigger::initClass();
+  SoX3DTouchSensor::initClass();
   SoX3DTransform::initClass();
   SoX3DTriangleFanSet::initClass();
   SoX3DTriangleSet::initClass();
   SoX3DTriangleStripSet::initClass();
   SoX3DViewpoint::initClass();
+  SoX3DVisibilitySensor::initClass();
   SoX3DWorldInfo::initClass();
 }
 

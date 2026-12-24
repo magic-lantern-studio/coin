@@ -9,7 +9,10 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   faceset trianglesets lines shapenode rendershapes
                   textures texcoords rendertextures
                   lights bindable time background
-                  readfields readscene readerrors readfiles scene)
+                  events switch elevationgrid pointlights
+                  touch drag anchor keys environmental
+                  readfields readscene readerrors readfiles scene
+                  prototypes externalfiles)
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})
   set_tests_properties(X3D_${_x3d_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endforeach()

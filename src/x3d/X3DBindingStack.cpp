@@ -42,6 +42,8 @@
 
 #include <Inventor/X3Dnodes/SoX3DBindableNode.h>
 
+#include "x3d/SoX3DEventsP.h"
+
 SoX3DBindingStack::~SoX3DBindingStack()
 {
   for (size_t i = 0; i < this->nodes.size(); i++) this->nodes[i]->stack = NULL;
@@ -79,7 +81,7 @@ SoX3DBindingStack::bind(SoX3DBindableNode * node, const SbBool on)
 
   // Both events have the same time. They may cause changes to the scene, and so
   // to the stack.
-  const SbTime now = SbTime::getTimeOfDay();
+  const SbTime now = SoX3DEvents::getTime();
   if (bound) bound->setBound(FALSE, now);
   if (newbound && newbound == this->getBound()) newbound->setBound(TRUE, now);
 }

@@ -48,6 +48,8 @@
 #include "../xml/expat/expat.h"
 #endif // !HAVE_EXPAT
 
+#include <Inventor/fields/SoMFString.h>
+
 #include "coindefs.h"
 #include "x3d/SoX3DSceneBuilderP.h"
 #include "x3d/SoX3DValueParserP.h"
@@ -66,11 +68,14 @@ private:
   enum Element {
     DOCUMENT, X3D, HEAD, SCENE,
     NODE,   // a node which is ended with the element
+    VALUE,  // nodes for a field of an instance
+    PROTOTYPE, INTERFACE, FIELD, DEFAULT, BODY, EXTERNAL,
+    IS,
     EMPTY   // everything in it is ignored
   };
   struct Open {
     Element element;
-    std::string field; // containerField of a node
+    std::string field; // containerField of a node, or the field it must have
     int line;
   };
 
@@ -90,12 +95,19 @@ private:
   Element startNode(const char * name, const char ** attributes, std::string & field);
   void readHeadElement(const char * name, const char ** attributes);
   void readRoute(const char ** attributes);
+  Element readNode(const char * name, const char ** attributes, std::string & field, const SbBool instance);
+  void readFields(const char ** attributes);
+  Element readFieldValue(const char ** attributes, std::string & field);
+  Element readInterfaceField(const char ** attributes, const SbBool value);
+  void readUrls(const char * text);
+  void setField(const SoX3DTypeInfo::FieldInfo * field, const char * text);
   void stop(void);
   int getLine(void) const { return int(XML_GetCurrentLineNumber(this->parser)); }
 
   XML_Parser parser;
   SoX3DSceneBuilder & builder;
   std::vector<Open> open;
+  std::vector<std::string> urls; // of the current external prototype
   SbBool failed;
   SbBool hasscene;
 };
@@ -198,8 +210,27 @@ SoX3DXMLReader::start(const char * name, const char ** attributes)
     else this->builder.warning(line, "The element \"%s\" can not be here, and will be ignored.", name);
   }
   else if (parent == HEAD) this->readHeadElement(name, attributes);
-  else if (parent == SCENE || parent == NODE) {
+  else if (parent == SCENE || parent == NODE || parent == BODY || parent == VALUE || parent == DEFAULT) {
+    // It is clear which field it is for in some elements.
+    if (parent == VALUE || parent == DEFAULT) element.field = this->open.back().field;
     element.element = this->startNode(name, attributes, element.field);
+  }
+  else if (parent == PROTOTYPE && strcmp(name, "ProtoInterface") == 0) element.element = INTERFACE;
+  else if (parent == PROTOTYPE && strcmp(name, "ProtoBody") == 0) {
+    this->builder.beginPrototypeBody();
+    element.element = BODY;
+  }
+  else if ((parent == INTERFACE || parent == EXTERNAL) && strcmp(name, "field") == 0) {
+    element.element = this->readInterfaceField(attributes, parent == INTERFACE);
+  }
+  else if (parent == IS && strcmp(name, "connect") == 0) {
+    const char * nodefield = get_attribute(attributes, "nodeField");
+    const char * prototypefield = get_attribute(attributes, "protoField");
+    if (nodefield && prototypefield) this->builder.addIS(line, nodefield, prototypefield);
+    else this->builder.warning(line, "A connect element must have a nodeField and a protoField.");
+  }
+  else if (parent != EMPTY) {
+    this->builder.warning(line, "The element \"%s\" can not be here, and will be ignored.", name);
   }
   this->open.push_back(element);
 }
@@ -211,6 +242,9 @@ SoX3DXMLReader::finish(void)
   const Open element = this->open.back();
   this->open.pop_back();
   if (element.element == NODE && !this->builder.endNode(element.line, element.field)) this->stop();
+  else if (element.element == PROTOTYPE) this->builder.endPrototype(element.line);
+  else if (element.element == EXTERNAL) this->builder.endExternalPrototype(this->urls);
+  else if (element.element == DEFAULT) this->builder.endDefaultNodes();
 }
 
 // Reads the elements in the head element.
@@ -276,63 +310,174 @@ SoX3DXMLReader::startNode(const char * name, const char ** attributes, std::stri
     this->readRoute(attributes);
     return EMPTY;
   }
-  static const char * const statements[] = {
-    "ProtoDeclare", "ExternProtoDeclare", "ProtoInstance", "IMPORT", "EXPORT"
-  };
-  for (size_t i = 0; i < sizeof(statements) / sizeof(statements[0]); i++) {
-    if (strcmp(name, statements[i]) == 0) {
-      this->builder.unsupported(line, std::string("The element ") + name + " is");
+  const char * id = get_attribute(attributes, "name");
+  if (strcmp(name, "ProtoDeclare") == 0 || strcmp(name, "ExternProtoDeclare") == 0 || strcmp(name, "ProtoInstance") == 0) {
+    if (!id) {
+      this->builder.warning(line, "A %s element must have a name.", name);
       return EMPTY;
     }
+    if (strcmp(name, "ProtoInstance") == 0) return this->readNode(id, attributes, field, TRUE);
+    this->builder.beginPrototype(id);
+    if (strcmp(name, "ProtoDeclare") == 0) return PROTOTYPE;
+    const char * url = get_attribute(attributes, "url");
+    this->readUrls(url ? url : "");
+    return EXTERNAL;
   }
-  // Those are parts of scripts, shaders and prototypes, which are not supported.
-  if (strcmp(name, "field") == 0 || strcmp(name, "fieldValue") == 0 || strcmp(name, "IS") == 0) return EMPTY;
+  if (strcmp(name, "IMPORT") == 0 || strcmp(name, "EXPORT") == 0) {
+    const SbBool import = strcmp(name, "IMPORT") == 0;
+    const char * inlinename = get_attribute(attributes, "inlineDEF");
+    const char * node = get_attribute(attributes, import ? "importedDEF" : "localDEF");
+    if (import && !node) node = get_attribute(attributes, "exportedDEF"); // from an earlier version
+    const char * other = get_attribute(attributes, "AS");
+    if (!node || (import && !inlinename)) {
+      this->builder.warning(line, "The attributes of the %s element are not complete.", name);
+    }
+    else if (import) this->builder.addImport(line, inlinename, node, other ? other : node);
+    else this->builder.addExport(line, node, other ? other : node);
+    return EMPTY;
+  }
+  const Element parent = this->open.back().element;
+  if (parent == NODE && strcmp(name, "IS") == 0) return IS;
+  if (parent == NODE && strcmp(name, "fieldValue") == 0) return this->readFieldValue(attributes, field);
+  // Those are parts of scripts and shaders, which are not supported.
+  if (strcmp(name, "field") == 0) return EMPTY;
+  return this->readNode(name, attributes, field, FALSE);
+}
 
+SoX3DXMLReader::Element
+SoX3DXMLReader::readNode(const char * name, const char ** attributes, std::string & field, const SbBool instance)
+{
+  const int line = this->getLine();
   const char * container = get_attribute(attributes, "containerField");
-  if (container) field = container;
+  if (container && field.empty()) field = container;
   const char * use = get_attribute(attributes, "USE");
   if (use) {
     this->builder.useNode(line, use, field);
     return EMPTY;
   }
-  if (!this->builder.beginNode(line, name)) return EMPTY;
+  if (!this->builder.beginNode(line, name, instance)) return EMPTY;
   const char * def = get_attribute(attributes, "DEF");
   if (def && *def) this->builder.define(line, def);
+  if (!instance) this->readFields(attributes);
+  return NODE;
+}
 
-  const SoX3DTypeInfo::NodeInfo * info = this->builder.getNodeInfo();
+// Sets a field of the current node.
+void
+SoX3DXMLReader::setField(const SoX3DTypeInfo::FieldInfo * field, const char * text)
+{
+  const int line = this->getLine();
+  const std::string type = this->builder.getNodeType();
+  if (field->access == SoX3DTypeInfo::INPUT_ONLY || field->access == SoX3DTypeInfo::OUTPUT_ONLY) {
+    this->builder.warning(line, "The field \"%s\" of %s is for events, and can not have a value.",
+                          field->name, type.c_str());
+    return;
+  }
+  if (strcmp(field->type + 2, "Node") == 0) {
+    this->builder.warning(line, "The nodes for the field \"%s\" of %s must be elements in it.",
+                          field->name, type.c_str());
+    return;
+  }
+  SoX3DValueParser value(text, strlen(text), SoX3DValueParser::XML);
+  if (!this->builder.readField(value, field)) {
+    this->builder.warning(line, "%s, in the field \"%s\" of %s. It is not set.",
+                          value.getError().c_str(), field->name, type.c_str());
+  }
+  else if (value.skipSpace()) {
+    this->builder.warning(line, "There is something after the value of the field \"%s\" of %s.",
+                          field->name, type.c_str());
+  }
+}
+
+void
+SoX3DXMLReader::readFields(const char ** attributes)
+{
   for (const char ** attribute = attributes; *attribute; attribute += 2) {
     static const char * const others[] = { "DEF", "USE", "containerField", "class", "id", "style" };
     SbBool other = strchr(attribute[0], ':') != NULL || strcmp(attribute[0], "xmlns") == 0;
-    const SoX3DTypeInfo::FieldInfo * fieldinfo = info->findField(attribute[0]);
-    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]) && !fieldinfo; i++) {
+    const SoX3DTypeInfo::FieldInfo * field = this->builder.findField(attribute[0]);
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]) && !field; i++) {
       if (strcmp(attribute[0], others[i]) == 0) other = TRUE;
     }
     if (other) continue;
-    if (!fieldinfo) {
-      this->builder.warning(line, "%s has no field \"%s\".", name, attribute[0]);
-      continue;
-    }
-    if (fieldinfo->access == SoX3DTypeInfo::INPUT_ONLY || fieldinfo->access == SoX3DTypeInfo::OUTPUT_ONLY) {
-      this->builder.warning(line, "The field \"%s\" of %s is for events, and can not have a value.",
-                            attribute[0], name);
-      continue;
-    }
-    if (strcmp(fieldinfo->type + 2, "Node") == 0) {
-      this->builder.warning(line, "The nodes for the field \"%s\" of %s must be elements in it.",
-                            attribute[0], name);
-      continue;
-    }
-    SoX3DValueParser value(attribute[1], strlen(attribute[1]), SoX3DValueParser::XML);
-    if (!this->builder.readField(value, fieldinfo)) {
-      this->builder.warning(line, "%s, in the field \"%s\" of %s. It is not set.",
-                            value.getError().c_str(), attribute[0], name);
-    }
-    else if (value.skipSpace()) {
-      this->builder.warning(line, "There is something after the value of the field \"%s\" of %s.",
-                            attribute[0], name);
+    if (field) this->setField(field, attribute[1]);
+    else {
+      this->builder.warning(this->getLine(), "%s has no field \"%s\".", this->builder.getNodeType().c_str(), attribute[0]);
     }
   }
-  return NODE;
+}
+
+// Reads a fieldValue element. The value is an attribute, or the nodes in it.
+SoX3DXMLReader::Element
+SoX3DXMLReader::readFieldValue(const char ** attributes, std::string & field)
+{
+  const int line = this->getLine();
+  const char * name = get_attribute(attributes, "name");
+  const char * value = get_attribute(attributes, "value");
+  const SoX3DTypeInfo::FieldInfo * info = name ? this->builder.findField(name) : NULL;
+  if (!info) {
+    this->builder.warning(line, "%s has no field \"%s\".", this->builder.getNodeType().c_str(), name ? name : "");
+    return EMPTY;
+  }
+  if (value) {
+    this->setField(info, value);
+    return EMPTY;
+  }
+  if (strcmp(info->type + 2, "Node") != 0) {
+    this->builder.warning(line, "The fieldValue element for \"%s\" has no value.", name);
+    return EMPTY;
+  }
+  this->builder.beginNodes(info);
+  field = name;
+  return VALUE;
+}
+
+// Reads the declaration of a field in a prototype.
+SoX3DXMLReader::Element
+SoX3DXMLReader::readInterfaceField(const char ** attributes, const SbBool usevalue)
+{
+  const int line = this->getLine();
+  const char * name = get_attribute(attributes, "name");
+  const char * type = get_attribute(attributes, "type");
+  const char * accesstype = get_attribute(attributes, "accessType");
+  const char * text = get_attribute(attributes, "value");
+  static const char * const names[] = { "initializeOnly", "inputOnly", "outputOnly", "inputOutput" };
+  static const SoX3DTypeInfo::AccessType accesses[] = {
+    SoX3DTypeInfo::INITIALIZE_ONLY, SoX3DTypeInfo::INPUT_ONLY, SoX3DTypeInfo::OUTPUT_ONLY, SoX3DTypeInfo::INPUT_OUTPUT
+  };
+  const SoX3DTypeInfo::FieldInfo * field = NULL;
+  for (int i = 0; i < 4 && name && type && accesstype; i++) {
+    if (strcmp(accesstype, names[i]) == 0) field = this->builder.addInterfaceField(line, accesses[i], type, name);
+  }
+  if (!field) {
+    this->builder.warning(line, "A field element must have a name, and a type and accessType which exist.");
+    return EMPTY;
+  }
+  if (!usevalue || field->access == SoX3DTypeInfo::INPUT_ONLY || field->access == SoX3DTypeInfo::OUTPUT_ONLY) return EMPTY;
+  if (strcmp(field->type + 2, "Node") == 0) {
+    this->builder.beginDefaultNodes();
+    return DEFAULT;
+  }
+  if (text) {
+    SoX3DValueParser value(text, strlen(text), SoX3DValueParser::XML);
+    if (!this->builder.readDefault(value)) {
+      this->builder.warning(line, "%s, in the field \"%s\". It is not set.", value.getError().c_str(), name);
+    }
+  }
+  return EMPTY;
+}
+
+void
+SoX3DXMLReader::readUrls(const char * text)
+{
+  SoMFString value;
+  SoX3DValueParser list(text, strlen(text), SoX3DValueParser::XML);
+  this->urls.clear();
+  if (!list.readField("MFString", &value, 1.0)) {
+    this->builder.warning(this->getLine(), "%s, in the URL of a prototype.", list.getError().c_str());
+    return;
+  }
+  for (int i = 0; i < value.getNum(); i++) this->urls.push_back(value[i].getString());
 }
 
 SbBool

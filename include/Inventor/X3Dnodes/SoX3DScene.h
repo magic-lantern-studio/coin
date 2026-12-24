@@ -33,6 +33,8 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 \**************************************************************************/
 
+#include <string>
+
 #include <Inventor/nodes/SoSubNode.h>
 #include <Inventor/nodes/SoSeparator.h>
 
@@ -42,6 +44,8 @@ class SoPerspectiveCamera;
 class SoX3DBackgroundNode;
 class SoX3DNavigationInfo;
 class SoX3DSceneP;
+struct SoX3DImportRoute;
+struct SoX3DNodeRef;
 class SoX3DViewpointNode;
 
 class COIN_DLL_API SoX3DScene : public SoSeparator {
@@ -84,13 +88,24 @@ public:
   void callback(SoCallbackAction * action) override;
   void GLRenderBelowPath(SoGLRenderAction * action) override;
   void GLRenderInPath(SoGLRenderAction * action) override;
+  void handleEvent(SoHandleEventAction * action) override;
   void notify(SoNotList * list) override;
 
 protected:
   virtual ~SoX3DScene();
+  SoNode * addToCopyDict(void) const override;
   void copyContents(const SoFieldContainer * from, SbBool copyconnections) override;
 
 private:
+  friend class SoX3DInline;
+  friend class SoX3DPointer;
+  friend class SoX3DSceneBuilder;
+  friend class SoX3DSceneP;
+  void keepNode(SoNode * node);
+  void setExport(const std::string & name, const SoX3DNodeRef & node);
+  void addImportRoute(const SoX3DImportRoute & route);
+  void connectImports(void);
+
   SoX3DSceneP * pimpl;
 };
 
