@@ -25,6 +25,13 @@ include(scene-texture-scene-policy/Tests.cmake)
 include(gl-context-maps/Tests.cmake)
 include(fonts/Tests.cmake)
 include(cache-dependencies/Tests.cmake)
+if(HAVE_X3D)
+  include(x3d/Tests.cmake)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND COIN_BUILD_SHARED_LIBS AND CMAKE_NM)
+  add_test(NAME X3D_NoSymbolsWhenDisabled
+    COMMAND ${CMAKE_COMMAND} "-DNM=${CMAKE_NM}" "-DLIBRARY=$<TARGET_FILE:Coin>"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/x3d/CheckNoSymbols.cmake)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND COIN_BUILD_SHARED_LIBS AND CMAKE_NM)
   add_test(NAME LegacyExportedSymbols

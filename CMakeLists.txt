@@ -93,6 +93,7 @@ cmake_dependent_option(COIN_BUILD_DOCUMENTATION_CHM "Build compressed HTML help 
 option(COIN_THREADSAFE "Enable thread safe render traversals." OFF)
 option(HAVE_VRML97 "Enable VRML97 support." ON)
 cmake_dependent_option(COIN_HAVE_JAVASCRIPT "Enable JavaScript capabilities for VRML97." ON "HAVE_VRML97" OFF)
+option(HAVE_X3D "Enable X3D 3.3 support (work in progress)." OFF)
 option(HAVE_NODEKITS "Enable NodeKit support." ON)
 cmake_dependent_option(HAVE_DRAGGERS "Enable Dragger support." ON "HAVE_NODEKITS" OFF)
 cmake_dependent_option(HAVE_MANIPULATORS "Enable Manipulator support." ON "HAVE_NODEKITS" OFF)
@@ -195,6 +196,7 @@ report_prepare(
   COIN_THREADSAFE
   HAVE_VRML97
   COIN_HAVE_JAVASCRIPT
+  HAVE_X3D
   HAVE_NODEKITS
   HAVE_DRAGGERS
   HAVE_MANIPULATORS
@@ -915,6 +917,11 @@ if(HAVE_VRML97)
   set(FEAT_HAVE_VRML97 1)
 else()
   set(FEAT_HAVE_VRML97 0)
+endif()
+if(HAVE_X3D)
+  set(FEAT_HAVE_X3D 1)
+else()
+  set(FEAT_HAVE_X3D 0)
 endif()
 if(HAVE_SOUND)
   set(FEAT_HAVE_SOUND 1)

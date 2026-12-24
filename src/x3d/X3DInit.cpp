@@ -1,0 +1,84 @@
+/**************************************************************************\
+ * Copyright (c) Kongsberg Oil & Gas Technologies AS
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ *
+ * Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * Redistributions in binary form must reproduce the above copyright
+ * notice, this list of conditions and the following disclaimer in the
+ * documentation and/or other materials provided with the distribution.
+ *
+ * Neither the name of the copyright holder nor the names of its
+ * contributors may be used to endorse or promote products derived from
+ * this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+\**************************************************************************/
+
+#ifdef HAVE_CONFIG_H
+#include <config.h>
+#endif // HAVE_CONFIG_H
+
+#ifdef HAVE_X3D
+
+/*!
+  \defgroup coin_X3Dnodes X3D Classes
+
+  \brief
+  Nodes implementing the X3D 3.3 standard (ISO/IEC 19775-1:2013).
+
+  \details
+  Only available when Coin is built with the CMake option HAVE_X3D. An X3D
+  node type \e Name is implemented by the class SoX3DName.
+*/
+
+#include <Inventor/X3Dnodes/SoX3D.h>
+#include <Inventor/X3Dnodes/SoX3DNodes.h>
+#include <Inventor/X3Dfields/SoMFImage.h>
+#include <Inventor/X3Dfields/SoMFMatrix3d.h>
+#include <Inventor/X3Dfields/SoMFMatrix3f.h>
+#include <Inventor/X3Dfields/SoMFMatrix4d.h>
+#include <Inventor/X3Dfields/SoSFMatrix3d.h>
+#include <Inventor/X3Dfields/SoSFMatrix3f.h>
+#include <Inventor/X3Dfields/SoSFMatrix4d.h>
+
+/*!
+  Initializes all X3D field and node classes. Called from SoDB::init().
+*/
+void
+so_x3d_init(void)
+{
+  SoSFMatrix3f::initClass();
+  SoSFMatrix3d::initClass();
+  SoSFMatrix4d::initClass();
+  SoMFMatrix3f::initClass();
+  SoMFMatrix3d::initClass();
+  SoMFMatrix4d::initClass();
+  SoMFImage::initClass();
+
+  SoX3DGeometryNode::initClass();
+  SoX3DGroupingNode::initClass();
+  SoX3DInterpolatorNode::initClass();
+
+  SoX3DBox::initClass();
+  SoX3DGroup::initClass();
+  SoX3DMaterial::initClass();
+  SoX3DPositionInterpolator::initClass();
+}
+
+#endif // HAVE_X3D

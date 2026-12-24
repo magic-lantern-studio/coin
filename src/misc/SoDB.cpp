@@ -123,6 +123,9 @@
 #include <Inventor/VRMLnodes/SoVRML.h>
 #include <Inventor/VRMLnodes/SoVRMLGroup.h>
 #endif // HAVE_VRML97
+#ifdef HAVE_X3D
+#include <Inventor/X3Dnodes/SoX3D.h>
+#endif // HAVE_X3D
 
 #ifdef HAVE_THREADS
 #include "threads/threadp.h"
@@ -359,6 +362,10 @@ SoDB::init(void)
 #ifdef HAVE_VRML97
   so_vrml_init();
 #endif // HAVE_VRML97
+
+#ifdef HAVE_X3D
+  so_x3d_init();
+#endif // HAVE_X3D
 
   SoScXMLNavigation::initClasses();
 

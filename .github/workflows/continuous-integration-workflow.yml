@@ -37,6 +37,36 @@ jobs:
           path: cmake_install_dir/
         if: always()
 
+  # VRML97 without X3D is the default configuration, covered by ubuntu-build.
+  ubuntu-x3d:
+    name: Ubuntu · VRML97 ${{ matrix.features.vrml97 }} · X3D ${{ matrix.features.x3d }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        features:
+          - vrml97: 'ON'
+            x3d: 'ON'
+          - vrml97: 'OFF'
+            x3d: 'ON'
+          - vrml97: 'OFF'
+            x3d: 'OFF'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: |
+          sudo apt-get -y update
+          sudo apt-get -y install freeglut3-dev xvfb xauth libgl1-mesa-dri libegl-dev
+      - name: Build and test
+        env:
+          COIN_CI_CMAKE_OPTIONS: >-
+            -DHAVE_VRML97=${{ matrix.features.vrml97 }}
+            -DHAVE_X3D=${{ matrix.features.x3d }}
+        run: .github/scripts/build-and-test.sh ON
+
   windows-build:
     name: Windows · legacy renderer ${{ matrix.legacy_renderer.label }}
     runs-on: windows-2022
@@ -73,9 +103,15 @@ jobs:
           - label: VRML97 without JavaScript
             vrml97: 'ON'
             javascript: 'OFF'
+            x3d: 'OFF'
           - label: without VRML97
             vrml97: 'OFF'
             javascript: 'OFF'
+            x3d: 'OFF'
+          - label: X3D without VRML97
+            vrml97: 'OFF'
+            javascript: 'OFF'
+            x3d: 'ON'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -87,6 +123,7 @@ jobs:
           cmake -S . -B cmake_feature_build -G "Visual Studio 17 2022" -A x64
           -DCOIN_BUILD_TESTS=OFF
           -DHAVE_VRML97=${{ matrix.features.vrml97 }}
+          -DHAVE_X3D=${{ matrix.features.x3d }}
           -DCOIN_HAVE_JAVASCRIPT=${{ matrix.features.javascript }}
       - name: Build Coin
         run: cmake --build cmake_feature_build --target Coin --config Release --parallel 2

@@ -24,8 +24,10 @@ cmake_options=(
   -DCOIN_STRICT_WARNINGS=ON
 )
 
+# COIN_CI_CMAKE_OPTIONS holds extra options, separated by spaces.
+# shellcheck disable=SC2086
 cmake -S "${repository_dir}" -B "${build_dir}" -G Ninja \
-  "${cmake_options[@]}"
+  "${cmake_options[@]}" ${COIN_CI_CMAKE_OPTIONS:-}
 cmake --build "${build_dir}" --target install --config Release --parallel
 if [[ "$(uname -s)" == "Linux" ]]; then
   # Run the screen-space text regressions with a real GLX context on the

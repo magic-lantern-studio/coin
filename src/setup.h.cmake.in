@@ -25,6 +25,17 @@
 #cmakedefine HAVE_VRML97
 
 /***************************************************************************
+ * HAVE_X3D
+ *
+ * If you want X3D 3.3 support in Coin, set this define. It does not depend
+ * on HAVE_VRML97.
+ *
+ * Default is to have X3D support disabled, as it is work in progress.
+ */
+
+#cmakedefine HAVE_X3D
+
+/***************************************************************************
  * HAVE_NODEKITS
  *
  * If you want to disable nodekits in Coin, do not set this define.

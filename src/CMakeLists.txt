@@ -51,6 +51,9 @@ set(SUBDIRS
   3ds collision hardcopy shadows geo threads shaders profiler
   vrml97 foreignfiles scxml soscxml
 )
+if(HAVE_X3D)
+  list(APPEND SUBDIRS x3d)
+endif()
 
 foreach(_subdir ${SUBDIRS})
   add_subdirectory(${_subdir})
@@ -111,6 +114,8 @@ source_group("Header Files\\Inventor\\sensors"                   REGULAR_EXPRESS
 source_group("Header Files\\Inventor\\system"                    REGULAR_EXPRESSION ".*/include/Inventor/system/.*[.]h")
 source_group("Header Files\\Inventor\\threads"                   REGULAR_EXPRESSION ".*/include/Inventor/threads/.*[.]h")
 source_group("Header Files\\Inventor\\VRMLnodes"                 REGULAR_EXPRESSION ".*/include/Inventor/VRMLnodes/.*[.]h")
+source_group("Header Files\\Inventor\\X3Dfields"                 REGULAR_EXPRESSION ".*/include/Inventor/X3Dfields/.*[.]h")
+source_group("Header Files\\Inventor\\X3Dnodes"                  REGULAR_EXPRESSION ".*/include/Inventor/X3Dnodes/.*[.]h")
 
 source_group("Source Files\\3ds"                       REGULAR_EXPRESSION ".*/src/3ds/.*[.](h|c|cpp)")
 source_group("Source Files\\actions"                   REGULAR_EXPRESSION ".*/src/actions/.*[.](h|c|cpp)")
@@ -152,6 +157,7 @@ source_group("Source Files\\system"                    REGULAR_EXPRESSION ".*/sr
 source_group("Source Files\\threads"                   REGULAR_EXPRESSION ".*/src/threads/.*[.](h|c|cpp)")
 source_group("Source Files\\upgraders"                 REGULAR_EXPRESSION ".*/src/upgraders/.*[.](h|c|cpp)")
 source_group("Source Files\\vrml97"                    REGULAR_EXPRESSION ".*/src/vrml97/.*[.](h|c|cpp)")
+source_group("Source Files\\x3d"                       REGULAR_EXPRESSION ".*/src/x3d/.*[.](h|c|cpp|icc)")
 source_group("Source Files\\xml"                       REGULAR_EXPRESSION ".*/src/xml/.*[.](h|c|cpp)")
 source_group("Source Files\\xml\\expat"                REGULAR_EXPRESSION ".*/src/xml/expat/.*[.](h|c|cpp)")
 
@@ -183,6 +189,9 @@ if(COIN_BUILD_SINGLE_LIB)
 else()
   if(NOT HAVE_EXPAT)
     set(expat_target $<TARGET_OBJECTS:expat>)
+  endif()
+  if(HAVE_X3D)
+    set(x3d_target $<TARGET_OBJECTS:x3d>)
   endif()
 
   add_library(${PROJECT_NAME} ${COIN_LIBRARY_TYPE} ${COIN_SOURCE} ${COMMON_HDRS} ${ADDITIONAL_HDRS} ${COMMON_RESOURCES}
@@ -225,6 +234,7 @@ else()
     $<TARGET_OBJECTS:threads>
     $<TARGET_OBJECTS:upgraders>
     $<TARGET_OBJECTS:vrml97>
+    ${x3d_target}
     $<TARGET_OBJECTS:xml>
   )
 endif()
@@ -387,7 +397,10 @@ else()
 # Install headers
 # ############################################################################
 
-  install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/Inventor/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/Inventor COMPONENT development FILES_MATCHING PATTERN "*.h")
+  if(NOT HAVE_X3D)
+    set(COIN_EXCLUDED_HDRS PATTERN "X3Dfields" EXCLUDE PATTERN "X3Dnodes" EXCLUDE)
+  endif()
+  install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/Inventor/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/Inventor COMPONENT development FILES_MATCHING PATTERN "*.h" ${COIN_EXCLUDED_HDRS})
   install(DIRECTORY ${CMAKE_BINARY_DIR}/include/Inventor/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/Inventor COMPONENT development FILES_MATCHING PATTERN "*.h")
   install(FILES ${PROJECT_SOURCE_DIR}/include/SoWinEnterScope.h ${PROJECT_SOURCE_DIR}/include/SoWinLeaveScope.h ${PROJECT_SOURCE_DIR}/include/SoDebug.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT development)
 
