@@ -88,41 +88,17 @@
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/elements/SoLazyElement.h>
 #include <Inventor/elements/SoOverrideElement.h>
-#ifdef COIN_THREADSAFE
-#include <Inventor/threads/SbStorage.h>
-#endif // COIN_THREADSAFE
 
+#include "x3d/SoX3DColorPackerP.h"
 #include "x3d/SoX3DMacrosP.h"
 
-// SoLazyElement keeps pointers to the color packer and the transparency, so
-// they must live as long as the node.
+// SoLazyElement keeps a pointer to the transparency, so it must live as long
+// as the node.
 class SoX3DMaterialP {
 public:
-#ifdef COIN_THREADSAFE
-  SoX3DMaterialP(void)
-    : transparency(0.0f), storage(sizeof(SoColorPacker *), construct, destruct) { }
-  SoColorPacker * getColorPacker(void) {
-    return *static_cast<SoColorPacker **>(this->storage.get());
-  }
-#else // !COIN_THREADSAFE
   SoX3DMaterialP(void) : transparency(0.0f) { }
-  SoColorPacker * getColorPacker(void) { return &this->colorpacker; }
-#endif // !COIN_THREADSAFE
-
   float transparency;
-
-private:
-#ifdef COIN_THREADSAFE
-  static void construct(void * data) {
-    *static_cast<SoColorPacker **>(data) = new SoColorPacker;
-  }
-  static void destruct(void * data) {
-    delete *static_cast<SoColorPacker **>(data);
-  }
-  SbStorage storage;
-#else // !COIN_THREADSAFE
-  SoColorPacker colorpacker;
-#endif // !COIN_THREADSAFE
+  SoX3DColorPacker packer;
 };
 
 #define PRIVATE(obj) ((obj)->pimpl)
@@ -188,7 +164,7 @@ SoX3DMaterial::doAction(SoAction * action)
   if (!this->ambientIntensity.isIgnored()) ambient *= this->ambientIntensity.getValue();
 
   SoLazyElement::setMaterials(state, this, mask,
-                              PRIVATE(this)->getColorPacker(),
+                              PRIVATE(this)->packer.get(),
                               &this->diffuseColor.getValue(), 1,
                               &PRIVATE(this)->transparency, 1,
                               ambient,

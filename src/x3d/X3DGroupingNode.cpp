@@ -84,20 +84,16 @@
 
 #include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
 
-#include <Inventor/misc/SoChildList.h>
-#include <Inventor/nodes/SoInfo.h>
 #include <Inventor/sensors/SoFieldSensor.h>
-#ifdef COIN_THREADSAFE
-#include <Inventor/threads/SbMutex.h>
-#endif // COIN_THREADSAFE
 
 #include "coindefs.h"
+#include "x3d/SoX3DChildListP.h"
 #include "x3d/SoX3DMacrosP.h"
 
 class SoX3DGroupingNodeP {
 public:
   SoX3DGroupingNodeP(SoSensorCB * addcb, SoSensorCB * removecb, void * closure)
-    : childlistvalid(FALSE), updating(FALSE), addsensor(addcb, closure), removesensor(removecb, closure)
+    : addsensor(addcb, closure), removesensor(removecb, closure)
   {
     // Priority 0 means the events are processed immediately.
     this->addsensor.setPriority(0);
@@ -113,53 +109,10 @@ public:
     this->removesensor.detach();
   }
 
-  void updateChildList(const SoMFNode & nodes, SoChildList & list);
-
-  SbBool childlistvalid;
-  SbBool updating;
+  SoX3DChildList childlist;
   SoFieldSensor addsensor;
   SoFieldSensor removesensor;
-#ifdef COIN_THREADSAFE
-  SbMutex mutex;
-  void lock(void) { this->mutex.lock(); }
-  void unlock(void) { this->mutex.unlock(); }
-#else // !COIN_THREADSAFE
-  void lock(void) { }
-  void unlock(void) { }
-#endif // !COIN_THREADSAFE
 };
-
-// The field can contain NULL. To keep the traversal code simple, and the
-// indices equal, the child list then has an SoInfo node in that position.
-static SbBool
-same_child(SoNode * node, SoNode * listed)
-{
-  return node ? node == listed : listed->getTypeId() == SoInfo::getClassTypeId();
-}
-
-// Only touches the children which differ, since removing a node from an
-// SoChildList truncates all paths which go through it.
-void
-SoX3DGroupingNodeP::updateChildList(const SoMFNode & nodes, SoChildList & list)
-{
-  this->updating = TRUE;
-  const int num = nodes.getNum();
-  int first = 0;
-  while (first < num && first < list.getLength() &&
-         same_child(nodes[first], list[first])) first++;
-  int same = 0; // at the end
-  while (same < num - first && same < list.getLength() - first &&
-         same_child(nodes[num - 1 - same], list[list.getLength() - 1 - same])) same++;
-
-  while (list.getLength() > first + same) list.remove(list.getLength() - 1 - same);
-  for (int i = first; i < num - same; i++) {
-    SoNode * node = nodes[i];
-    if (!node) node = new SoInfo;
-    if (i == list.getLength()) list.append(node);
-    else list.insert(node, i);
-  }
-  this->updating = FALSE;
-}
 
 #define PRIVATE(obj) ((obj)->pimpl)
 
@@ -202,7 +155,7 @@ void
 SoX3DGroupingNode::addChild(SoNode * child)
 {
   this->children.addNode(child);
-  PRIVATE(this)->childlistvalid = FALSE;
+  PRIVATE(this)->childlist.invalidate();
 }
 
 // Doc in parent
@@ -210,7 +163,7 @@ void
 SoX3DGroupingNode::insertChild(SoNode * child, int newchildindex)
 {
   this->children.insertNode(child, newchildindex);
-  PRIVATE(this)->childlistvalid = FALSE;
+  PRIVATE(this)->childlist.invalidate();
 }
 
 // Doc in parent
@@ -239,7 +192,7 @@ void
 SoX3DGroupingNode::removeChild(int childindex)
 {
   this->children.removeNode(childindex);
-  PRIVATE(this)->childlistvalid = FALSE;
+  PRIVATE(this)->childlist.invalidate();
 }
 
 // Doc in parent
@@ -247,7 +200,7 @@ void
 SoX3DGroupingNode::removeChild(SoNode * child)
 {
   this->children.removeNode(child);
-  PRIVATE(this)->childlistvalid = FALSE;
+  PRIVATE(this)->childlist.invalidate();
 }
 
 // Doc in parent
@@ -255,7 +208,7 @@ void
 SoX3DGroupingNode::removeAllChildren(void)
 {
   this->children.removeAllNodes();
-  PRIVATE(this)->childlistvalid = FALSE;
+  PRIVATE(this)->childlist.invalidate();
 }
 
 // Doc in parent
@@ -263,7 +216,7 @@ void
 SoX3DGroupingNode::replaceChild(int index, SoNode * newchild)
 {
   this->children.replaceNode(index, newchild);
-  PRIVATE(this)->childlistvalid = FALSE;
+  PRIVATE(this)->childlist.invalidate();
 }
 
 // Doc in parent
@@ -271,7 +224,7 @@ void
 SoX3DGroupingNode::replaceChild(SoNode * oldchild, SoNode * newchild)
 {
   this->children.replaceNode(oldchild, newchild);
-  PRIVATE(this)->childlistvalid = FALSE;
+  PRIVATE(this)->childlist.invalidate();
 }
 
 // Doc in parent
@@ -281,13 +234,10 @@ SoX3DGroupingNode::getChildren(void) const
   // Normally notify() keeps the list up to date, but it is not called if
   // notification is disabled. The assumption is that the children field is not
   // modified while the scene graph is being traversed.
-  if (!PRIVATE(this)->childlistvalid) {
-    PRIVATE(this)->lock();
-    if (!PRIVATE(this)->childlistvalid) {
-      PRIVATE(this)->updateChildList(this->children, *SoGroup::children);
-      PRIVATE(this)->childlistvalid = TRUE;
-    }
-    PRIVATE(this)->unlock();
+  if (!PRIVATE(this)->childlist.isValid()) {
+    std::vector<SoNode *> nodes(this->children.getNum());
+    for (size_t i = 0; i < nodes.size(); i++) nodes[i] = this->children[int(i)];
+    PRIVATE(this)->childlist.update(*SoGroup::children, nodes);
   }
   return SoGroup::children;
 }
@@ -341,7 +291,7 @@ SbBool
 SoX3DGroupingNode::readInstance(SoInput * in, unsigned short flags)
 {
   const SbBool ok = SoNode::readInstance(in, flags);
-  PRIVATE(this)->childlistvalid = FALSE;
+  PRIVATE(this)->childlist.invalidate();
   return ok;
 }
 
@@ -353,7 +303,7 @@ SoX3DGroupingNode::copyContents(const SoFieldContainer * from, SbBool copyconnec
   PRIVATE(this)->detach();
   SoNode::copyContents(from, copyconnections);
   PRIVATE(this)->attach(this);
-  PRIVATE(this)->childlistvalid = FALSE;
+  PRIVATE(this)->childlist.invalidate();
 }
 
 // Doc in parent
@@ -362,10 +312,10 @@ SoX3DGroupingNode::notify(SoNotList * list)
 {
   // Children notify both the child list's parent, which is this node, and the
   // children field. Only the latter is needed.
-  if (PRIVATE(this)->updating || list->getLastRec()->getType() == SoNotRec::PARENT) return;
+  if (PRIVATE(this)->childlist.isUpdating() || list->getLastRec()->getType() == SoNotRec::PARENT) return;
 
   if (list->getLastField() == &this->children) {
-    PRIVATE(this)->childlistvalid = FALSE;
+    PRIVATE(this)->childlist.invalidate();
     // Update the list right away, so that paths through this node are correct
     // when an action is applied to them. A connected field must not be
     // evaluated during notification.

@@ -72,13 +72,49 @@ so_x3d_init(void)
   SoMFImage::initClass();
 
   SoX3DGeometryNode::initClass();
+  SoX3DComposedGeometryNode::initClass();
   SoX3DGroupingNode::initClass();
   SoX3DInterpolatorNode::initClass();
+  SoX3DUnlitGeometryNode::initClass();
 
+  SoX3DAppearance::initClass();
   SoX3DBox::initClass();
+  SoX3DColor::initClass();
+  SoX3DColorInterpolator::initClass();
+  SoX3DColorRGBA::initClass();
+  SoX3DCone::initClass();
+  SoX3DCoordinate::initClass();
+  SoX3DCoordinateInterpolator::initClass();
+  SoX3DCylinder::initClass();
   SoX3DGroup::initClass();
+  SoX3DIndexedFaceSet::initClass();
+  SoX3DIndexedLineSet::initClass();
+  SoX3DIndexedTriangleFanSet::initClass();
+  SoX3DIndexedTriangleSet::initClass();
+  SoX3DIndexedTriangleStripSet::initClass();
+  SoX3DLineSet::initClass();
   SoX3DMaterial::initClass();
+  SoX3DMetadataBoolean::initClass();
+  SoX3DMetadataDouble::initClass();
+  SoX3DMetadataFloat::initClass();
+  SoX3DMetadataInteger::initClass();
+  SoX3DMetadataSet::initClass();
+  SoX3DMetadataString::initClass();
+  SoX3DNormal::initClass();
+  SoX3DNormalInterpolator::initClass();
+  SoX3DOrientationInterpolator::initClass();
+  SoX3DPointSet::initClass();
   SoX3DPositionInterpolator::initClass();
+  SoX3DScalarInterpolator::initClass();
+  SoX3DShape::initClass();
+  SoX3DSphere::initClass();
+  SoX3DTextureCoordinate::initClass();
+  SoX3DTextureTransform::initClass();
+  SoX3DTransform::initClass();
+  SoX3DTriangleFanSet::initClass();
+  SoX3DTriangleSet::initClass();
+  SoX3DTriangleStripSet::initClass();
+  SoX3DWorldInfo::initClass();
 }
 
 #endif // HAVE_X3D
