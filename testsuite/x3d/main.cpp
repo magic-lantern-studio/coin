@@ -1,6 +1,7 @@
 // Tests for the X3D nodes, fields and type information. Usage: CoinX3DTest <case>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -9,6 +10,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <Inventor/actions/SoHandleEventAction.h>
@@ -35,11 +37,15 @@
 #include <Inventor/actions/SoWriteAction.h>
 #include <Inventor/elements/SoLazyElement.h>
 #include <Inventor/elements/SoLightElement.h>
+#include <Inventor/elements/SoLineWidthElement.h>
 #include <Inventor/elements/SoMultiTextureEnabledElement.h>
 #include <Inventor/elements/SoMultiTextureImageElement.h>
 #include <Inventor/elements/SoMultiTextureMatrixElement.h>
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/errors/SoReadError.h>
+#include <Inventor/details/SoTextDetail.h>
+#include <Inventor/sensors/SoSensorManager.h>
+#include <Inventor/SbTime.h>
 #include <Inventor/fields/SoFieldData.h>
 #include <Inventor/misc/SoChildList.h>
 #include <Inventor/nodes/SoCone.h>
@@ -3483,7 +3489,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 71, "number of node types: " + std::to_string(tested));
+  check(tested == 84, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3681,7 +3687,7 @@ void testReadErrors()
   expectError(c + "Script { inputOutput SFFoo x 1 }", "not a type");
   expectError(c + "Unknown { { }", "no \"}\"");
 
-  expectWarning(c + "Group { } Extrusion { spine [ 0 0 0 ] } Extrusion { }", "Extrusion (component Geometry3D, level 4) is not supported yet", 1);
+  expectWarning(c + "Group { } Arc2D { radius 2 } Arc2D { }", "Arc2D (component Geometry2D, level 2) is not supported yet", 1);
   expectWarning(c + "Group { } Foo { a [ { \"}\" } ] b 1 }", "There is no node type \"Foo\"");
   expectWarning(c + "Group { children [ Box { } ] }", "Box can not be in the field \"children\" of Group");
   expectWarning(c + "Box { } Group { }", "Box can not be a root node");
@@ -3715,7 +3721,7 @@ void testReadErrors()
   expectWarning(c + "PROTO P [ inputOnly SFBool a ] { Group { } } DEF X P { } DEF T TimeSensor { } ROUTE X.a TO T.loop", "can not send events", 2);
   expectWarning(c + "EXTERNPROTO P [ inputOutput SFFloat a ] \"p.x3dv\" P { a 1 } P { } Group { }", "prototype P could not be found");
   expectWarning(c + "Group { children [ EXTERNPROTO P [ ] [ \"p.x3dv\" ] P { } Group { } ] }", "prototype P could not be found");
-  expectWarning(c + "PROTO P [ ] { Extrusion { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "Extrusion (component", 2);
+  expectWarning(c + "PROTO P [ ] { Arc2D { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "Arc2D (component", 2);
   {
     // What is wrong in a prototype is only reported once.
     Messages once;
@@ -3740,7 +3746,7 @@ void testReadErrors()
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nGroup { }", "no PROFILE statement");
   expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 Group { }", "component NURBS is not supported yet");
-  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT Geometry3D:4 Group { }", "only supported at level");
+  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT Geometry2D:2 Group { }", "only supported at level");
   expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT Foo:1 Group { }", "no component \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nPROFILE Core UNIT foo f 1 Group { }", "no category \"foo\"");
   expectWarning("#X3D V3.3 utf8\r\nPROFILE Core\r\nGroup { }\r\n", "");
@@ -4331,6 +4337,740 @@ void testScene()
   scene->unref();
 }
 
+// *************************************************************************
+
+SbBox3f getBox(SoNode * node)
+{
+  SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+  action.apply(node);
+  return action.getBoundingBox();
+}
+
+void checkBox(SoNode * node, const SbVec3f & min, const SbVec3f & max, const std::string & what)
+{
+  const SbBox3f box = getBox(node);
+  check(!box.isEmpty() && (box.getMin() - min).length() < 1e-3f && (box.getMax() - max).length() < 1e-3f,
+        what + ": " + (box.isEmpty() ? "empty" : eventText(box.getMin()) + " to " + eventText(box.getMax())));
+}
+
+void processSensors() { SoDB::getSensorManager()->processDelayQueue(TRUE); }
+
+// The volume inside, which is only right if the surface is closed, and all of the
+// triangles are counterclockwise seen from the outside.
+float getVolume(const Triangles & t)
+{
+  float volume = 0;
+  for (size_t i = 0; i + 2 < t.points.size(); i += 3) {
+    volume += t.points[i].dot(t.points[i + 1].cross(t.points[i + 2])) / 6;
+  }
+  return volume;
+}
+
+void checkVolume(SoNode * node, float expected, const std::string & what)
+{
+  const float volume = getVolume(getTriangles(node));
+  check(std::fabs(volume - expected) < 1e-3f * SbMax(1.0f, std::fabs(expected)),
+        what + ": volume " + std::to_string(volume) + " instead of " + std::to_string(expected));
+}
+
+void testExtrusion()
+{
+  SoX3DExtrusion * node = new SoX3DExtrusion;
+  node->ref();
+  Triangles t = getTriangles(node);
+  check(t.points.size() == 36, "default extrusion");
+  checkBox(node, SbVec3f(-1, 0, -1), SbVec3f(1, 1, 1), "default");
+  checkVolume(node, 4, "default");
+  for (size_t i = 0; i < t.points.size(); i++) {
+    check(near(t.normals[i], triangleNormal(t, i / 3)), "normals of flat faces");
+  }
+  node->beginCap = FALSE;
+  check(getTriangles(node).points.size() == 30, "without the first cap");
+  node->endCap = FALSE;
+  check(getTriangles(node).points.size() == 24, "without caps");
+  node->beginCap = TRUE;
+  node->endCap = TRUE;
+
+  SoRayPickAction pick(SbViewportRegion(100, 100));
+  pick.setRay(SbVec3f(0.3f, 5, 0.2f), SbVec3f(0, -1, 0));
+  pick.apply(node);
+  check(pick.getPickedPoint() && near(pick.getPickedPoint()->getPoint(), SbVec3f(0.3f, 1, 0.2f)) &&
+        near(pick.getPickedPoint()->getNormal(), SbVec3f(0, 1, 0)), "pick the end");
+
+  // Along x, y is turned to x.
+  static const float straight[][3] = { { 0, 0, 0 }, { 2, 0, 0 }, { 5, 0, 0 } };
+  node->set_spine.setValues(0, 3, straight);
+  check(node->spine.getNum() == 3, "set_spine");
+  static const float section[][2] = { { 1, 2 }, { 1, -2 }, { -1, -2 }, { -1, 2 }, { 1, 2 } };
+  node->set_crossSection.setValues(0, 5, section);
+  checkBox(node, SbVec3f(0, -1, -2), SbVec3f(5, 1, 2), "along the x axis");
+  checkVolume(node, 40, "along the x axis");
+
+  // Scales and orientations, where the last is used for the rest.
+  static const float up[][3] = { { 0, 0, 0 }, { 0, 1, 0 }, { 0, 2, 0 } };
+  node->spine.setValues(0, 3, up);
+  node->set_scale.setValue(2, 1);
+  checkBox(node, SbVec3f(-2, 0, -2), SbVec3f(2, 2, 2), "one scale");
+  node->scale.set1Value(1, SbVec2f(1, 3));
+  checkBox(node, SbVec3f(-2, 0, -6), SbVec3f(2, 2, 6), "two scales for three points");
+  node->scale.setValue(1, 1);
+  node->set_orientation.setValue(SbRotation(SbVec3f(0, 1, 0), float(M_PI) / 2));
+  checkBox(node, SbVec3f(-2, 0, -1), SbVec3f(2, 2, 1), "orientation");
+  node->orientation.setValue(SbRotation::identity());
+
+  // A corner, where the cross section is halfway between both directions.
+  static const float corner[][3] = { { 0, 0, 0 }, { 0, 10, 0 }, { 10, 10, 0 } };
+  node->spine.setValues(0, 3, corner);
+  t = getTriangles(node);
+  check(getVolume(t) > 0, "corner");
+  const float half = std::sqrt(0.5f);
+  bool found = false;
+  for (size_t i = 0; i < t.points.size(); i++) {
+    found = found || near(t.points[i], SbVec3f(half, 10 - half, 2)) || near(t.points[i], SbVec3f(half, 10 - half, -2));
+  }
+  check(found, "cross section in a corner");
+
+  // A cross section which is not convex and not closed; the caps are.
+  static const float angle[][2] = { { 0, 0 }, { 0, 3 }, { 1, 3 }, { 1, 1 }, { 3, 1 }, { 3, 0 } };
+  node->spine.setNum(2);
+  node->spine.set1Value(1, 0, 2, 0);
+  node->crossSection.setNum(0);
+  node->crossSection.setValues(0, 6, angle);
+  node->convex = FALSE;
+  t = getTriangles(node);
+  float area = 0;
+  for (size_t i = 0; i < t.points.size(); i += 3) {
+    if (std::fabs(triangleNormal(t, i / 3)[1]) < 0.9f) continue;
+    area += (t.points[i + 1] - t.points[i]).cross(t.points[i + 2] - t.points[i]).length() / 2;
+  }
+  check(std::fabs(area - 10) < 1e-3f, "area of the caps: " + std::to_string(area));
+  node->crossSection.set1Value(6, 0, 0);
+  checkVolume(node, 10, "cross section which is not convex");
+  node->ccw = FALSE;
+  check(getTriangles(node).normals[0].dot(t.normals[0]) < 0, "clockwise");
+  node->ccw = TRUE;
+
+  // A ring, which has no visible seams.
+  const int n = 48;
+  node->spine.setNum(n + 1);
+  node->crossSection.setNum(n + 1);
+  for (int i = 0; i <= n; i++) {
+    const float a = 2 * float(M_PI) * (i % n) / n;
+    node->spine.set1Value(i, 5 * std::cos(a), 0, 5 * std::sin(a));
+    node->crossSection.set1Value(i, std::cos(a), -std::sin(a));
+  }
+  node->convex = TRUE;
+  node->beginCap = FALSE;
+  node->endCap = FALSE;
+  node->creaseAngle = 1;
+  t = getTriangles(node);
+  check(t.points.size() == size_t(6 * n * n), "ring");
+  const float volume = 2 * float(M_PI) * float(M_PI) * 5;
+  check(std::fabs(std::fabs(getVolume(t)) / volume - 1) < 0.02f, "volume of a ring: " + std::to_string(getVolume(t)));
+  const float sign = getVolume(t) > 0 ? 1.0f : -1.0f;
+  check(sign > 0, "the outside of a ring is the front");
+  for (size_t i = 0; i < t.points.size(); i++) {
+    SbVec3f center(t.points[i][0], 0, t.points[i][2]);
+    center.normalize();
+    SbVec3f out = t.points[i] - center * 5;
+    out.normalize();
+    check(out.dot(t.normals[i]) > 0.99f, "smooth normals of a ring");
+  }
+
+  // Texture coordinates.
+  SoX3DExtrusion * plain = new SoX3DExtrusion;
+  SoSeparator * textured = new SoSeparator;
+  textured->ref();
+  SoTexture2 * texture = new SoTexture2;
+  const unsigned char pixels[] = { 0, 255 };
+  texture->image.setValue(SbVec2s(2, 1), 1, pixels);
+  textured->addChild(texture);
+  textured->addChild(plain);
+  t = getTriangles(textured);
+  for (size_t i = 0; i < t.points.size(); i++) {
+    const SbVec3f & p = t.points[i];
+    const SbVec4f & c = t.texcoords[i];
+    if (std::fabs(triangleNormal(t, i / 3)[1]) > 0.9f) {
+      check(std::fabs(c[0] - (p[0] + 1) / 2) < 1e-4f && std::fabs(c[1] - (p[2] + 1) / 2) < 1e-4f, "texture of the caps");
+    }
+    else check(c[0] > -1e-4f && c[0] < 1.0001f && std::fabs(c[1] - p[1]) < 1e-4f, "texture of the sides");
+  }
+  textured->unref();
+
+  SoX3DExtrusion * copy = static_cast<SoX3DExtrusion *>(node->copy());
+  copy->ref();
+  check(getTriangles(copy).points.size() == size_t(6 * n * n), "copy");
+  copy->unref();
+
+  // Bad values.
+  node->beginCap = TRUE;
+  node->endCap = TRUE;
+  static const float same[][3] = { { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 }, { 1, 2, 1 }, { 1, 1, 1 }, { 1, 1, 1 } };
+  node->spine.setNum(0);
+  node->spine.setValues(0, 6, same);
+  t = getTriangles(node);
+  for (size_t i = 0; i < t.points.size(); i++) check(t.points[i].length() < 100, "points at the same place");
+  node->spine.setNum(3);
+  t = getTriangles(node);
+  for (size_t i = 0; i < t.points.size(); i++) check(t.points[i].length() < 100, "only one place");
+  node->spine.setNum(1);
+  check(getTriangles(node).points.empty(), "one point");
+  node->spine.setNum(0);
+  check(getTriangles(node).points.empty(), "no spine");
+  node->spine.setValues(0, 3, up);
+  node->crossSection.setNum(0);
+  check(getTriangles(node).points.empty() && getBox(node).isEmpty(), "no cross section");
+  node->unref();
+}
+
+void testGeometry2D()
+{
+  SoX3DShape * shape = new SoX3DShape;
+  shape->ref();
+  SoX3DAppearance * appearance = new SoX3DAppearance;
+  SoX3DMaterial * material = new SoX3DMaterial;
+  material->emissiveColor.setValue(0, 0.5f, 1);
+  appearance->material = material;
+  appearance->texture = makePixels(2, 1, 1, std::vector<int>(2, 255));
+  shape->appearance = appearance;
+
+  SoX3DRectangle2D * rectangle = new SoX3DRectangle2D;
+  shape->geometry = rectangle;
+  checkBox(shape, SbVec3f(-1, -1, 0), SbVec3f(1, 1, 0), "default rectangle");
+  rectangle->size.setValue(4, 6);
+  checkBox(shape, SbVec3f(-2, -3, 0), SbVec3f(2, 3, 0), "rectangle");
+  Triangles t = getTriangles(shape);
+  check(t.points.size() == 6, "rectangle");
+  for (size_t i = 0; i < 6; i++) {
+    check(near(t.normals[i], SbVec3f(0, 0, 1)) && near(triangleNormal(t, i / 3), SbVec3f(0, 0, 1)), "front of a rectangle");
+    check(near(SbVec3f(t.texcoords[i][0], t.texcoords[i][1], 0), SbVec3f(t.points[i][0] / 4 + 0.5f, t.points[i][1] / 6 + 0.5f, 0)),
+          "texture of a rectangle");
+  }
+  SoRayPickAction pick(SbViewportRegion(100, 100));
+  pick.setRay(SbVec3f(1, 1, -5), SbVec3f(0, 0, 1));
+  pick.apply(shape);
+  check(pick.getPickedPoint() && near(pick.getPickedPoint()->getPoint(), SbVec3f(1, 1, 0)), "pick a rectangle from behind");
+
+  SoX3DTriangleSet2D * triangles = new SoX3DTriangleSet2D;
+  shape->geometry = triangles;
+  check(getTriangles(shape).points.empty() && getBox(shape).isEmpty(), "no triangles");
+  static const float corners[][2] = { { 0, 0 }, { 2, 0 }, { 0, 2 }, { 0, 0 }, { 0, -2 }, { 2, 0 }, { 9, 9 } };
+  triangles->vertices.setValues(0, 6, corners);
+  checkBox(shape, SbVec3f(0, -2, 0), SbVec3f(2, 2, 0), "triangles");
+  triangles->vertices.setValues(0, 7, corners);
+  t = getTriangles(shape);
+  check(t.points.size() == 6, "vertices which are not in a triangle");
+  check(triangleNormal(t, 0)[2] > 0.9f && triangleNormal(t, 1)[2] > 0.9f, "front of triangles");
+
+  SoX3DPolyline2D * line = new SoX3DPolyline2D;
+  shape->geometry = line;
+  check(getTriangles(shape).lines == 0, "no line");
+  line->lineSegments.setValues(0, 1, corners);
+  check(getTriangles(shape).lines == 0, "line with one point");
+  line->lineSegments.setValues(0, 4, corners);
+  t = getTriangles(shape);
+  check(t.lines == 3 && near(t.points[3], SbVec3f(0, 2, 0)) && near(t.colors[0], SbVec3f(0, 0.5f, 1)), "Polyline2D");
+
+  SoX3DPolypoint2D * points = new SoX3DPolypoint2D;
+  shape->geometry = points;
+  points->point.setValues(0, 7, corners);
+  t = getTriangles(shape);
+  check(t.numpoints == 7 && near(t.points[6], SbVec3f(9, 9, 0)), "Polypoint2D");
+  points->point.setNum(2);
+  check(getTriangles(shape).numpoints == 2, "changed points");
+  checkBox(shape, SbVec3f(0, 0, 0), SbVec3f(2, 0, 0), "points");
+  shape->unref();
+}
+
+void testText()
+{
+  SoX3DText * text = new SoX3DText;
+  text->ref();
+  check(getTriangles(text).points.empty() && getBox(text).isEmpty(), "no text");
+  text->string.setValue("HHH");
+  Triangles t = getTriangles(text);
+  check(t.points.size() >= 9, "text has triangles");
+  for (size_t i = 0; i < t.points.size(); i++) {
+    check(near(t.normals[i], SbVec3f(0, 0, 1)) && t.points[i][2] == 0, "front of the text");
+    check(triangleNormal(t, i / 3)[2] > 0, "order of the triangles");
+  }
+  processSensors();
+  const SbBox3f one = getBox(text);
+  const float width = one.getMax()[0], height = one.getMax()[1];
+  check(one.getMin()[0] > -0.1f && width > 1 && width < 4, "the text begins at 0");
+  check(std::fabs(one.getMin()[1]) < 0.05f && height > 0.4f && height < 1.1f, "the baseline is at 0");
+  check(text->lineBounds.getNum() == 1 && std::fabs(text->lineBounds[0][1] - (height - one.getMin()[1])) < 1e-3f &&
+        text->lineBounds[0][0] >= width - 0.1f, "lineBounds");
+  check(text->textBounds.getValue() == text->lineBounds[0], "textBounds");
+  check(std::fabs(text->origin.getValue()[1] - height) < 1e-3f && std::fabs(text->origin.getValue()[0]) < 0.1f, "origin");
+  const float advance = text->textBounds.getValue()[0];
+
+  // Two lines, in all directions.
+  text->string.set1Value(1, "HHH");
+  SoX3DFontStyle * style = new SoX3DFontStyle;
+  style->size = 2;
+  style->spacing = 1.5f;
+  text->fontStyle = style;
+  SbBox3f box = getBox(text);
+  check(std::fabs(box.getMax()[1] - 2 * height) < 1e-2f && std::fabs(box.getMin()[1] + 3 - 2 * one.getMin()[1]) < 1e-2f &&
+        std::fabs(box.getMax()[0] - 2 * width) < 1e-2f, "size and spacing");
+  style->topToBottom = FALSE;
+  box = getBox(text);
+  check(std::fabs(box.getMax()[1] - 2 * height - 3) < 1e-2f && box.getMin()[1] > -0.1f, "from bottom to top");
+  style->leftToRight = FALSE;
+  box = getBox(text);
+  check(box.getMax()[0] < 0.1f && box.getMin()[0] < -1.5f, "from right to left");
+  style->leftToRight = TRUE;
+  style->topToBottom = TRUE;
+
+  const auto justify = [&](const char * major, const char * minor) {
+    style->justify.set1Value(0, major);
+    style->justify.set1Value(1, minor);
+    return getBox(text);
+  };
+  box = justify("END", "END");
+  check(std::fabs(box.getMax()[0]) < 0.2f && std::fabs(box.getMin()[1]) < 1e-3f, "END");
+  box = justify("MIDDLE", "MIDDLE");
+  check(std::fabs(box.getMax()[0] + box.getMin()[0]) < 0.2f && std::fabs(box.getMax()[1] + box.getMin()[1]) < 1e-3f, "MIDDLE");
+  box = justify("BEGIN", "BEGIN");
+  check(std::fabs(box.getMax()[1]) < 1e-3f && std::fabs(box.getMin()[0]) < 0.2f, "BEGIN");
+  style->leftToRight = FALSE;
+  box = justify("END", "FIRST");
+  check(std::fabs(box.getMin()[0]) < 0.2f && box.getMax()[0] > 1.5f, "END from right to left");
+  style->leftToRight = TRUE;
+  style->horizontal = FALSE;
+  box = justify("BEGIN", "FIRST");
+  check(std::fabs(box.getMax()[1]) < 1e-3f && box.getMin()[1] < -4 && std::fabs(box.getMin()[0]) < 1e-3f &&
+        box.getMax()[0] > 3, "vertical: " + eventText(box.getMin()) + " " + eventText(box.getMax()));
+  style->topToBottom = FALSE;
+  style->leftToRight = FALSE;
+  box = justify("BEGIN", "FIRST");
+  check(std::fabs(box.getMin()[1]) < 1e-3f && box.getMax()[1] > 4 && std::fabs(box.getMax()[0]) < 1e-3f &&
+        box.getMin()[0] < -3, "vertical, in the other directions");
+  text->fontStyle = NULL;
+
+  // Lengths. There are no events for these.
+  const SbVec2f bounds = text->textBounds.getValue();
+  text->string.setNum(1);
+  text->length.setValue(10);
+  processSensors();
+  box = getBox(text);
+  check(std::fabs(box.getMax()[0] / width - 10 / advance) < 1e-2f && std::fabs(box.getMax()[1] - height) < 1e-3f, "length");
+  check(text->textBounds.getValue() == bounds, "no event with a length");
+  text->maxExtent = 5;
+  check(std::fabs(getBox(text).getMax()[0] / width - 5 / advance) < 1e-2f, "maxExtent and length");
+  text->length.setNum(0);
+  text->maxExtent = 100;
+  check(std::fabs(getBox(text).getMax()[0] - width) < 1e-3f, "maxExtent which is not reached");
+  text->maxExtent = 0;
+
+  // Details.
+  text->string.setValue("");
+  text->string.set1Value(1, "HH");
+  SoRayPickAction pick(SbViewportRegion(100, 100));
+  t = getTriangles(text);
+  const SbVec3f middle = (t.points[t.points.size() - 1] + t.points[t.points.size() - 2] + t.points[t.points.size() - 3]) / 3;
+  pick.setRay(middle + SbVec3f(0, 0, 5), SbVec3f(0, 0, -1));
+  pick.apply(text);
+  check(pick.getPickedPoint() != NULL, "pick");
+  const SoDetail * detail = pick.getPickedPoint()->getDetail();
+  check(detail && detail->isOfType(SoTextDetail::getClassTypeId()) &&
+        static_cast<const SoTextDetail *>(detail)->getStringIndex() == 1 &&
+        static_cast<const SoTextDetail *>(detail)->getCharacterIndex() == 1, "detail");
+  SoGetPrimitiveCountAction count;
+  count.apply(text);
+  check(count.getTriangleCount() + count.getTextCount() > 0, "primitive count");
+
+  // Not valid UTF-8, and empty lines.
+  text->string.setValue("a\xff\xc3");
+  getTriangles(text);
+  text->string.setValue("");
+  check(getTriangles(text).points.empty(), "empty line");
+  text->string.setValue("\xc3\xa4\xe2\x82\xac");
+  check(!getTriangles(text).points.empty(), "characters which are not in ASCII");
+  SoX3DText * copy = static_cast<SoX3DText *>(text->copy());
+  copy->ref();
+  check(getTriangles(copy).points.size() == getTriangles(text).points.size(), "copy");
+  copy->unref();
+  processSensors();
+  text->unref();
+}
+
+// What is in the middle of the view.
+SoNode * getPicked(User & user)
+{
+  SoRayPickAction pick(SbViewportRegion(100, 100));
+  pick.setPoint(SbVec2s(50, 50));
+  pick.apply(user.root);
+  return pick.getPickedPoint() ? pick.getPickedPoint()->getPath()->getTail() : NULL;
+}
+
+void testLOD()
+{
+  Events events;
+  User user("DEF T Transform { translation 5 0 0 children DEF L LOD { center -5 0 0 range [ 10 20 30 ] children ["
+            "  Transform { translation -5 0 0 children Shape { geometry DEF A Box { } } }"
+            "  Transform { translation -5 0 0 children Shape { geometry DEF B Sphere { radius 3 } } }"
+            "  Transform { translation -5 0 0 children DEF G Group { children [ Shape { geometry DEF C Cone { } }"
+            "    DEF D DirectionalLight { global TRUE } ] } } ] } }", true);
+  SoX3DLOD * lod = user.get<SoX3DLOD>("L");
+  Recorder<SoSFInt32> r(events, lod->level_changed, "level");
+  checkBox(user.scene, SbVec3f(-3, -3, -3), SbVec3f(3, 3, 3), "bounding box has all levels");
+  static const struct { float z; const char * name; int level; } tests[] = {
+    { 5, "A", 0 }, { 9.9f, "A", 0 }, { 10, "B", 1 }, { 19, "B", 1 }, { 25, "C", 2 }, { 50, "C", 2 }, { 5, "A", 0 } };
+  for (const auto & test : tests) {
+    user.camera->position.setValue(0, 0, test.z);
+    check(getPicked(user) == user.scene->getNamedNode(test.name), std::string("level at ") + std::to_string(test.z));
+  }
+  // Without a camera, what was last rendered is used.
+  check(lod->getCurrentChoice() == 0 && getTriangles(user.scene).points.size() == 36, "first level without a view");
+  lod->range.setNum(0);
+  user.camera->position.setValue(0, 0, 50);
+  check(getPicked(user) == user.scene->getNamedNode("A"), "no range");
+  const float ranges[] = { 10, 20, 30 };
+  lod->range.setValues(0, 3, ranges);
+
+  // The distance is measured in the coordinate system of the node.
+  SoX3DTransform * transform = user.get<SoX3DTransform>("T");
+  transform->translation.setValue(10, 0, 0);
+  transform->scale.setValue(2, 2, 2);
+  user.camera->position.setValue(0, 0, 18);
+  check(getPicked(user) == user.scene->getNamedNode("A"), "scaled");
+  user.camera->position.setValue(0, 0, 22);
+  check(getPicked(user) == user.scene->getNamedNode("B"), "scaled, next level");
+  transform->translation.setValue(5, 0, 0);
+  transform->scale.setValue(1, 1, 1);
+
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  const auto look = [&](float z) {
+    user.camera->position.setValue(0, 0, z);
+    if (!renderer.render(user.root)) throw Skip();
+    processSensors();
+  };
+  look(5);
+  look(15);
+  look(16);
+  look(25);
+  check(events.text == "level=0 level=1 level=2", "events: " + events.text);
+  check(lod->getCurrentChoice() == 2, "getCurrentChoice");
+  check(getNumLights(user.scene, user.scene->getNamedNode("C")) == 1, "light in the level");
+  look(5);
+  check(getNumLights(user.scene, user.scene->getNamedNode("A")) == 0, "light in another level");
+  lod->removeAllChildren();
+  look(25);
+  check(getPicked(user) == NULL, "no children");
+}
+
+void testBillboard()
+{
+  User user("DEF T Transform { children DEF B Billboard { children Transform { translation 0 0 2 children Shape { geometry DEF X Box { size 1 1 1 } } } } }", true);
+  SoX3DBillboard * billboard = user.get<SoX3DBillboard>("B");
+  checkBox(user.scene, SbVec3f(-2.549510f, -0.5f, -2.549510f), SbVec3f(2.549510f, 0.5f, 2.549510f), "for all directions around the y axis");
+  billboard->axisOfRotation.setValue(0, 0, 0);
+  const float radius = std::sqrt(0.25f + 0.25f + 6.25f);
+  checkBox(user.scene, SbVec3f(-radius, -radius, -radius), SbVec3f(radius, radius, radius), "for all directions");
+  billboard->axisOfRotation.setValue(0, 1, 0);
+
+  // Where the box is, which is in front of the viewer.
+  const auto expect = [&](const SbVec3f & viewer, const SbVec3f & point, const std::string & what) {
+    user.camera->position = viewer;
+    user.camera->pointAt(point);
+    SoRayPickAction pick(SbViewportRegion(100, 100));
+    pick.setPoint(SbVec2s(50, 50));
+    pick.apply(user.root);
+    check(pick.getPickedPoint() != NULL, what + ": nothing");
+    const SbVec3f found = pick.getPickedPoint()->getPoint();
+    check((found - point).length() < 0.05f, what + ": " + eventText(found));
+  };
+  expect(SbVec3f(0, 0, 10), SbVec3f(0, 0, 2.5f), "front");
+  expect(SbVec3f(10, 0, 0), SbVec3f(2.5f, 0, 0), "right");
+  expect(SbVec3f(0, 0, -10), SbVec3f(0, 0, -2.5f), "behind");
+  expect(SbVec3f(-6, 0, 8), SbVec3f(-1.5f, 0, 2), "between");
+  user.get<SoX3DTransform>("T")->rotation.setValue(SbVec3f(0, 1, 0), 1);
+  expect(SbVec3f(10, 0, 0), SbVec3f(2.5f, 0, 0), "turned parent");
+  user.get<SoX3DTransform>("T")->rotation.setValue(SbVec3f(0, 1, 0), 0);
+  billboard->axisOfRotation.setValue(0, 0, 0);
+  expect(SbVec3f(6, 8, 0), SbVec3f(1.5f, 2, 0), "to the viewer");
+  billboard->axisOfRotation.setValue(1, 0, 0);
+  expect(SbVec3f(0, 6, 8), SbVec3f(0, 1.5f, 2), "around the x axis");
+  // The viewer is on the axis, or at the center.
+  billboard->axisOfRotation.setValue(0, 0, 1);
+  expect(SbVec3f(0, 0, 10), SbVec3f(0, 0, 2.5f), "on the axis");
+  billboard->axisOfRotation.setValue(0, 1, 0);
+  user.camera->position.setValue(0, 0, 0);
+  getPicked(user);
+
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  user.camera->position.setValue(10, 0, 0);
+  user.camera->pointAt(SbVec3f(0, 0, 0));
+  if (!renderer.render(user.root)) throw Skip();
+  SoSearchAction search;
+  search.setNode(user.scene->getNamedNode("X"));
+  search.apply(user.root);
+  SoGetMatrixAction matrix(SbViewportRegion(100, 100));
+  matrix.apply(search.getPath());
+  SbVec3f center;
+  matrix.getMatrix().multVecMatrix(SbVec3f(0, 0, 0), center);
+  check(near(center, SbVec3f(2, 0, 0)), "matrix when it was rendered: " + eventText(center));
+}
+
+void testCollision()
+{
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  User user("NavigationInfo { type \"FLY\" avatarSize [ 0.5 1.6 0.75 ] }"
+            "DEF T Transform { children DEF O Collision { children DEF C Collision { children ["
+            "  Shape { geometry DEF X Box { } } Shape { geometry IndexedLineSet { coord Coordinate { point [ -9 -9 4, 9 9 4 ] } coordIndex [ 0 1 ] } } ] } } }", true);
+  SoX3DCollision * node = user.get<SoX3DCollision>("C"), * outer = user.get<SoX3DCollision>("O");
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  const auto look = [&](float x, float z) {
+    user.camera->position.setValue(x, 0, z);
+    if (!renderer.render(user.root)) throw Skip();
+    processSensors();
+  };
+  look(0, 5);
+  Recorder<SoSFBool> r(events, node->isActive, "active"), r2(events, outer->isActive, "outer");
+  look(0, 3);
+  expect("", "far away, and lines are not in the way");
+  look(0, 1.4f);
+  check(node->isActive.getValue() && outer->isActive.getValue(), "both nodes: " + events.text);
+  check(node->collideTime.getValue().getValue() > 1e9, "collideTime");
+  events.text.clear();
+  look(0, 1.3f);
+  expect("", "no second event");
+  user.camera->orientation.setValue(SbVec3f(0, 1, 0), 0.1f);
+  look(0, 1.3f);
+  expect("", "only turned");
+  user.camera->orientation.setValue(SbVec3f(0, 1, 0), 0);
+  look(0, 3);
+  check(!node->isActive.getValue() && !outer->isActive.getValue(), "moving away");
+  look(0, -3); // it goes through in one step
+  check(node->isActive.getValue(), "through the box");
+  look(5, -3);
+  look(5, 3);
+  check(!node->isActive.getValue(), "past the box");
+
+  outer->enabled = FALSE;
+  events.text.clear();
+  look(0, 3);
+  look(0, 1.2f);
+  expect("", "the outer node is disabled");
+  outer->enabled = TRUE;
+  node->enabled = FALSE;
+  look(0, 3);
+  look(0, 1.2f);
+  expect("", "the inner node is disabled");
+  node->enabled = TRUE;
+
+  // The proxy is used in place of the children, and is not visible.
+  SoX3DBox * proxy = new SoX3DBox;
+  SoX3DShape * shape = new SoX3DShape;
+  shape->geometry = proxy;
+  proxy->size.setValue(4, 4, 4);
+  node->proxy = shape;
+  checkBox(node, SbVec3f(-9, -9, -1), SbVec3f(9, 9, 4), "bounding box without the proxy");
+  user.camera->position.setValue(0, 0, 10);
+  user.camera->position.setValue(0.5f, -0.5f, 10); // past the line
+  check(getPicked(user) == user.scene->getNamedNode("X"), "the proxy is not picked");
+  look(0, 5);
+  look(0, 2.4f);
+  check(node->isActive.getValue(), "proxy");
+  look(0, 5);
+  check(!node->isActive.getValue(), "away from the proxy");
+  node->proxy = NULL;
+
+  user.get<SoX3DTransform>("T")->translation.setValue(0, 0, -10);
+  look(0, 2);
+  look(0, 0);
+  check(!node->isActive.getValue(), "moved");
+  look(0, -8.6f);
+  check(node->isActive.getValue(), "at the new place");
+  user.get<SoX3DTransform>("T")->removeAllChildren();
+  look(0, -8.5f);
+}
+
+void testCollisionRemoved()
+{
+  // An event of another sensor removes the node in the same step.
+  User user("DEF S ProximitySensor { size 4 4 4 } DEF G Group { children Collision { children Shape { geometry Box { } } } }", true);
+  struct Remover {
+    static void remove(void * closure, SoSensor *) { static_cast<SoX3DGroup *>(closure)->removeAllChildren(); }
+  };
+  SoFieldSensor sensor(Remover::remove, user.get<SoX3DGroup>("G"));
+  sensor.setPriority(0);
+  sensor.attach(&user.get<SoX3DProximitySensor>("S")->isActive);
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  static const float places[] = { 5, 4, 1.1f, 1 };
+  for (const float z : places) {
+    user.camera->position.setValue(0, 0, z);
+    if (!renderer.render(user.root)) throw Skip();
+    processSensors();
+  }
+  check(user.get<SoX3DGroup>("G")->getNumChildren() == 0, "removed");
+}
+
+void testCollisions()
+{
+  testCollision();
+  testCollisionRemoved();
+}
+
+void testFog()
+{
+  User user("DEF F1 Fog { color 0 0 1 visibilityRange 20 } DEF T Transform { scale 2 2 2 children DEF F2 Fog { color 1 0 0 visibilityRange 10 } }"
+            "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 1 1 } } geometry Box { } }", true);
+  SoX3DFog * first = user.get<SoX3DFog>("F1"), * second = user.get<SoX3DFog>("F2");
+  check(user.scene->getBoundFog() == first && first->isBound.getValue(), "the first is bound");
+  user.camera->position.setValue(0, 0, 11);
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  renderer.setComponents(SoOffscreenRenderer::RGB);
+  const auto expect = [&](const SbVec3f & color, const std::string & what) {
+    if (!renderer.render(user.root)) throw Skip();
+    const SbVec3f found = pixel(renderer, 50, 50);
+    check((found - color).length() < 0.03f, what + ": " + eventText(found));
+  };
+  expect(SbVec3f(0.5f, 0.5f, 1), "linear");
+  second->set_bind = TRUE;
+  check(user.scene->getBoundFog() == second, "set_bind");
+  expect(SbVec3f(1, 0.5f, 0.5f), "scaled");
+  second->visibilityRange = 2;
+  expect(SbVec3f(1, 0, 0), "hidden");
+  second->visibilityRange = 0;
+  expect(SbVec3f(1, 1, 1), "no fog");
+  second->set_bind = FALSE;
+  first->fogType = "EXPONENTIAL";
+  const float visible = std::exp(-5.545f / 2);
+  expect(SbVec3f(visible, visible, 1), "exponential");
+  user.scene->removeChild(first);
+  check(user.scene->getBoundFog() != first, "removed");
+}
+
+SoCallbackAction::Response captureLines(void * data, SoCallbackAction * action, const SoNode *)
+{
+  *static_cast<std::string *>(data) = std::to_string(int(action->getLineWidth())) + " " + std::to_string(int(action->getLinePattern()));
+  return SoCallbackAction::CONTINUE;
+}
+
+void testLineProperties()
+{
+  User user("Shape { appearance Appearance { material DEF M Material { emissiveColor 1 1 1 } lineProperties DEF P LineProperties { linewidthScaleFactor 5 linetype 2 } }"
+            " geometry DEF L Polyline2D { lineSegments [ -4 0, 4 0 ] } }"
+            "Shape { geometry DEF N IndexedLineSet { coord Coordinate { point [ 0 3 0, 1 3 0 ] } coordIndex [ 0 1 ] } }");
+  SoX3DLineProperties * properties = user.get<SoX3DLineProperties>("P");
+  const auto expect = [&](SoType type, const std::string & text, const std::string & what) {
+    std::string found;
+    SoCallbackAction action;
+    action.addPreCallback(type, captureLines, &found);
+    action.apply(user.root);
+    check(found == text, what + ": " + found + " instead of " + text);
+  };
+  const SoType line = SoX3DPolyline2D::getClassTypeId();
+  expect(line, "5 " + std::to_string(0x0fff), "dashed");
+  expect(SoX3DIndexedLineSet::getClassTypeId(), std::to_string(int(SoLineWidthElement::getDefault())) + " 65535", "the next shape");
+  properties->linetype = 99;
+  properties->linewidthScaleFactor = -1;
+  expect(line, "1 65535", "values which are not supported");
+  properties->linewidthScaleFactor = 5;
+  properties->applied = FALSE;
+  expect(line, std::to_string(int(SoLineWidthElement::getDefault())) + " 65535", "not applied");
+  properties->applied = TRUE;
+  properties->linetype = 1;
+
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  renderer.setComponents(SoOffscreenRenderer::RGB);
+  const auto count = [&]() {
+    if (!renderer.render(user.root)) throw Skip();
+    int height = 0;
+    for (int y = 40; y < 60; y++) height += pixel(renderer, 50, y)[0] > 0.5f;
+    return height;
+  };
+  check(std::abs(count() - 5) <= 1, "wide line: " + std::to_string(count()));
+  properties->linewidthScaleFactor = 1;
+  check(count() <= 2 && count() >= 1, "changed width: " + std::to_string(count()));
+  properties->linetype = 3;
+  count();
+  int lit = 0;
+  for (int x = 20; x < 80; x++) {
+    float value = 0;
+    for (int y = 48; y < 53; y++) value = SbMax(value, pixel(renderer, x, y)[0]);
+    lit += value > 0.5f;
+  }
+  check(lit > 15 && lit < 45, "dotted line: " + std::to_string(lit));
+}
+
+SoX3DInline * waiting;
+void fetchLater(const SbString &, void *, SoX3DInline * node) { waiting = node; }
+
+void testLoadSensor()
+{
+  FILE * file = fopen("x3dloadtest.x3dv", "wb");
+  check(file != NULL, "file");
+  fputs((classicHeader + "Group { }\n").c_str(), file);
+  fclose(file);
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    processSensors();
+    processSensors();
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  {
+    User user("DEF I Inline { url \"x3dloadtest.x3dv\" } DEF S LoadSensor { watchList USE I }");
+    SoX3DLoadSensor * sensor = user.get<SoX3DLoadSensor>("S");
+    Recorder<SoSFBool> r1(events, sensor->isActive, "active"), r2(events, sensor->isLoaded, "loaded");
+    Recorder<SoSFFloat> r3(events, sensor->progress, "progress");
+    expect("active=TRUE loaded=TRUE progress=1 active=FALSE", "Inline");
+    check(sensor->loadTime.getValue().getValue() > 1e9, "loadTime");
+    expect("", "only once");
+    user.get<SoX3DInline>("I")->url.setValue("x3dloadnone.x3dv");
+    {
+      Messages messages;
+      expect("active=TRUE loaded=FALSE active=FALSE", "file which does not exist");
+    }
+    user.get<SoX3DInline>("I")->load = FALSE;
+    user.get<SoX3DInline>("I")->url.setValue("x3dloadtest.x3dv");
+    expect("", "load is off");
+    user.get<SoX3DInline>("I")->load = TRUE;
+    expect("active=TRUE loaded=TRUE progress=1 active=FALSE", "load is on");
+    sensor->enabled = FALSE;
+    expect("", "disabled");
+    sensor->enabled = TRUE;
+    expect("active=TRUE loaded=TRUE progress=1 active=FALSE", "enabled again");
+    sensor->watchList.set1Value(1, new SoX3DAnchor);
+    expect("active=TRUE loaded=TRUE progress=1 active=FALSE", "a node without a file of its own is ignored");
+    SoX3DImageTexture * texture = new SoX3DImageTexture;
+    texture->url.setValue("x3dloadnone.png");
+    sensor->watchList.set1Value(1, texture);
+    Messages messages;
+    expect("active=TRUE loaded=FALSE active=FALSE", "image which does not exist");
+  }
+  {
+    // The application gets the files.
+    waiting = NULL;
+    SoX3DInline::setFetchURLCallBack(fetchLater, NULL);
+    User user("DEF I Inline { url \"far.x3dv\" } DEF S LoadSensor { timeOut 0.05 watchList USE I }");
+    SoX3DLoadSensor * sensor = user.get<SoX3DLoadSensor>("S");
+    Recorder<SoSFBool> r1(events, sensor->isActive, "active"), r2(events, sensor->isLoaded, "loaded");
+    expect("active=TRUE", "waiting");
+    check(waiting == user.get<SoX3DInline>("I"), "asked for the file");
+    std::this_thread::sleep_for(std::chrono::milliseconds(80)); // SbTime::sleep() is too short
+    SoDB::getSensorManager()->processTimerQueue();
+    expect("loaded=FALSE active=FALSE", "timeout");
+    sensor->timeOut = 0.0;
+    waiting->url.setValue("other.x3dv");
+    expect("active=TRUE", "waiting again");
+    SoX3DScene * scene = readClassic("Group { }");
+    waiting->setScene(scene);
+    scene->unref();
+    expect("loaded=TRUE active=FALSE", "the application has the file");
+    SoX3DInline::setFetchURLCallBack(NULL, NULL);
+  }
+  remove("x3dloadtest.x3dv");
+}
+
 } // namespace
 
 int main(int argc, char ** argv)
@@ -4353,7 +5093,10 @@ int main(int argc, char ** argv)
     { "touch", testTouch }, { "drag", testDrag }, { "anchor", testAnchor }, { "keys", testKeys }, { "environmental", testEnvironmental },
     { "readfields", testReadFields }, { "readscene", testReadScene },
     { "readerrors", testReadErrors }, { "readfiles", testReadFiles },
-    { "scene", testScene }, { "prototypes", testPrototypes }, { "externalfiles", testExternalFiles } };
+    { "scene", testScene }, { "prototypes", testPrototypes }, { "externalfiles", testExternalFiles },
+    { "extrusion", testExtrusion }, { "geometry2d", testGeometry2D }, { "text", testText },
+    { "lod", testLOD }, { "billboard", testBillboard }, { "collision", testCollisions },
+    { "fog", testFog }, { "lineproperties", testLineProperties }, { "loadsensor", testLoadSensor } };
 
   SoDB::init();
   SoInteraction::init();

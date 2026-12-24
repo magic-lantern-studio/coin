@@ -53,18 +53,6 @@
 
 #include <Inventor/X3Dnodes/SoX3DSwitch.h>
 
-#include <Inventor/actions/SoAudioRenderAction.h>
-#include <Inventor/actions/SoCallbackAction.h>
-#include <Inventor/actions/SoGLRenderAction.h>
-#include <Inventor/actions/SoGLRenderAction.h>
-#include <Inventor/actions/SoGetBoundingBoxAction.h>
-#include <Inventor/actions/SoGetPrimitiveCountAction.h>
-#include <Inventor/actions/SoHandleEventAction.h>
-#include <Inventor/actions/SoRayPickAction.h>
-#include <Inventor/actions/SoSearchAction.h>
-#include <Inventor/misc/SoChildList.h>
-#include <Inventor/misc/SoState.h>
-
 #include "x3d/SoX3DMacrosP.h"
 
 SO_NODE_SOURCE(SoX3DSwitch);
@@ -105,90 +93,10 @@ SoX3DSwitch::getChosenChild(void) const
 }
 
 // Doc in parent
-void
-SoX3DSwitch::doAction(SoAction * action)
+int
+SoX3DSwitch::getCurrentChoice(void) const
 {
-  if (!this->getChosenChild()) return;
-  const int index = this->whichChoice.getValue();
-  int numindices;
-  const int * indices;
-  if (action->getPathCode(numindices, indices) == SoAction::IN_PATH) {
-    int i = 0;
-    while (i < numindices && indices[i] != index) i++;
-    if (i == numindices) return; // no path is through the child which is used
-  }
-  SoState * state = action->getState();
-  state->push();
-  this->getChildren()->traverse(action, index);
-  state->pop();
-}
-
-// Doc in parent
-void
-SoX3DSwitch::callback(SoCallbackAction * action)
-{
-  SoX3DSwitch::doAction(action);
-}
-
-// Doc in parent
-void
-SoX3DSwitch::GLRenderBelowPath(SoGLRenderAction * action)
-{
-  SoX3DSwitch::doAction(action);
-}
-
-// Doc in parent
-void
-SoX3DSwitch::GLRenderInPath(SoGLRenderAction * action)
-{
-  SoX3DSwitch::doAction(action);
-}
-
-// Doc in parent
-void
-SoX3DSwitch::getBoundingBox(SoGetBoundingBoxAction * action)
-{
-  SoX3DSwitch::doAction(action);
-}
-
-// Doc in parent
-void
-SoX3DSwitch::handleEvent(SoHandleEventAction * action)
-{
-  SoX3DSwitch::doAction(action);
-}
-
-// Doc in parent
-void
-SoX3DSwitch::rayPick(SoRayPickAction * action)
-{
-  SoX3DSwitch::doAction(action);
-}
-
-// Doc in parent
-void
-SoX3DSwitch::search(SoSearchAction * action)
-{
-  if (action->isSearchingAll()) {
-    inherited::search(action);
-    return;
-  }
-  SoNode::search(action);
-  if (!action->isFound()) SoX3DSwitch::doAction(action);
-}
-
-// Doc in parent
-void
-SoX3DSwitch::getPrimitiveCount(SoGetPrimitiveCountAction * action)
-{
-  SoX3DSwitch::doAction(action);
-}
-
-// Doc in parent
-void
-SoX3DSwitch::audioRender(SoAudioRenderAction * action)
-{
-  SoX3DSwitch::doAction(action);
+  return this->whichChoice.getValue();
 }
 
 #endif // HAVE_X3D

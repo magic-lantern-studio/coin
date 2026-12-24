@@ -62,6 +62,7 @@
 
 #include <Inventor/X3Dnodes/SoX3DScene.h>
 
+#include <cmath>
 #include <map>
 #include <set>
 #include <string>
@@ -74,25 +75,31 @@
 #include <Inventor/SoPath.h>
 #include <Inventor/X3Dnodes/SoX3DAnchor.h>
 #include <Inventor/X3Dnodes/SoX3DBackgroundNode.h>
+#include <Inventor/X3Dnodes/SoX3DCollision.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentalSensorNode.h>
+#include <Inventor/X3Dnodes/SoX3DFog.h>
 #include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
 #include <Inventor/X3Dnodes/SoX3DInline.h>
 #include <Inventor/X3Dnodes/SoX3DKeyDeviceSensorNode.h>
+#include <Inventor/X3Dnodes/SoX3DLineGeometryNode.h>
 #include <Inventor/X3Dnodes/SoX3DNavigationInfo.h>
 #include <Inventor/X3Dnodes/SoX3DPointingDeviceSensorNode.h>
-#include <Inventor/X3Dnodes/SoX3DSwitch.h>
+#include <Inventor/X3Dnodes/SoX3DSelectorNode.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>
+#include <Inventor/SoPickedPoint.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
 #include <Inventor/actions/SoHandleEventAction.h>
+#include <Inventor/elements/SoEnvironmentElement.h>
 #include <Inventor/elements/SoModelMatrixElement.h>
 #include <Inventor/elements/SoProjectionMatrixElement.h>
 #include <Inventor/elements/SoViewingMatrixElement.h>
 #include <Inventor/events/SoKeyboardEvent.h>
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/fields/SoSFBool.h>
+#include <Inventor/lists/SoPickedPointList.h>
 #include <Inventor/misc/SoChildList.h>
 #include <Inventor/misc/SoState.h>
 #include <Inventor/nodes/SoPerspectiveCamera.h>
@@ -101,6 +108,7 @@
 #include "coindefs.h"
 #include "x3d/SoX3DBindingStackP.h"
 #include "x3d/SoX3DChildListP.h"
+#include "x3d/SoX3DCollisionActionP.h"
 #include "x3d/SoX3DEventsP.h"
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DNodeRefP.h"
@@ -112,16 +120,16 @@ public:
   // The way to a node from the scene, as child indices.
   typedef std::vector<int> Chain;
 
-  enum { VIEWPOINT, NAVIGATIONINFO, BACKGROUND, NUM_KINDS };
+  enum { VIEWPOINT, NAVIGATIONINFO, BACKGROUND, FOG, NUM_KINDS };
 
   // More than this is not useful, as OpenGL has few lights.
   static const size_t MAXLIGHTS = 256;
-  // How many places all of the environmental sensors can be in.
+  // How many places all of the environmental sensors and collision nodes can be in.
   static const size_t MAXINSTANCES = 10000;
 
   SoX3DSceneP(SoX3DScene * scene)
     : master(scene), sensor(syncCB, this), dirty(TRUE), syncing(FALSE), structureversion(0),
-      camera(NULL), lastviewpoint(NULL), haspointing(FALSE), hasview(FALSE), numinstances(0)
+      camera(NULL), lastviewpoint(NULL), haspointing(FALSE), hasposition(FALSE), hasview(FALSE), numinstances(0)
   {
     this->view.hasprevious = FALSE;
   }
@@ -139,6 +147,10 @@ public:
   SbBool isUsed(const Chain & chain) const;
   template <class Action> void addLights(Action * action, void (SoNode::*method)(Action *));
   void renderBackground(SoGLRenderAction * action);
+  void applyFog(SoState * state);
+  SbBool isCollidable(const Chain & chain) const;
+  SbBool isColliding(SoX3DCollision * node, const Chain & chain, const SbVec3f & start, const SbVec3f & end) const;
+  void updateCollisions(const SbVec3f & position, const SbTime & now);
   void setView(SoState * state);
   void updateSensors(void);
   SbBool handleKey(SoHandleEventAction * action);
@@ -183,6 +195,9 @@ public:
 
   typedef std::map<SoX3DEnvironmentalSensorNode *, std::vector<Chain> > EnvironmentalSensors;
   EnvironmentalSensors environmental;
+  std::map<SoX3DCollision *, std::vector<Chain> > collisions;
+  SbBool hasposition;
+  SbVec3f lastviewer; // the position of the previous view
   std::set<SoX3DEnvironmentalSensorNode *> updated; // these have a reference
   SoX3DView view;
   SbBool hasview; // it has been rendered
@@ -208,6 +223,7 @@ SoX3DSceneP::collect(SoNode * node)
     if (node->isOfType(SoX3DViewpointNode::getClassTypeId())) kind = VIEWPOINT;
     else if (node->isOfType(SoX3DNavigationInfo::getClassTypeId())) kind = NAVIGATIONINFO;
     else if (node->isOfType(SoX3DBackgroundNode::getClassTypeId())) kind = BACKGROUND;
+    else if (node->isOfType(SoX3DFog::getClassTypeId())) kind = FOG;
     if (kind >= 0 && this->chains.insert(std::make_pair(node, this->current)).second) {
       this->bindables[kind].push_back(static_cast<SoX3DBindableNode *>(node));
     }
@@ -238,6 +254,11 @@ SoX3DSceneP::collect(SoNode * node)
   if (!node->isOfType(SoGroup::getClassTypeId())) return FALSE;
 
   SbBool several = FALSE;
+  if (node->isOfType(SoX3DCollision::getClassTypeId()) && this->numinstances < MAXINSTANCES) {
+    this->collisions[static_cast<SoX3DCollision *>(node)].push_back(this->current);
+    this->numinstances++;
+    several = TRUE;
+  }
   const SoChildList * children = node->getChildren();
   for (int i = 0; children && i < children->getLength(); i++) {
     this->current.push_back(i);
@@ -265,6 +286,7 @@ SoX3DSceneP::collect(void)
   this->lights.clear();
   this->keysensors.clear();
   this->environmental.clear();
+  this->collisions.clear();
   this->numinstances = 0;
   this->haspointing = FALSE;
   this->single.clear();
@@ -342,14 +364,14 @@ SoX3DSceneP::updateCamera(void)
   wanted->unref();
 }
 
-// Whether a node is not in a part of a switch which is not used.
+// Whether a node is not in a part of a switch or LOD which is not used.
 SbBool
 SoX3DSceneP::isUsed(const Chain & chain) const
 {
   const SoNode * node = PUBLIC(this);
   for (size_t i = 0; i < chain.size(); i++) {
-    if (node->isOfType(SoX3DSwitch::getClassTypeId()) &&
-        static_cast<const SoX3DSwitch *>(node)->whichChoice.getValue() != chain[i]) return FALSE;
+    if (node->isOfType(SoX3DSelectorNode::getClassTypeId()) &&
+        static_cast<const SoX3DSelectorNode *>(node)->getCurrentChoice() != chain[i]) return FALSE;
     node = (*node->getChildren())[chain[i]];
   }
   return TRUE;
@@ -390,12 +412,96 @@ SoX3DSceneP::renderBackground(SoGLRenderAction * action)
   state->pop();
 }
 
+// Sets the fog for everything except the background.
+void
+SoX3DSceneP::applyFog(SoState * state)
+{
+  SoX3DFog * fog = static_cast<SoX3DFog *>(this->stacks[FOG].getBound());
+  if (!fog || !state->isElementEnabled(SoEnvironmentElement::getClassStackIndex())) return;
+  const SbMatrix matrix = this->getMatrix(this->chains[fog]) * SoModelMatrixElement::get(state);
+  fog->apply(state, std::cbrt(std::fabs(matrix.det3())));
+}
+
+// Whether no other collision node above prevents that this one is used.
+SbBool
+SoX3DSceneP::isCollidable(const Chain & chain) const
+{
+  const SoNode * node = PUBLIC(this);
+  for (size_t i = 0; i < chain.size(); i++) {
+    if (node->isOfType(SoX3DCollision::getClassTypeId())) {
+      const SoX3DCollision * collision = static_cast<const SoX3DCollision *>(node);
+      if (!collision->enabled.getValue() || collision->proxy.getValue()) return FALSE;
+    }
+    node = (*node->getChildren())[chain[i]];
+  }
+  return this->isUsed(chain);
+}
+
+// Whether there is something in the node between two points in the scene.
+SbBool
+SoX3DSceneP::isColliding(SoX3DCollision * node, const Chain & chain, const SbVec3f & start, const SbVec3f & end) const
+{
+  const SbMatrix matrix = this->getMatrix(chain);
+  if (matrix.det4() == 0.0f) return FALSE;
+  const SbMatrix inverse = matrix.inverse();
+  SbVec3f from, to;
+  inverse.multVecMatrix(start, from);
+  inverse.multVecMatrix(end, to);
+  const SbVec3f direction = to - from;
+  const float length = direction.length();
+  if (!(length > 0.0f)) return FALSE;
+
+  SoX3DCollisionAction action(SbViewportRegion(100, 100));
+  action.setPickAll(TRUE);
+  action.setRay(from, direction / length, 0.0f, length);
+  action.apply(node);
+  const SoPickedPointList & points = action.getPickedPointList();
+  for (int i = 0; i < points.getLength(); i++) {
+    if (!points[i]->getPath()->getTail()->isOfType(SoX3DLineGeometryNode::getClassTypeId())) return TRUE;
+  }
+  return FALSE;
+}
+
+void
+SoX3DSceneP::updateCollisions(const SbVec3f & position, const SbTime & now)
+{
+  this->sync(); // other events may have changed the scene
+  if (this->collisions.empty()) return;
+  const SbVec3f move = position - this->lastviewer;
+  const float distance = move.length();
+  if (this->hasposition && distance < 1e-6f) return; // it has only turned
+  const SbBool known = this->hasposition;
+  this->hasposition = TRUE;
+  const SbVec3f previous = this->lastviewer;
+  this->lastviewer = position;
+  if (!known) return;
+
+  SoX3DNavigationInfo * info = static_cast<SoX3DNavigationInfo *>(this->stacks[NAVIGATIONINFO].getBound());
+  const float size = info && info->avatarSize.getNum() ? info->avatarSize[0] : 0.25f;
+  // After a while it is more likely that the viewer was moved to another place.
+  const SbVec3f start = this->view.hasprevious ? previous : position;
+  const SbVec3f end = position + move * (size / distance);
+
+  std::vector<std::pair<SoX3DCollision *, SbBool> > updates;
+  std::map<SoX3DCollision *, std::vector<Chain> >::const_iterator it;
+  for (it = this->collisions.begin(); it != this->collisions.end(); ++it) {
+    SbBool colliding = FALSE;
+    for (size_t i = 0; i < it->second.size() && !colliding && it->first->enabled.getValue(); i++) {
+      colliding = this->isCollidable(it->second[i]) && this->isColliding(it->first, it->second[i], start, end);
+    }
+    updates.push_back(std::make_pair(it->first, colliding));
+  }
+  // The events can change the scene, but not before they are all sent.
+  const SoX3DEvents::Scope scope(now);
+  for (size_t i = 0; i < updates.size(); i++) updates[i].first->setColliding(updates[i].second, now);
+}
+
 // Stores the view the scene is rendered with, and has the sensors updated if it is
 // another one. They can not send events while it is being rendered.
 void
 SoX3DSceneP::setView(SoState * state)
 {
-  if (this->environmental.empty()) return;
+  if (this->environmental.empty() && this->collisions.empty()) return;
   const SbMatrix toworld = SoModelMatrixElement::get(state);
   const SbMatrix toeye = toworld * SoViewingMatrixElement::get(state);
   const SbMatrix toclip = toeye * SoProjectionMatrixElement::get(state);
@@ -423,6 +529,9 @@ SoX3DSceneP::updateSensors(void)
     this->getMatrix(this->chains[viewpoint]).multVecMatrix(
       static_cast<SoX3DViewpoint *>(viewpoint)->centerOfRotation.getValue(), this->view.center);
   }
+
+  SbVec3f position;
+  this->view.cameratoscene.multVecMatrix(SbVec3f(0.0f, 0.0f, 0.0f), position);
 
   // The events can change the scene, so everything is computed before them.
   std::vector<std::pair<SoX3DEnvironmentalSensorNode *, std::vector<SbMatrix> > > updates;
@@ -456,7 +565,8 @@ SoX3DSceneP::updateSensors(void)
     this->updated.erase(removed[i]);
     removed[i]->unref();
   }
-  this->view.cameratoscene.multVecMatrix(SbVec3f(0.0f, 0.0f, 0.0f), this->view.previousposition);
+  this->view.previousposition = position;
+  this->updateCollisions(position, now);
   this->view.hasprevious = TRUE;
 }
 
@@ -835,6 +945,16 @@ SoX3DScene::getCamera(void)
   return PRIVATE(this)->camera;
 }
 
+/*!
+  Returns the bound fog, or \c NULL if there is none.
+*/
+SoX3DFog *
+SoX3DScene::getBoundFog(void)
+{
+  PRIVATE(this)->sync();
+  return static_cast<SoX3DFog *>(PRIVATE(this)->stacks[SoX3DSceneP::FOG].getBound());
+}
+
 // Doc in parent
 void
 SoX3DScene::callback(SoCallbackAction * action)
@@ -856,6 +976,7 @@ SoX3DScene::GLRenderBelowPath(SoGLRenderAction * action)
   PRIVATE(this)->renderBackground(action);
   SoState * state = action->getState();
   state->push();
+  PRIVATE(this)->applyFog(state);
   PRIVATE(this)->addLights(action, &SoNode::GLRender);
   inherited::GLRenderBelowPath(action);
   state->pop();
@@ -870,6 +991,7 @@ SoX3DScene::GLRenderInPath(SoGLRenderAction * action)
   PRIVATE(this)->renderBackground(action);
   SoState * state = action->getState();
   state->push();
+  PRIVATE(this)->applyFog(state);
   PRIVATE(this)->addLights(action, &SoNode::GLRender);
   inherited::GLRenderInPath(action);
   state->pop();

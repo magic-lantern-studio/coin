@@ -42,6 +42,7 @@ class SbName;
 class SbString;
 class SoPerspectiveCamera;
 class SoX3DBackgroundNode;
+class SoX3DFog;
 class SoX3DNavigationInfo;
 class SoX3DSceneP;
 struct SoX3DImportRoute;
@@ -83,6 +84,7 @@ public:
   SoX3DViewpointNode * getBoundViewpoint(void);
   SoX3DNavigationInfo * getBoundNavigationInfo(void);
   SoX3DBackgroundNode * getBoundBackground(void);
+  SoX3DFog * getBoundFog(void);
   SoPerspectiveCamera * getCamera(void);
 
   void callback(SoCallbackAction * action) override;

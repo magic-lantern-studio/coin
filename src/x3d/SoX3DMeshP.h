@@ -73,8 +73,9 @@ public:
 
   void begin(const Source & source, const SbBool ccw);
   // Adds a face with \a num corners. Color, normal and texture coordinate
-  // indices are only used if there are such nodes.
-  void addFace(const Corner * corners, const int num);
+  // indices are only used if there are such nodes. If \a convexface is TRUE,
+  // this is known about the face also if it is not for all of them.
+  void addFace(const Corner * corners, const int num, const SbBool convexface = FALSE);
   // Adds a triangle where all the properties use the same index.
   void addTriangle(const int a, const int b, const int c);
   void end(const SbBool normalpervertex, const float creaseangle, const SbBool convex);
@@ -100,6 +101,7 @@ private:
   std::vector<Corner> polygons; // all corners of all faces
   std::vector<int> starts;      // the first corner of each face, and the end
   std::vector<int> polygonfaces;
+  std::vector<char> polygonconvex;
 };
 
 // The same for lines and points.

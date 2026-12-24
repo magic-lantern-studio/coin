@@ -33,14 +33,14 @@
 #ifndef COIN_SOX3DTRANSFORM_H
 #define COIN_SOX3DTRANSFORM_H
 
-#include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
+#include <Inventor/X3Dnodes/SoX3DTransformationNode.h>
 #include <Inventor/fields/SoSFRotation.h>
 #include <Inventor/fields/SoSFVec3f.h>
 
 class SbMatrix;
 
-class COIN_DLL_API SoX3DTransform : public SoX3DGroupingNode {
-  typedef SoX3DGroupingNode inherited;
+class COIN_DLL_API SoX3DTransform : public SoX3DTransformationNode {
+  typedef SoX3DTransformationNode inherited;
   SO_NODE_HEADER(SoX3DTransform);
 
 public:
@@ -53,22 +53,10 @@ public:
   SoSFRotation scaleOrientation;
   SoSFVec3f translation;
 
-  void doAction(SoAction * action) override;
-  void callback(SoCallbackAction * action) override;
-  void getBoundingBox(SoGetBoundingBoxAction * action) override;
-  void rayPick(SoRayPickAction * action) override;
-  void getPrimitiveCount(SoGetPrimitiveCountAction * action) override;
-  void audioRender(SoAudioRenderAction * action) override;
-  void GLRenderBelowPath(SoGLRenderAction * action) override;
-  void GLRenderInPath(SoGLRenderAction * action) override;
-  void getMatrix(SoGetMatrixAction * action) override;
-
 protected:
   virtual ~SoX3DTransform();
 
-private:
-  SbMatrix makeMatrix(void) const;
-  void applyMatrix(SoState * state);
+  SbMatrix makeMatrix(SoState * state) const override;
 };
 
 #endif // !COIN_SOX3DTRANSFORM_H

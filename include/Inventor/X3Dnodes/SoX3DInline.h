@@ -77,7 +77,9 @@ protected:
   void copyContents(const SoFieldContainer * from, SbBool copyconnections) override;
 
 private:
+  friend class SoX3DLoadSensorP;
   friend class SoX3DScene;
+  SbBool isFetching(void) const;
   void addImporter(SoX3DScene * scene);
   void removeImporter(SoX3DScene * scene);
 

@@ -146,6 +146,7 @@ SoX3DAppearance::getChildren(void) const
 {
   if (!PRIVATE(this)->isValid()) {
     std::vector<SoNode *> nodes;
+    if (this->lineProperties.getValue()) nodes.push_back(this->lineProperties.getValue());
     if (this->material.getValue()) nodes.push_back(this->material.getValue());
     if (this->texture.getValue()) nodes.push_back(this->texture.getValue());
     if (this->textureTransform.getValue()) nodes.push_back(this->textureTransform.getValue());
@@ -264,7 +265,7 @@ SoX3DAppearance::notify(SoNotList * list)
   if (PRIVATE(this)->isUpdating() || list->getLastRec()->getType() == SoNotRec::PARENT) return;
 
   SoField * field = list->getLastField();
-  if (field == &this->material || field == &this->texture || field == &this->textureTransform) {
+  if (field == &this->lineProperties || field == &this->material || field == &this->texture || field == &this->textureTransform) {
     PRIVATE(this)->invalidate();
     // Update the list right away, so that paths through this node are correct
     // when an action is applied to them. A connected field must not be

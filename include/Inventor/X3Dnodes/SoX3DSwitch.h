@@ -33,11 +33,11 @@
 #ifndef COIN_SOX3DSWITCH_H
 #define COIN_SOX3DSWITCH_H
 
-#include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
+#include <Inventor/X3Dnodes/SoX3DSelectorNode.h>
 #include <Inventor/fields/SoSFInt32.h>
 
-class COIN_DLL_API SoX3DSwitch : public SoX3DGroupingNode {
-  typedef SoX3DGroupingNode inherited;
+class COIN_DLL_API SoX3DSwitch : public SoX3DSelectorNode {
+  typedef SoX3DSelectorNode inherited;
   SO_NODE_HEADER(SoX3DSwitch);
 
 public:
@@ -48,16 +48,7 @@ public:
 
   SoNode * getChosenChild(void) const;
 
-  void doAction(SoAction * action) override;
-  void callback(SoCallbackAction * action) override;
-  void GLRenderBelowPath(SoGLRenderAction * action) override;
-  void GLRenderInPath(SoGLRenderAction * action) override;
-  void getBoundingBox(SoGetBoundingBoxAction * action) override;
-  void handleEvent(SoHandleEventAction * action) override;
-  void rayPick(SoRayPickAction * action) override;
-  void search(SoSearchAction * action) override;
-  void getPrimitiveCount(SoGetPrimitiveCountAction * action) override;
-  void audioRender(SoAudioRenderAction * action) override;
+  int getCurrentChoice(void) const override;
 
 protected:
   virtual ~SoX3DSwitch();

@@ -33,15 +33,12 @@
 #ifndef COIN_SOX3DUNLITGEOMETRYNODE_H
 #define COIN_SOX3DUNLITGEOMETRYNODE_H
 
-#include <Inventor/X3Dnodes/SoX3DGeometryNode.h>
+#include <Inventor/X3Dnodes/SoX3DLineGeometryNode.h>
 #include <Inventor/fields/SoMFNode.h>
 #include <Inventor/fields/SoSFNode.h>
 
-class SoX3DUnlitGeometryNodeP;
-class SoX3DPolylines;
-
-class COIN_DLL_API SoX3DUnlitGeometryNode : public SoX3DGeometryNode {
-  typedef SoX3DGeometryNode inherited;
+class COIN_DLL_API SoX3DUnlitGeometryNode : public SoX3DLineGeometryNode {
+  typedef SoX3DLineGeometryNode inherited;
   SO_NODE_ABSTRACT_HEADER(SoX3DUnlitGeometryNode);
 
 public:
@@ -52,27 +49,11 @@ public:
   SoSFNode coord;
   SoSFNode fogCoord;
 
-  void GLRender(SoGLRenderAction * action) override;
-  void getPrimitiveCount(SoGetPrimitiveCountAction * action) override;
-  void callback(SoCallbackAction * action) override;
-  void getBoundingBox(SoGetBoundingBoxAction * action) override;
-  void notify(SoNotList * list) override;
-
 protected:
   SoX3DUnlitGeometryNode(void);
   virtual ~SoX3DUnlitGeometryNode();
 
-  virtual void createLines(SoX3DPolylines & lines) = 0;
-  virtual SbBool isPoints(void) const;
-
-  void generatePrimitives(SoAction * action) override;
-  void computeBBox(SoAction * action, SbBox3f & box, SbVec3f & center) override;
-
-private:
-  const SoX3DPolylines & getLines(void);
-  void setupState(SoAction * action);
-
-  SoX3DUnlitGeometryNodeP * pimpl;
+  void getProperties(Properties & properties) override;
 };
 
 #endif // !COIN_SOX3DUNLITGEOMETRYNODE_H

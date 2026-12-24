@@ -138,10 +138,11 @@ SoX3DMesh::begin(const Source & sourcearg, const SbBool ccwarg)
   this->polygons.clear();
   this->starts.assign(1, 0);
   this->polygonfaces.clear();
+  this->polygonconvex.clear();
 }
 
 void
-SoX3DMesh::addFace(const Corner * facecorners, const int num)
+SoX3DMesh::addFace(const Corner * facecorners, const int num, const SbBool convexface)
 {
   const int face = this->numfaces++;
   if (num < 3) return;
@@ -176,6 +177,7 @@ SoX3DMesh::addFace(const Corner * facecorners, const int num)
   }
   this->starts.push_back(int(this->polygons.size()));
   this->polygonfaces.push_back(face);
+  this->polygonconvex.push_back(convexface);
 }
 
 void
@@ -196,6 +198,7 @@ SoX3DMesh::end(const SbBool normalpervertex, const float creaseangle, const SbBo
   std::vector<Corner>().swap(this->polygons);
   std::vector<int>().swap(this->starts);
   std::vector<int>().swap(this->polygonfaces);
+  std::vector<char>().swap(this->polygonconvex);
 }
 
 void
@@ -283,7 +286,7 @@ SoX3DMesh::triangulate(const SbBool convex)
   SbTesselator tesselator(tesselator_cb, &this->corners);
   for (size_t i = 0; i < this->polygonfaces.size(); i++) {
     const int start = this->starts[i], end = this->starts[i + 1];
-    if (convex || end - start == 3) {
+    if (convex || this->polygonconvex[i] || end - start == 3) {
       for (int j = start + 1; j + 1 < end; j++) {
         this->corners.push_back(this->polygons[start]);
         this->corners.push_back(this->polygons[j]);

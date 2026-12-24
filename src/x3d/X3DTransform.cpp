@@ -74,16 +74,8 @@
 #include <Inventor/X3Dnodes/SoX3DTransform.h>
 
 #include <Inventor/SbMatrix.h>
-#include <Inventor/actions/SoAudioRenderAction.h>
-#include <Inventor/actions/SoCallbackAction.h>
-#include <Inventor/actions/SoGLRenderAction.h>
-#include <Inventor/actions/SoGetBoundingBoxAction.h>
-#include <Inventor/actions/SoGetMatrixAction.h>
-#include <Inventor/actions/SoGetPrimitiveCountAction.h>
-#include <Inventor/actions/SoRayPickAction.h>
-#include <Inventor/elements/SoModelMatrixElement.h>
-#include <Inventor/misc/SoState.h>
 
+#include "coindefs.h"
 #include "x3d/SoX3DMacrosP.h"
 
 SO_NODE_SOURCE(SoX3DTransform);
@@ -113,126 +105,15 @@ SoX3DTransform::~SoX3DTransform()
 {
 }
 
+// Doc in parent
 SbMatrix
-SoX3DTransform::makeMatrix(void) const
+SoX3DTransform::makeMatrix(SoState * COIN_UNUSED_ARG(state)) const
 {
   SbMatrix matrix;
   matrix.setTransform(this->translation.getValue(), this->rotation.getValue(),
                       this->scale.getValue(), this->scaleOrientation.getValue(),
                       this->center.getValue());
   return matrix;
-}
-
-void
-SoX3DTransform::applyMatrix(SoState * state)
-{
-  if (!state->isElementEnabled(SoModelMatrixElement::getClassStackIndex())) return;
-  const SbMatrix matrix = this->makeMatrix();
-  if (matrix != SbMatrix::identity()) SoModelMatrixElement::mult(state, this, matrix);
-}
-
-// Doc in parent
-void
-SoX3DTransform::doAction(SoAction * action)
-{
-  SoState * state = action->getState();
-  state->push();
-  this->applyMatrix(state);
-  inherited::doAction(action);
-  state->pop();
-}
-
-// Doc in parent
-void
-SoX3DTransform::callback(SoCallbackAction * action)
-{
-  SoState * state = action->getState();
-  state->push();
-  this->applyMatrix(state);
-  inherited::callback(action);
-  state->pop();
-}
-
-// Doc in parent
-void
-SoX3DTransform::getBoundingBox(SoGetBoundingBoxAction * action)
-{
-  SoState * state = action->getState();
-  state->push();
-  this->applyMatrix(state);
-  inherited::getBoundingBox(action);
-  state->pop();
-}
-
-// Doc in parent
-void
-SoX3DTransform::rayPick(SoRayPickAction * action)
-{
-  SoState * state = action->getState();
-  state->push();
-  this->applyMatrix(state);
-  inherited::rayPick(action);
-  state->pop();
-}
-
-// Doc in parent
-void
-SoX3DTransform::getPrimitiveCount(SoGetPrimitiveCountAction * action)
-{
-  SoState * state = action->getState();
-  state->push();
-  this->applyMatrix(state);
-  inherited::getPrimitiveCount(action);
-  state->pop();
-}
-
-// Doc in parent
-void
-SoX3DTransform::audioRender(SoAudioRenderAction * action)
-{
-  SoState * state = action->getState();
-  state->push();
-  this->applyMatrix(state);
-  inherited::audioRender(action);
-  state->pop();
-}
-
-// Doc in parent
-void
-SoX3DTransform::GLRenderBelowPath(SoGLRenderAction * action)
-{
-  SoState * state = action->getState();
-  state->push();
-  this->applyMatrix(state);
-  inherited::GLRenderBelowPath(action);
-  state->pop();
-}
-
-// Doc in parent
-void
-SoX3DTransform::GLRenderInPath(SoGLRenderAction * action)
-{
-  // The parent class calls GLRenderBelowPath() at the end of the path, which
-  // applies the matrix itself.
-  if (action->getCurPathCode() != SoAction::IN_PATH) {
-    this->GLRenderBelowPath(action);
-    return;
-  }
-  SoState * state = action->getState();
-  state->push();
-  this->applyMatrix(state);
-  inherited::GLRenderInPath(action);
-  state->pop();
-}
-
-// Doc in parent
-void
-SoX3DTransform::getMatrix(SoGetMatrixAction * action)
-{
-  const SbMatrix matrix = this->makeMatrix();
-  action->getMatrix().multLeft(matrix);
-  action->getInverse().multRight(matrix.inverse());
-  inherited::getMatrix(action);
 }
 
 #endif // HAVE_X3D

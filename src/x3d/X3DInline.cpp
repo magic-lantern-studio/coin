@@ -104,7 +104,7 @@ static const int MAXFILES = 10000;
 class SoX3DInlineP {
 public:
   SoX3DInlineP(SoX3DInline * node)
-    : scene(NULL), loadsensor(changedCB, node), urlsensor(changedCB, node) { }
+    : fetching(FALSE), scene(NULL), loadsensor(changedCB, node), urlsensor(changedCB, node) { }
 
   static void changedCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor)) {
     static_cast<SoX3DInline *>(closure)->update();
@@ -112,6 +112,7 @@ public:
 
   SoX3DUrl::Context context;
   SoMFString urls; // which were used the last time
+  SbBool fetching; // the application has been asked for the file
   SoX3DScene * scene;
   std::vector<SoX3DScene *> importers;
   SoFieldSensor loadsensor;
@@ -203,7 +204,10 @@ SoX3DInline::update(void)
     this->setScene(scene);
     return;
   }
-  if (fetch_callback) fetch_callback(this->url[0], fetch_closure, this);
+  if (fetch_callback) {
+    PRIVATE(this)->fetching = TRUE;
+    fetch_callback(this->url[0], fetch_closure, this);
+  }
   else SoDebugError::postWarning("SoX3DInline", "Could not read the file \"%s\".", this->url[0].getString());
 }
 
@@ -224,6 +228,7 @@ SoX3DInline::getScene(void) const
 void
 SoX3DInline::setScene(SoX3DScene * scene)
 {
+  PRIVATE(this)->fetching = FALSE;
   if (scene == PRIVATE(this)->scene) return;
   if (scene) scene->ref();
   SoX3DScene * old = PRIVATE(this)->scene;
@@ -249,6 +254,13 @@ SoX3DInline::setFetchURLCallBack(FetchURLCB * callback, void * closure)
 {
   fetch_callback = callback;
   fetch_closure = closure;
+}
+
+// Whether setScene() is expected to be called.
+SbBool
+SoX3DInline::isFetching(void) const
+{
+  return PRIVATE(this)->fetching;
 }
 
 // The scene has routes to nodes in this one, and removes itself again before it is
