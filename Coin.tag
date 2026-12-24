@@ -17,6 +17,45 @@
     <filename>structcc__string.html</filename>
   </compound>
   <compound kind="struct">
+    <name>cc_xml_limits</name>
+    <filename>structcc__xml__limits.html</filename>
+    <member kind="variable">
+      <type>size_t</type>
+      <name>attributes</name>
+      <anchorfile>structcc__xml__limits.html</anchorfile>
+      <anchor>a5668dad9d2e848d50b13e36b11e98749</anchor>
+      <arglist></arglist>
+    </member>
+    <member kind="variable">
+      <type>size_t</type>
+      <name>depth</name>
+      <anchorfile>structcc__xml__limits.html</anchorfile>
+      <anchor>a0ff76318c63626e0c7d356cc1eeec041</anchor>
+      <arglist></arglist>
+    </member>
+    <member kind="variable">
+      <type>size_t</type>
+      <name>elements</name>
+      <anchorfile>structcc__xml__limits.html</anchorfile>
+      <anchor>acc4fdbfdb1ae7a360c113fa47fefcaff</anchor>
+      <arglist></arglist>
+    </member>
+    <member kind="variable">
+      <type>size_t</type>
+      <name>expanded_bytes</name>
+      <anchorfile>structcc__xml__limits.html</anchorfile>
+      <anchor>a5a33d075aaa4f1bb286f98b455c44840</anchor>
+      <arglist></arglist>
+    </member>
+    <member kind="variable">
+      <type>size_t</type>
+      <name>input_bytes</name>
+      <anchorfile>structcc__xml__limits.html</anchorfile>
+      <anchor>a65fd8d72b4759d571c388de6c1174f3a</anchor>
+      <arglist></arglist>
+    </member>
+  </compound>
+  <compound kind="struct">
     <name>SoLazyElement::CoinState</name>
     <filename>structSoLazyElement_1_1CoinState.html</filename>
   </compound>
@@ -18465,6 +18504,13 @@
       <type></type>
       <name>SoCallbackList</name>
       <anchorfile>classSoCallbackList.html</anchorfile>
+      <anchor>ac655405d7e191b0afa833a8c0570e35f</anchor>
+      <arglist>(const SoCallbackList &amp;list)</arglist>
+    </member>
+    <member kind="function">
+      <type></type>
+      <name>SoCallbackList</name>
+      <anchorfile>classSoCallbackList.html</anchorfile>
       <anchor>accb308b0e556f22f4c3d7e5ae0a66a86</anchor>
       <arglist>(void)</arglist>
     </member>
@@ -18502,6 +18548,13 @@
       <anchorfile>classSoCallbackList.html</anchorfile>
       <anchor>a1a310491a27b615e968e84eb484368f4</anchor>
       <arglist>(void *callbackdata)</arglist>
+    </member>
+    <member kind="function">
+      <type>SoCallbackList &amp;</type>
+      <name>operator=</name>
+      <anchorfile>classSoCallbackList.html</anchorfile>
+      <anchor>a6d039abdc3a0e7816f8ba1d72a3d4636</anchor>
+      <arglist>(const SoCallbackList &amp;list)</arglist>
     </member>
     <member kind="function">
       <type>void</type>
@@ -26499,6 +26552,13 @@
       <type></type>
       <name>SoEngineOutputData</name>
       <anchorfile>classSoEngineOutputData.html</anchorfile>
+      <anchor>aa983d491e07f204c11e3f416839f184b</anchor>
+      <arglist>(const SoEngineOutputData &amp;data)</arglist>
+    </member>
+    <member kind="function">
+      <type></type>
+      <name>SoEngineOutputData</name>
+      <anchorfile>classSoEngineOutputData.html</anchorfile>
       <anchor>aec901cff89d0e11c2c27e298df0816b5</anchor>
       <arglist>(const SoEngineOutputData *data)</arglist>
     </member>
@@ -26585,6 +26645,13 @@
       <anchorfile>classSoEngineOutputData.html</anchorfile>
       <anchor>af150da391a6efd5d8426f6d63333de23</anchor>
       <arglist>(int index) const</arglist>
+    </member>
+    <member kind="function">
+      <type>SoEngineOutputData &amp;</type>
+      <name>operator=</name>
+      <anchorfile>classSoEngineOutputData.html</anchorfile>
+      <anchor>afc82ff6e680a6216c00936e301b74829</anchor>
+      <arglist>(const SoEngineOutputData &amp;data)</arglist>
     </member>
     <member kind="function">
       <type>SbBool</type>
@@ -29131,6 +29198,13 @@
       <anchorfile>classSoFieldData.html</anchorfile>
       <anchor>ae5c694d12ffe4d8db3ef5efa8b45916c</anchor>
       <arglist>(const SoFieldContainer *c1, const SoFieldContainer *c2) const</arglist>
+    </member>
+    <member kind="function">
+      <type>SoFieldData &amp;</type>
+      <name>operator=</name>
+      <anchorfile>classSoFieldData.html</anchorfile>
+      <anchor>abac9b6e158308cd854cc21388375b30d</anchor>
+      <arglist>(const SoFieldData &amp;fd)</arglist>
     </member>
     <member kind="function">
       <type>void</type>
@@ -34931,6 +35005,20 @@
       <anchor>a1c23e0c0dc558e47ced5e0726698a920</anchor>
       <arglist>(SoState *state)</arglist>
     </member>
+    <member kind="function" static="yes">
+      <type>static SbBool</type>
+      <name>getNestedCachingEnabled</name>
+      <anchorfile>classSoGLRenderCache.html</anchorfile>
+      <anchor>ac1ce5720ba72a0f7f75778460036548f</anchor>
+      <arglist>(void)</arglist>
+    </member>
+    <member kind="function" static="yes">
+      <type>static SbBool</type>
+      <name>setNestedCachingEnabled</name>
+      <anchorfile>classSoGLRenderCache.html</anchorfile>
+      <anchor>ad2ce97683b9b690ce766584105d3c81e</anchor>
+      <arglist>(SbBool enabled)</arglist>
+    </member>
     <member kind="function" protection="protected">
       <type>void</type>
       <name>destroy</name>
@@ -38013,6 +38101,13 @@
       <name>getNumBytesRead</name>
       <anchorfile>classSoInput.html</anchorfile>
       <anchor>a1b387b407e09ecadfb86828f27f2aabf</anchor>
+      <arglist>(void) const</arglist>
+    </member>
+    <member kind="function">
+      <type>SbBool</type>
+      <name>hasReadError</name>
+      <anchorfile>classSoInput.html</anchorfile>
+      <anchor>a550a28a30fcd66f34deb5e301c7aec3e</anchor>
       <arglist>(void) const</arglist>
     </member>
     <member kind="function" virtualness="virtual">
@@ -51993,6 +52088,13 @@
       <arglist>(const SoBase *base) const</arglist>
     </member>
     <member kind="function">
+      <type>SbBool</type>
+      <name>finish</name>
+      <anchorfile>classSoOutput.html</anchorfile>
+      <anchor>a1febbabf6bfabb19375aa172e3257f0d</anchor>
+      <arglist>(void)</arglist>
+    </member>
+    <member kind="function">
       <type>uint32_t</type>
       <name>getAnnotation</name>
       <anchorfile>classSoOutput.html</anchorfile>
@@ -52032,6 +52134,13 @@
       <name>getStage</name>
       <anchorfile>classSoOutput.html</anchorfile>
       <anchor>a5d454949ef2bcba49c3940fe0418999c</anchor>
+      <arglist>(void) const</arglist>
+    </member>
+    <member kind="function">
+      <type>SbBool</type>
+      <name>hasWriteError</name>
+      <anchorfile>classSoOutput.html</anchorfile>
+      <anchor>ae50728faf38c3dd5a2e476eea296fcdd</anchor>
       <arglist>(void) const</arglist>
     </member>
     <member kind="function">
@@ -90559,6 +90668,28 @@
     <name>coin_XML</name>
     <title>XML related functions and objects</title>
     <filename>group__coin__XML.html</filename>
+    <class kind="struct">cc_xml_limits</class>
+    <member kind="typedef">
+      <type>enum cc_xml_limit_hit</type>
+      <name>cc_xml_limit_hit</name>
+      <anchorfile>group__coin__XML.html</anchorfile>
+      <anchor>ga0e622f1328175eb65b8efcf77b668da9</anchor>
+      <arglist></arglist>
+    </member>
+    <member kind="typedef">
+      <type>struct cc_xml_limits</type>
+      <name>cc_xml_limits</name>
+      <anchorfile>group__coin__XML.html</anchorfile>
+      <anchor>ga6ae1d26e4e5d8fc7544e5e79f6e8b1a0</anchor>
+      <arglist></arglist>
+    </member>
+    <member kind="enumeration">
+      <type></type>
+      <name>cc_xml_doc::cc_xml_limit_hit</name>
+      <anchorfile>group__coin__XML.html</anchorfile>
+      <anchor>ga091d5e334d072b935da8e7f9116b0448</anchor>
+      <arglist></arglist>
+    </member>
     <member kind="function">
       <type>void</type>
       <name>cc_xml_doc::cc_xml_doc_delete_x</name>
@@ -90574,6 +90705,20 @@
       <arglist>(const cc_xml_doc *doc, cc_xml_filter_cb **cb, void **userdata)</arglist>
     </member>
     <member kind="function">
+      <type>cc_xml_limit_hit</type>
+      <name>cc_xml_doc::cc_xml_doc_get_limit_hit</name>
+      <anchorfile>group__coin__XML.html</anchorfile>
+      <anchor>gadb2f524555beab721fe8aba8f28128f5</anchor>
+      <arglist>(const cc_xml_doc *doc)</arglist>
+    </member>
+    <member kind="function">
+      <type>void</type>
+      <name>cc_xml_doc::cc_xml_doc_get_limits</name>
+      <anchorfile>group__coin__XML.html</anchorfile>
+      <anchor>ga997add0615b6c62c52c3d82c04b1992a</anchor>
+      <arglist>(const cc_xml_doc *doc, cc_xml_limits *limits)</arglist>
+    </member>
+    <member kind="function">
       <type>cc_xml_doc *</type>
       <name>cc_xml_doc::cc_xml_doc_new</name>
       <anchorfile>group__coin__XML.html</anchorfile>
@@ -90586,6 +90731,13 @@
       <anchorfile>group__coin__XML.html</anchorfile>
       <anchor>ga80383244e73c1e8bebe041d60a04fc26</anchor>
       <arglist>(cc_xml_doc *doc, cc_xml_filter_cb *cb, void *userdata)</arglist>
+    </member>
+    <member kind="function">
+      <type>SbBool</type>
+      <name>cc_xml_doc::cc_xml_doc_set_limits_x</name>
+      <anchorfile>group__coin__XML.html</anchorfile>
+      <anchor>gafe410138d8a450cbda109894fdfcb69f</anchor>
+      <arglist>(cc_xml_doc *doc, const cc_xml_limits *limits)</arglist>
     </member>
   </compound>
   <compound kind="group">

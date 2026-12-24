@@ -637,11 +637,11 @@ Additional Inherited Members</h2></td></tr>
 <div class="line">  root-&gt;<a class="code hl_function" href="classSoBase.html#a254b1ac395fe4d4d10438b994bdb3561">unref</a>();</div>
 <div class="line">  <span class="keywordflow">return</span> 0;</div>
 <div class="line">}</div>
-<div class="ttc" id="aclassSbList_html"><div class="ttname"><a href="classSbList.html">SbList</a></div><div class="ttdoc">The SbList class is a template container class for lists.</div><div class="ttdef"><b>Definition</b> SbList.h:72</div></div>
-<div class="ttc" id="aclassSbList_html_ab18cad4eb2d06030cd564917a8c331f4"><div class="ttname"><a href="classSbList.html#ab18cad4eb2d06030cd564917a8c331f4">SbList::SbList</a></div><div class="ttdeci">SbList(const int sizehint=DEFAULTSIZE)</div><div class="ttdef"><b>Definition</b> SbList.h:80</div></div>
+<div class="ttc" id="aclassSbList_html"><div class="ttname"><a href="classSbList.html">SbList</a></div><div class="ttdoc">The SbList class is a template container class for lists.</div><div class="ttdef"><b>Definition</b> SbList.h:74</div></div>
+<div class="ttc" id="aclassSbList_html_ab18cad4eb2d06030cd564917a8c331f4"><div class="ttname"><a href="classSbList.html#ab18cad4eb2d06030cd564917a8c331f4">SbList::SbList</a></div><div class="ttdeci">SbList(const int sizehint=DEFAULTSIZE)</div><div class="ttdef"><b>Definition</b> SbList.h:82</div></div>
 <div class="ttc" id="aclassSbVec3f_html"><div class="ttname"><a href="classSbVec3f.html">SbVec3f</a></div><div class="ttdoc">The SbVec3f class is a 3 dimensional vector with floating point coordinates.</div><div class="ttdef"><b>Definition</b> SbVec3f.h:51</div></div>
-<div class="ttc" id="aclassSoBase_html_a254b1ac395fe4d4d10438b994bdb3561"><div class="ttname"><a href="classSoBase.html#a254b1ac395fe4d4d10438b994bdb3561">SoBase::unref</a></div><div class="ttdeci">void unref(void) const</div><div class="ttdef"><b>Definition</b> SoBase.cpp:530</div></div>
-<div class="ttc" id="aclassSoBase_html_ac01cf34901b2a2be1bc2671bb2463851"><div class="ttname"><a href="classSoBase.html#ac01cf34901b2a2be1bc2671bb2463851">SoBase::ref</a></div><div class="ttdeci">void ref(void) const</div><div class="ttdef"><b>Definition</b> SoBase.cpp:478</div></div>
+<div class="ttc" id="aclassSoBase_html_a254b1ac395fe4d4d10438b994bdb3561"><div class="ttname"><a href="classSoBase.html#a254b1ac395fe4d4d10438b994bdb3561">SoBase::unref</a></div><div class="ttdeci">void unref(void) const</div><div class="ttdef"><b>Definition</b> SoBase.cpp:539</div></div>
+<div class="ttc" id="aclassSoBase_html_ac01cf34901b2a2be1bc2671bb2463851"><div class="ttname"><a href="classSoBase.html#ac01cf34901b2a2be1bc2671bb2463851">SoBase::ref</a></div><div class="ttdeci">void ref(void) const</div><div class="ttdef"><b>Definition</b> SoBase.cpp:484</div></div>
 <div class="ttc" id="aclassSoCone_html"><div class="ttname"><a href="classSoCone.html">SoCone</a></div><div class="ttdoc">The SoCone class is for rendering cone shapes.</div><div class="ttdef"><b>Definition</b> SoCone.h:41</div></div>
 <div class="ttc" id="aclassSoGroup_html_a23e0a7aebf3ec75c40638cc360c0e5e6"><div class="ttname"><a href="classSoGroup.html#a23e0a7aebf3ec75c40638cc360c0e5e6">SoGroup::addChild</a></div><div class="ttdeci">virtual void addChild(SoNode *node)</div><div class="ttdef"><b>Definition</b> SoGroup.cpp:454</div></div>
 <div class="ttc" id="aclassSoMaterial_html"><div class="ttname"><a href="classSoMaterial.html">SoMaterial</a></div><div class="ttdoc">The SoMaterial class is a node type for setting up material values for scene geometry.</div><div class="ttdef"><b>Definition</b> SoMaterial.h:44</div></div>
@@ -1472,6 +1472,7 @@ default:
 </div><div class="memdoc">
 <p>Position the camera so that all geometry of the scene from <em>sceneroot</em> is contained in the view volume of the camera, while keeping the camera orientation constant.</p>
 <p>Finds the bounding box of the scene and calls <a class="el" href="#ab04c2ed686b698bee525eaf29aca0f64">SoCamera::viewBoundingBox()</a>. A bounding sphere will be calculated from the scene bounding box, so the camera will "view all" even when the scene is rotated, in any way.</p>
+<p>For scenes containing <a class="el" href="classSoText2.html" title="The SoText2 class is a node type for visualizing 2D text aligned with the camera plane.">SoText2</a>, the pixel footprint is checked again under the fitted camera. A bounded private-camera adjustment reserves two pixels at the viewport edges; only its final field values are published. This also works when this camera is outside the measured scene. Fixed-pixel text larger than its viewport cannot be made to fit by moving the camera; in that case the best finite trial is retained. The camera orientation is not changed.</p>
 <p>The <em>slack</em> argument gives a multiplication factor to the distance the camera is supposed to move out from the <em>sceneroot</em> mid-point.</p>
 <p>A value less than <a class="el" href="classSbList.html#ab18cad4eb2d06030cd564917a8c331f4">1.0</a> for the <em>slack</em> argument will therefore cause the camera to come closer to the scene, a value of <a class="el" href="classSbList.html#ab18cad4eb2d06030cd564917a8c331f4">1.0</a> will position the camera as exactly outside the scene bounding sphere, and a value larger than <a class="el" href="classSbList.html#ab18cad4eb2d06030cd564917a8c331f4">1.0</a> will give "extra slack" versus the scene bounding sphere. </p>
 
@@ -1501,7 +1502,7 @@ default:
       </table>
 </div><div class="memdoc">
 <p>Position the camera so all geometry of the scene in <em>path</em> is contained in the view volume of the camera.</p>
-<p>Finds the bounding box of the scene and calls <a class="el" href="#ab04c2ed686b698bee525eaf29aca0f64">SoCamera::viewBoundingBox()</a>. </p>
+<p>Uses the same bounded screen-space text fitting as the scene-root overload. </p>
 
 </div>
 </div>
@@ -1677,7 +1678,7 @@ default:
 <div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
   <ul>
     <li class="navelem"><a class="el" href="classSoCamera.html">SoCamera</a></li>
-    <li class="footer">Generated on Mon Oct 12 2026 03:28:34 for Coin by <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.10.0 </li>
+    <li class="footer">Generated on Thu Dec 24 2026 16:55:13 for Coin by <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.10.0 </li>
   </ul>
 </div>
 </body>
