@@ -37,6 +37,7 @@
 #error this is a private header file
 #endif // !COIN_INTERNAL
 
+#include <atomic>
 #include <vector>
 
 #include <Inventor/misc/SoChildList.h>
@@ -44,6 +45,9 @@
 #ifdef COIN_THREADSAFE
 #include <Inventor/threads/SbMutex.h>
 #endif // COIN_THREADSAFE
+
+// Changes whenever the children of any X3D grouping node change.
+extern std::atomic<unsigned int> so_x3d_structure_version;
 
 // Keeps the child list of a node equal to the nodes in its fields. A node
 // field can contain NULL. To keep the traversal code simple, and the indices

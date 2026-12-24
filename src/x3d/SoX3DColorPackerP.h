@@ -38,34 +38,11 @@
 #endif // !COIN_INTERNAL
 
 #include <Inventor/elements/SoLazyElement.h>
-#ifdef COIN_THREADSAFE
-#include <Inventor/threads/SbStorage.h>
-#endif // COIN_THREADSAFE
 
-// The color packer of a node, with one instance per thread. SoLazyElement
-// keeps pointers to the packer, so it must live as long as the node.
-class SoX3DColorPacker {
-public:
-#ifdef COIN_THREADSAFE
-  SoX3DColorPacker(void) : storage(sizeof(SoColorPacker *), construct, destruct) { }
-  SoColorPacker * get(void) {
-    return *static_cast<SoColorPacker **>(this->storage.get());
-  }
+#include "x3d/SoX3DPerThreadP.h"
 
-private:
-  static void construct(void * data) {
-    *static_cast<SoColorPacker **>(data) = new SoColorPacker;
-  }
-  static void destruct(void * data) {
-    delete *static_cast<SoColorPacker **>(data);
-  }
-  SbStorage storage;
-#else // !COIN_THREADSAFE
-  SoColorPacker * get(void) { return &this->packer; }
-
-private:
-  SoColorPacker packer;
-#endif // !COIN_THREADSAFE
-};
+// SoLazyElement keeps pointers to the packer, so it must live as long as the
+// node.
+typedef SoX3DPerThread<SoColorPacker> SoX3DColorPacker;
 
 #endif // !COIN_SOX3DCOLORPACKERP_H

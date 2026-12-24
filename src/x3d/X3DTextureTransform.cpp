@@ -85,6 +85,7 @@
 #include <Inventor/elements/SoMultiTextureMatrixElement.h>
 
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DTextureUnitsP.h"
 
 SO_NODE_SOURCE(SoX3DTextureTransform);
 
@@ -140,7 +141,8 @@ SoX3DTextureTransform::makeMatrix(void) const
 void
 SoX3DTextureTransform::doAction(SoAction * action)
 {
-  SoMultiTextureMatrixElement::mult(action->getState(), this, 0, this->makeMatrix());
+  SoState * state = action->getState();
+  SoMultiTextureMatrixElement::mult(state, this, SoX3DTextureUnits::get(state), this->makeMatrix());
 }
 
 // Doc in parent

@@ -6,7 +6,10 @@ target_include_directories(CoinX3DTest PRIVATE
   ${COIN_TARGET_INCLUDE_DIRECTORIES})
 foreach(_x3d_case typeinfo nodes fields group io box material interpolator render
                   shapes transform properties interpolators
-                  faceset trianglesets lines shapenode rendershapes)
+                  faceset trianglesets lines shapenode rendershapes
+                  textures texcoords rendertextures
+                  lights bindable time background
+                  readfields readscene readerrors readfiles scene)
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})
   set_tests_properties(X3D_${_x3d_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endforeach()

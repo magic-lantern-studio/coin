@@ -1,7 +1,12 @@
 # source files
 set(COIN_X3D_FILES
 	X3DAppearance.cpp
+	X3DBackground.cpp
+	X3DBackgroundNode.cpp
+	X3DBindableNode.cpp
+	X3DBindingStack.cpp
 	X3DBox.cpp
+	X3DClassicReader.cpp
 	X3DColor.cpp
 	X3DColorInterpolator.cpp
 	X3DColorRGBA.cpp
@@ -10,10 +15,13 @@ set(COIN_X3D_FILES
 	X3DCoordinate.cpp
 	X3DCoordinateInterpolator.cpp
 	X3DCylinder.cpp
+	X3DDB.cpp
+	X3DDirectionalLight.cpp
 	X3DFields.cpp
 	X3DGeometryNode.cpp
 	X3DGroup.cpp
 	X3DGroupingNode.cpp
+	X3DImageTexture.cpp
 	X3DIndexedFaceSet.cpp
 	X3DIndexedLineSet.cpp
 	X3DIndexedTriangleFanSet.cpp
@@ -30,32 +38,57 @@ set(COIN_X3D_FILES
 	X3DMetadataInteger.cpp
 	X3DMetadataSet.cpp
 	X3DMetadataString.cpp
+	X3DMultiChannelNode.cpp
+	X3DMultiTexture.cpp
+	X3DMultiTextureCoordinate.cpp
+	X3DMultiTextureTransform.cpp
+	X3DNavigationInfo.cpp
 	X3DNormal.cpp
 	X3DNormalInterpolator.cpp
 	X3DOrientationInterpolator.cpp
+	X3DPixelTexture.cpp
 	X3DPointSet.cpp
 	X3DPositionInterpolator.cpp
 	X3DScalarInterpolator.cpp
+	X3DScene.cpp
+	X3DSceneBuilder.cpp
 	X3DShape.cpp
 	X3DSphere.cpp
+	X3DTexture2DNode.cpp
 	X3DTextureCoordinate.cpp
+	X3DTextureCoordinateGenerator.cpp
+	X3DTextureProperties.cpp
 	X3DTextureTransform.cpp
+	X3DTimeDependentNode.cpp
+	X3DTimeSensor.cpp
 	X3DTransform.cpp
 	X3DTriangleFanSet.cpp
 	X3DTriangleSet.cpp
 	X3DTriangleStripSet.cpp
 	X3DTypeInfo.cpp
 	X3DUnlitGeometryNode.cpp
+	X3DUrl.cpp
+	X3DValueParser.cpp
+	X3DViewpoint.cpp
+	X3DViewpointNode.cpp
 	X3DWorldInfo.cpp
+	X3DXMLReader.cpp
 )
 
 # Files excluded from public API documentation, included in complete documentation.
 set(COIN_X3D_INTERNAL_FILES
+	SoX3DBindingStackP.h
 	SoX3DChildListP.h
 	SoX3DColorPackerP.h
 	SoX3DInputFieldsP.h
 	SoX3DMacrosP.h
 	SoX3DMeshP.h
+	SoX3DPerThreadP.h
+	SoX3DReadersP.h
+	SoX3DSceneBuilderP.h
+	SoX3DTextureUnitsP.h
+	SoX3DUrlP.h
+	SoX3DValueParserP.h
 	generated/SoX3DNodeFieldsP.h
 )
 

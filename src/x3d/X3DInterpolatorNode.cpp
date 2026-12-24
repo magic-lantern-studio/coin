@@ -94,7 +94,6 @@ SoX3DInterpolatorNode::initClass(void)
 SoX3DInterpolatorNode::SoX3DInterpolatorNode(void)
 {
   SO_X3DNODE_INTERNAL_CONSTRUCTOR(SoX3DInterpolatorNode);
-  this->set_fraction.setValue(0.0f);
   SO_X3D_ADD_FIELDS_X3DNode();
   SO_X3D_ADD_FIELDS_X3DInterpolatorNode();
 

@@ -76,7 +76,6 @@ SoX3DPositionInterpolator::initClass(void)
 SoX3DPositionInterpolator::SoX3DPositionInterpolator(void)
 {
   SO_X3DNODE_INTERNAL_CONSTRUCTOR(SoX3DPositionInterpolator);
-  this->value_changed.setValue(0.0f, 0.0f, 0.0f);
   SO_X3D_ADD_FIELDS_PositionInterpolator();
 }
 

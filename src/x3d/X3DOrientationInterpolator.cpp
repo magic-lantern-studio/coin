@@ -77,7 +77,6 @@ SoX3DOrientationInterpolator::initClass(void)
 SoX3DOrientationInterpolator::SoX3DOrientationInterpolator(void)
 {
   SO_X3DNODE_INTERNAL_CONSTRUCTOR(SoX3DOrientationInterpolator);
-  this->value_changed.setValue(SbRotation::identity());
   SO_X3D_ADD_FIELDS_OrientationInterpolator();
 }
 

@@ -65,6 +65,7 @@
 #include <Inventor/elements/SoGLMultiTextureCoordinateElement.h>
 
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DTextureUnitsP.h"
 
 SO_NODE_SOURCE(SoX3DTextureCoordinate);
 
@@ -98,7 +99,8 @@ SoX3DTextureCoordinate::~SoX3DTextureCoordinate()
 void
 SoX3DTextureCoordinate::doAction(SoAction * action)
 {
-  SoMultiTextureCoordinateElement::set2(action->getState(), this, 0,
+  SoMultiTextureCoordinateElement::set2(action->getState(), this,
+                                        SoX3DTextureUnits::get(action->getState()),
                                         this->point.getNum(), this->point.getValues(0));
 }
 
@@ -107,7 +109,8 @@ void
 SoX3DTextureCoordinate::GLRender(SoGLRenderAction * action)
 {
   // Turn off generation of texture coordinates.
-  SoGLMultiTextureCoordinateElement::setTexGen(action->getState(), this, 0, NULL);
+  SoGLMultiTextureCoordinateElement::setTexGen(action->getState(), this,
+                                               SoX3DTextureUnits::get(action->getState()), NULL);
   SoX3DTextureCoordinate::doAction(action);
 }
 

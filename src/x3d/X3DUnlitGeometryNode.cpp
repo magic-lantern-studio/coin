@@ -79,6 +79,7 @@
 #include <Inventor/details/SoLineDetail.h>
 #include <Inventor/details/SoPointDetail.h>
 #include <Inventor/elements/SoMultiTextureEnabledElement.h>
+#include <Inventor/elements/SoOverrideElement.h>
 #include <Inventor/misc/SoState.h>
 #include <Inventor/system/gl.h>
 
@@ -180,7 +181,7 @@ SoX3DUnlitGeometryNode::setupState(SoAction * action)
     SoMultiTextureEnabledElement::disableAll(state);
   }
   if (!state->isElementEnabled(SoLazyElement::getClassStackIndex())) return;
-  if (this->getLines().source.numcolors) {
+  if (this->getLines().source.numcolors && !SoOverrideElement::getDiffuseColorOverride(state)) {
     SoLazyElement::setLightModel(state, SoLazyElement::BASE_COLOR);
     this->color.getValue()->doAction(action);
   }
@@ -212,12 +213,14 @@ SoX3DUnlitGeometryNode::GLRender(SoGLRenderAction * action)
 
     const SbBool points = this->isPoints();
     int color = 0, vertex = 0;
+    // The indices can not be used if the color node is overridden.
+    const SbBool colors = !SoOverrideElement::getDiffuseColorOverride(state);
     if (points) glBegin(GL_POINTS);
     for (int i = 0; i < lines.getNumLines(); i++) {
       if (!points) glBegin(GL_LINE_STRIP);
       for (; vertex < lines.ends[i]; vertex++) {
         const SoX3DPolylines::Vertex & v = lines.vertices[vertex];
-        if (v.color != color) {
+        if (colors && v.color != color) {
           color = v.color;
           mb.send(color, TRUE);
         }
@@ -280,6 +283,9 @@ SoX3DUnlitGeometryNode::generatePrimitives(SoAction * action)
   SoLineDetail linedetail;
   vertex.setDetail(&pointdetail);
 
+  SoState * state = action->getState();
+  const SbBool colors = state->isElementEnabled(SoLazyElement::getClassStackIndex()) &&
+    !SoOverrideElement::getDiffuseColorOverride(state);
   const SbBool points = this->isPoints();
   int index = 0;
   if (points) this->beginShape(action, POINTS);
@@ -294,7 +300,7 @@ SoX3DUnlitGeometryNode::generatePrimitives(SoAction * action)
       pointdetail.setCoordinateIndex(v.coord);
       pointdetail.setMaterialIndex(v.color);
       vertex.setPoint(lines.coords[v.coord]);
-      vertex.setMaterialIndex(v.color);
+      vertex.setMaterialIndex(colors ? v.color : 0);
       if (index > first) linedetail.setPartIndex(index - first - 1);
       this->shapeVertex(&vertex);
     }

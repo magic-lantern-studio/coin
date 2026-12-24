@@ -83,19 +83,26 @@
 
 #include <Inventor/X3Dnodes/SoX3DAppearance.h>
 
+#include <Inventor/X3Dnodes/SoX3DMultiTexture.h>
+#include <Inventor/X3Dnodes/SoX3DMultiTextureTransform.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
 #include <Inventor/actions/SoRayPickAction.h>
 #include <Inventor/actions/SoSearchAction.h>
+#include <Inventor/elements/SoLazyElement.h>
+#include <Inventor/elements/SoOverrideElement.h>
+#include <Inventor/misc/SoState.h>
 
 #include "x3d/SoX3DChildListP.h"
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DTextureUnitsP.h"
 
 class SoX3DAppearanceP : public SoX3DChildList {
 public:
-  SoX3DAppearanceP(SoNode * node) : children(node) { }
+  SoX3DAppearanceP(SoNode * node) : children(node), packedcolor(0) { }
   SoChildList children;
+  uint32_t packedcolor; // SoLazyElement keeps a pointer to it
 };
 
 #define PRIVATE(obj) ((obj)->pimpl)
@@ -127,6 +134,9 @@ SoX3DAppearance::SoX3DAppearance(void)
 */
 SoX3DAppearance::~SoX3DAppearance()
 {
+  // Without this, the list would notify this node when it is destroyed.
+  PRIVATE(this)->invalidate();
+  PRIVATE(this)->update(PRIVATE(this)->children, std::vector<SoNode *>());
   delete PRIVATE(this);
 }
 
@@ -144,6 +154,27 @@ SoX3DAppearance::getChildren(void) const
   return &PRIVATE(this)->children;
 }
 
+// Textures are multiplied with the diffuse color. The standard says that the
+// color of a single texture replaces it instead, as does alpha.
+void
+SoX3DAppearance::setupTexture(SoAction * action)
+{
+  SoState * state = action->getState();
+  SoNode * node = this->texture.getValue();
+  if (!node || node->isOfType(SoX3DMultiTexture::getClassTypeId()) ||
+      !state->isElementEnabled(SoLazyElement::getClassStackIndex()) ||
+      SoOverrideElement::getDiffuseColorOverride(state)) return;
+
+  const int numcomponents = SoX3DTextureUnits::getNumComponents(action, 0);
+  if (numcomponents < 2) return;
+
+  const SbColor color = numcomponents >= 3 ? SbColor(1.0f, 1.0f, 1.0f) :
+    SoLazyElement::getDiffuse(state, 0);
+  const float transparency = numcomponents == 3 ? SoLazyElement::getTransparency(state, 0) : 0.0f;
+  PRIVATE(this)->packedcolor = color.getPackedValue(transparency);
+  SoLazyElement::setPacked(state, this, 1, &PRIVATE(this)->packedcolor, transparency > 0.0f);
+}
+
 // Doc in parent
 void
 SoX3DAppearance::doAction(SoAction * action)
@@ -158,25 +189,38 @@ SoX3DAppearance::doAction(SoAction * action)
   }
 }
 
+// What the actions which use the state have in common.
+void
+SoX3DAppearance::setupState(SoAction * action)
+{
+  SoX3DAppearance::doAction(action);
+  // A single transform is for all of the textures.
+  SoNode * transform = this->textureTransform.getValue();
+  if (transform && !transform->isOfType(SoX3DMultiTextureTransform::getClassTypeId())) {
+    SoX3DTextureUnits::apply(action, transform, 1);
+  }
+  this->setupTexture(action);
+}
+
 // Doc in parent
 void
 SoX3DAppearance::callback(SoCallbackAction * action)
 {
-  SoX3DAppearance::doAction(action);
+  this->setupState(action);
 }
 
 // Doc in parent
 void
 SoX3DAppearance::GLRender(SoGLRenderAction * action)
 {
-  SoX3DAppearance::doAction(action);
+  this->setupState(action);
 }
 
 // Doc in parent
 void
 SoX3DAppearance::rayPick(SoRayPickAction * action)
 {
-  SoX3DAppearance::doAction(action);
+  this->setupState(action);
 }
 
 // Doc in parent

@@ -77,7 +77,6 @@ SoX3DScalarInterpolator::initClass(void)
 SoX3DScalarInterpolator::SoX3DScalarInterpolator(void)
 {
   SO_X3DNODE_INTERNAL_CONSTRUCTOR(SoX3DScalarInterpolator);
-  this->value_changed.setValue(0.0f);
   SO_X3D_ADD_FIELDS_ScalarInterpolator();
 }
 

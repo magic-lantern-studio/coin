@@ -84,11 +84,19 @@
 
 #include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
 
+#include <vector>
+
+#include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
+#include <Inventor/actions/SoCallbackAction.h>
+#include <Inventor/actions/SoGLRenderAction.h>
+#include <Inventor/misc/SoState.h>
 #include <Inventor/sensors/SoFieldSensor.h>
 
 #include "coindefs.h"
 #include "x3d/SoX3DChildListP.h"
 #include "x3d/SoX3DMacrosP.h"
+
+std::atomic<unsigned int> so_x3d_structure_version(1);
 
 class SoX3DGroupingNodeP {
 public:
@@ -110,6 +118,7 @@ public:
   }
 
   SoX3DChildList childlist;
+  std::vector<SoNode *> lights; // those in childlist
   SoFieldSensor addsensor;
   SoFieldSensor removesensor;
 };
@@ -236,8 +245,14 @@ SoX3DGroupingNode::getChildren(void) const
   // modified while the scene graph is being traversed.
   if (!PRIVATE(this)->childlist.isValid()) {
     std::vector<SoNode *> nodes(this->children.getNum());
-    for (size_t i = 0; i < nodes.size(); i++) nodes[i] = this->children[int(i)];
+    std::vector<SoNode *> lights;
+    for (size_t i = 0; i < nodes.size(); i++) {
+      nodes[i] = this->children[int(i)];
+      if (nodes[i] && SoX3DTypeInfo::conformsTo(nodes[i]->getTypeId(), "X3DLightNode")) lights.push_back(nodes[i]);
+    }
+    PRIVATE(this)->lights.swap(lights);
     PRIVATE(this)->childlist.update(*SoGroup::children, nodes);
+    so_x3d_structure_version++;
   }
   return SoGroup::children;
 }
@@ -250,7 +265,16 @@ void
 SoX3DGroupingNode::GLRenderBelowPath(SoGLRenderAction * action)
 {
   (void) this->getChildren();
+  if (PRIVATE(this)->lights.empty()) {
+    inherited::GLRenderBelowPath(action);
+    return;
+  }
+  // The lights are for all of the children.
+  SoState * state = action->getState();
+  state->push();
+  for (size_t i = 0; i < PRIVATE(this)->lights.size(); i++) PRIVATE(this)->lights[i]->GLRender(action);
   inherited::GLRenderBelowPath(action);
+  state->pop();
 }
 
 // Doc in parent
@@ -258,7 +282,31 @@ void
 SoX3DGroupingNode::GLRenderInPath(SoGLRenderAction * action)
 {
   (void) this->getChildren();
+  if (PRIVATE(this)->lights.empty()) {
+    inherited::GLRenderInPath(action);
+    return;
+  }
+  SoState * state = action->getState();
+  state->push();
+  for (size_t i = 0; i < PRIVATE(this)->lights.size(); i++) PRIVATE(this)->lights[i]->GLRender(action);
   inherited::GLRenderInPath(action);
+  state->pop();
+}
+
+// Doc in parent
+void
+SoX3DGroupingNode::callback(SoCallbackAction * action)
+{
+  (void) this->getChildren();
+  if (PRIVATE(this)->lights.empty()) {
+    inherited::callback(action);
+    return;
+  }
+  SoState * state = action->getState();
+  state->push();
+  for (size_t i = 0; i < PRIVATE(this)->lights.size(); i++) PRIVATE(this)->lights[i]->callback(action);
+  inherited::callback(action);
+  state->pop();
 }
 
 // Doc in parent

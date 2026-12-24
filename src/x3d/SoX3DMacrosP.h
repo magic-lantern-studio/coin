@@ -37,6 +37,15 @@
 #error this is a private header file
 #endif // !COIN_INTERNAL
 
+#include <Inventor/fields/SoSFBool.h>
+#include <Inventor/fields/SoSFColor.h>
+#include <Inventor/fields/SoSFFloat.h>
+#include <Inventor/fields/SoSFInt32.h>
+#include <Inventor/fields/SoSFRotation.h>
+#include <Inventor/fields/SoSFTime.h>
+#include <Inventor/fields/SoSFVec2f.h>
+#include <Inventor/fields/SoSFVec3d.h>
+#include <Inventor/fields/SoSFVec3f.h>
 #include <Inventor/nodes/SoSubNode.h>
 #include "nodes/SoSubNodeP.h"
 
@@ -59,6 +68,25 @@
 //   outputOnly      SoField::EVENTOUT_FIELD
 //   inputOutput     SoField::EXPOSED_FIELD
 
+// Event fields have no default value in the standard, and Coin does not
+// initialize the value of these single value fields.
+inline void so_x3d_init_event(SoField &) { }
+#define PRIVATE_X3D_INIT_EVENT(_type_, _value_) \
+  inline void so_x3d_init_event(_type_ & field) { \
+    field.setValue _value_; \
+    field.setDefault(TRUE); \
+  }
+PRIVATE_X3D_INIT_EVENT(SoSFBool, (FALSE))
+PRIVATE_X3D_INIT_EVENT(SoSFColor, (0.0f, 0.0f, 0.0f))
+PRIVATE_X3D_INIT_EVENT(SoSFFloat, (0.0f))
+PRIVATE_X3D_INIT_EVENT(SoSFInt32, (0))
+PRIVATE_X3D_INIT_EVENT(SoSFRotation, (SbVec3f(0.0f, 0.0f, 1.0f), 0.0f))
+PRIVATE_X3D_INIT_EVENT(SoSFTime, (SbTime::zero()))
+PRIVATE_X3D_INIT_EVENT(SoSFVec2f, (0.0f, 0.0f))
+PRIVATE_X3D_INIT_EVENT(SoSFVec3d, (0.0, 0.0, 0.0))
+PRIVATE_X3D_INIT_EVENT(SoSFVec3f, (0.0f, 0.0f, 0.0f))
+#undef PRIVATE_X3D_INIT_EVENT
+
 #define PRIVATE_X3DNODE_ADD_TYPED_FIELD(_field_, _fieldtype_) \
   do { \
     this->_field_.setFieldType(_fieldtype_); \
@@ -66,10 +94,16 @@
   } while (0)
 
 #define SO_X3DNODE_ADD_EVENT_IN(_field_) \
-  PRIVATE_X3DNODE_ADD_TYPED_FIELD(_field_, SoField::EVENTIN_FIELD)
+  do { \
+    PRIVATE_X3DNODE_ADD_TYPED_FIELD(_field_, SoField::EVENTIN_FIELD); \
+    so_x3d_init_event(this->_field_); \
+  } while (0)
 
 #define SO_X3DNODE_ADD_EVENT_OUT(_field_) \
-  PRIVATE_X3DNODE_ADD_TYPED_FIELD(_field_, SoField::EVENTOUT_FIELD)
+  do { \
+    PRIVATE_X3DNODE_ADD_TYPED_FIELD(_field_, SoField::EVENTOUT_FIELD); \
+    so_x3d_init_event(this->_field_); \
+  } while (0)
 
 #define SO_X3DNODE_ADD_EMPTY_MFIELD(_field_) \
   PRIVATE_X3DNODE_ADD_TYPED_FIELD(_field_, SoField::NORMAL_FIELD)

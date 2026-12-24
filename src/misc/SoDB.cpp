@@ -125,6 +125,8 @@
 #endif // HAVE_VRML97
 #ifdef HAVE_X3D
 #include <Inventor/X3Dnodes/SoX3D.h>
+#include <Inventor/X3Dnodes/SoX3DDB.h>
+#include <Inventor/X3Dnodes/SoX3DScene.h>
 #endif // HAVE_X3D
 
 #ifdef HAVE_THREADS
@@ -596,6 +598,13 @@ SoDB::read(SoInput * in, SoBase *& base)
     base = SoDBP::read3DSFile(in);
     return (base != NULL);
   }
+
+#ifdef HAVE_X3D
+  if (!valid && SoX3DDB::isX3DFile(in)) {
+    base = SoX3DDB::readAll(in);
+    return (base != NULL);
+  }
+#endif // HAVE_X3D
 
   // Header is only required when reading from a stream, if reading from
   // memory no header is required.
@@ -1289,6 +1298,16 @@ SoDB::readAllWrapper(SoInput * in, const SoType & grouptype)
       return root3ds;
     }
   }
+
+#ifdef HAVE_X3D
+  if (!valid && SoX3DDB::isX3DFile(in)) {
+    SoX3DScene * scene = SoX3DDB::readAll(in);
+    if (!scene || scene->isOfType(grouptype)) return scene;
+    SoGroup * root = (SoGroup *)grouptype.createInstance();
+    root->addChild(scene);
+    return root;
+  }
+#endif // HAVE_X3D
 
   if (!valid) {
     SoReadError::post(in, "Not a valid Inventor file.");

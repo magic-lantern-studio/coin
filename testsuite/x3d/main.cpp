@@ -1,13 +1,16 @@
 // Tests for the X3D nodes, fields and type information. Usage: CoinX3DTest <case>
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include <Inventor/SbImage.h>
 #include <Inventor/SbViewportRegion.h>
 #include <Inventor/SoDB.h>
 #include <Inventor/SoInput.h>
@@ -18,6 +21,7 @@
 #include <Inventor/SoPickedPoint.h>
 #include <Inventor/SoPrimitiveVertex.h>
 #include <Inventor/actions/SoCallbackAction.h>
+#include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetBoundingBoxAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
 #include <Inventor/actions/SoGetPrimitiveCountAction.h>
@@ -25,17 +29,27 @@
 #include <Inventor/actions/SoSearchAction.h>
 #include <Inventor/actions/SoWriteAction.h>
 #include <Inventor/elements/SoLazyElement.h>
+#include <Inventor/elements/SoLightElement.h>
+#include <Inventor/elements/SoMultiTextureEnabledElement.h>
+#include <Inventor/elements/SoMultiTextureImageElement.h>
+#include <Inventor/elements/SoMultiTextureMatrixElement.h>
+#include <Inventor/errors/SoDebugError.h>
+#include <Inventor/errors/SoReadError.h>
 #include <Inventor/fields/SoFieldData.h>
 #include <Inventor/misc/SoChildList.h>
 #include <Inventor/nodes/SoCone.h>
 #include <Inventor/nodes/SoCube.h>
 #include <Inventor/nodes/SoCylinder.h>
 #include <Inventor/nodes/SoDirectionalLight.h>
+#include <Inventor/nodes/SoEnvironment.h>
 #include <Inventor/nodes/SoInfo.h>
 #include <Inventor/nodes/SoOrthographicCamera.h>
+#include <Inventor/nodes/SoPerspectiveCamera.h>
+#include <Inventor/nodes/SoRotation.h>
 #include <Inventor/nodes/SoSeparator.h>
 #include <Inventor/nodes/SoSphere.h>
 #include <Inventor/nodes/SoTexture2.h>
+#include <Inventor/nodes/SoTextureCoordinate2.h>
 #include <Inventor/nodes/SoTransform.h>
 #include <Inventor/nodes/SoTranslation.h>
 #include <Inventor/sensors/SoFieldSensor.h>
@@ -48,6 +62,7 @@
 #include <Inventor/X3Dfields/SoSFMatrix3d.h>
 #include <Inventor/X3Dfields/SoSFMatrix3f.h>
 #include <Inventor/X3Dfields/SoSFMatrix4d.h>
+#include <Inventor/X3Dnodes/SoX3DDB.h>
 #include <Inventor/X3Dnodes/SoX3DNodes.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 
@@ -109,6 +124,7 @@ void testNodes()
   for (int i = 0; i < types.getLength(); i++) {
     const std::string name = types[i].getName().getString();
     if (name.compare(0, 3, "X3D") != 0 || !types[i].canCreateInstance()) continue;
+    if (name == "X3DScene") continue; // not one of the standard
     const SoX3DTypeInfo::NodeInfo * info = SoX3DTypeInfo::find(name.c_str() + 3);
     check(info != NULL, name + " is not an X3D node");
     tested++;
@@ -127,7 +143,14 @@ void testNodes()
         SoField::NORMAL_FIELD, SoField::EVENTIN_FIELD,
         SoField::EVENTOUT_FIELD, SoField::EXPOSED_FIELD };
       check(field->getFieldType() == fieldtypes[spec.access], label + " has the wrong access type");
-      if (!spec.defaultvalue) continue;
+      if (!spec.defaultvalue) {
+        // Outputs which have not been sent.
+        check(type != "SFBool" || !static_cast<SoSFBool *>(field)->getValue(), label + " is not FALSE");
+        check(type != "SFTime" || static_cast<SoSFTime *>(field)->getValue() == SbTime::zero(),
+              label + " is not zero");
+        check(type != "SFFloat" || static_cast<SoSFFloat *>(field)->getValue() == 0, label + " is not 0");
+        continue;
+      }
       check(field->isDefault(), label + " is not default");
       if (type == "SFNode") {
         check(static_cast<SoSFNode *>(field)->getValue() == NULL, label + " is not NULL");
@@ -1152,10 +1175,12 @@ void testLines()
   Triangles t = getTriangles(shape);
   check(t.lines == 3 && t.points.size() == 6, "IndexedLineSet");
   check(near(t.colors[0], SbVec3f(0, 0.5f, 1)), "lines use the emissive color");
-  set->color = makeColors(4);
-  t = getTriangles(shape);
-  check(near(t.colors[5], SbVec3f(1, 1, 0.99f)) || t.colors[5][0] > 0.99f, "line color for each vertex");
   material->emissiveColor.setValue(0, 0, 0);
+  SoX3DColor * colors = makeColors(4);
+  set->color = colors;
+  t = getTriangles(shape);
+  check(near(t.colors[1], colors->color[1]) && near(t.colors[5], colors->color[3]),
+        "line color for each vertex");
   set->colorPerVertex = FALSE;
   t = getTriangles(shape);
   check(t.colors[3] == SbColor(1, 0, 0) && t.colors[4] == SbColor(0, 1, 0), "color for each line");
@@ -1350,6 +1375,1569 @@ void testRenderShapes()
   root->unref();
 }
 
+// *************************************************************************
+// Textures
+
+// What the state has when a shape is reached.
+struct TextureState {
+  bool enabled[3];
+  SbVec2s size[3];
+  int components[3];
+  SoMultiTextureImageElement::Wrap wraps[3], wrapt[3];
+  SbMatrix matrix[3];
+};
+
+SoCallbackAction::Response storeTextures(void * data, SoCallbackAction * action, const SoNode *)
+{
+  TextureState * t = static_cast<TextureState *>(data);
+  SoState * state = action->getState();
+  for (int i = 0; i < 3; i++) {
+    t->enabled[i] = SoMultiTextureEnabledElement::get(state, i) ? true : false;
+    SoMultiTextureImageElement::getImage(state, i, t->size[i], t->components[i]);
+    t->wraps[i] = SoMultiTextureImageElement::getWrapS(state, i);
+    t->wrapt[i] = SoMultiTextureImageElement::getWrapT(state, i);
+    t->matrix[i] = SoMultiTextureMatrixElement::get(state, i);
+  }
+  return SoCallbackAction::CONTINUE;
+}
+
+TextureState getTextures(SoNode * node)
+{
+  TextureState t;
+  SoCallbackAction action;
+  action.addPreCallback(SoShape::getClassTypeId(), storeTextures, &t);
+  action.apply(node);
+  return t;
+}
+
+SoX3DPixelTexture * makePixels(int width, int height, int components, const std::vector<int> & pixels)
+{
+  std::vector<unsigned char> bytes(pixels.begin(), pixels.end());
+  SoX3DPixelTexture * texture = new SoX3DPixelTexture;
+  texture->image.setValue(SbVec2s(short(width), short(height)), components, &bytes[0]);
+  return texture;
+}
+
+int filesread;
+SbBool readTestImage(const SbString & filename, SbImage * image, void *)
+{
+  const std::string name = filename.getString();
+  const std::string ending = "test image.x3dtest";
+  if (name.size() < ending.size() ||
+      name.compare(name.size() - ending.size(), ending.size(), ending) != 0) return FALSE;
+  filesread++;
+  const unsigned char bytes[] = { 1, 2, 3, 4, 5, 6 };
+  image->setValue(SbVec2s(2, 1), 3, bytes);
+  return TRUE;
+}
+
+void testTextures()
+{
+  SoX3DShape * shape = new SoX3DShape;
+  shape->ref();
+  SoX3DAppearance * appearance = new SoX3DAppearance;
+  shape->appearance = appearance;
+  shape->geometry = new SoX3DBox;
+  check(!getTextures(shape).enabled[0], "no texture");
+
+  SoX3DPixelTexture * pixels = new SoX3DPixelTexture;
+  appearance->texture = pixels;
+  check(!getTextures(shape).enabled[0], "empty PixelTexture");
+  check(pixels->set("image 2 3 1 0 1 2 3 4 5 repeatT FALSE"), "set a PixelTexture");
+  TextureState t = getTextures(shape);
+  check(t.enabled[0] && t.size[0] == SbVec2s(2, 3) && t.components[0] == 1, "PixelTexture");
+  check(t.wraps[0] == SoMultiTextureImageElement::REPEAT &&
+        t.wrapt[0] == SoMultiTextureImageElement::CLAMP, "repeatS and repeatT");
+  SoX3DTextureProperties * properties = new SoX3DTextureProperties;
+  pixels->textureProperties = properties;
+  properties->boundaryModeS = "CLAMP_TO_BOUNDARY";
+  t = getTextures(shape);
+  check(t.wraps[0] == SoMultiTextureImageElement::CLAMP_TO_BORDER &&
+        t.wrapt[0] == SoMultiTextureImageElement::REPEAT, "properties replace repeatS and repeatT");
+
+  // An image file, in the current directory.
+  const char * filename = "x3d test image.x3dtest";
+  FILE * file = fopen(filename, "wb");
+  check(file != NULL, "write a file");
+  fclose(file);
+  SbImage::addReadImageCB(readTestImage, NULL);
+  SoX3DImageTexture * image = new SoX3DImageTexture;
+  appearance->texture = image;
+  check(!getTextures(shape).enabled[0], "ImageTexture without a file");
+  const char * urls[] = { "http://localhost/test image.x3dtest", "missing test image.x3dtest",
+                          "x3d%20test%20image.x3dtest", "x3d test image.x3dtest" };
+  image->url.setValues(0, 4, urls);
+  t = getTextures(shape);
+  check(t.enabled[0] && t.size[0] == SbVec2s(2, 1) && t.components[0] == 3, "ImageTexture");
+  (void) getTextures(shape);
+  check(filesread == 1, "the file is read once");
+  SoNode * copy = image->copy();
+  copy->ref();
+  check(static_cast<SoX3DImageTexture *>(copy)->getImage() == image->getImage(), "copy an ImageTexture");
+  copy->unref();
+  image->url = "missing.x3dtest";
+  check(!getTextures(shape).enabled[0], "missing file");
+  SbImage::removeReadImageCB(readTestImage, NULL);
+  remove(filename);
+
+  // Several textures.
+  SoX3DMultiTexture * multi = new SoX3DMultiTexture;
+  appearance->texture = multi;
+  multi->texture.set1Value(0, makePixels(1, 1, 3, { 1, 2, 3 }));
+  multi->texture.set1Value(1, makePixels(1, 2, 1, { 1, 2 }));
+  multi->texture.set1Value(2, makePixels(3, 1, 1, { 1, 2, 3 }));
+  multi->mode.set1Value(0, "MODULATE");
+  multi->mode.set1Value(1, "OFF");
+  t = getTextures(shape);
+  check(t.enabled[0] && !t.enabled[1] && t.enabled[2] && t.size[0] == SbVec2s(1, 1) &&
+        t.size[2] == SbVec2s(3, 1), "MultiTexture");
+  SoX3DTextureTransform * transform = new SoX3DTextureTransform;
+  transform->translation.setValue(3, 4);
+  appearance->textureTransform = transform;
+  t = getTextures(shape);
+  check(t.matrix[0][3][0] == 3 && t.matrix[2] == t.matrix[0], "one transform for all textures");
+  SoX3DMultiTextureTransform * transforms = new SoX3DMultiTextureTransform;
+  transforms->textureTransform.set1Value(0, transform);
+  transforms->textureTransform.set1Value(1, new SoX3DTextureTransform);
+  appearance->textureTransform = transforms;
+  t = getTextures(shape);
+  check(t.matrix[0][3][0] == 3 && t.matrix[1] == SbMatrix::identity() &&
+        t.matrix[2] == SbMatrix::identity(), "MultiTextureTransform");
+  SoGetMatrixAction matrix(SbViewportRegion(100, 100));
+  SoSearchAction search;
+  search.setNode(shape->geometry.getValue());
+  search.apply(shape);
+  matrix.apply(search.getPath());
+  check(matrix.getTextureMatrix()[3][0] == 3, "get the texture matrix");
+
+  search.setNode(multi->texture[1]);
+  search.apply(shape);
+  SoPath * path = search.getPath();
+  check(path && path->containsNode(multi) && path->containsNode(multi->texture[1]), "search for a texture");
+  path->ref();
+  multi->texture.set1Value(0, makePixels(1, 1, 1, { 1 }));
+  check(path->containsNode(multi->texture[1]), "path after another texture has changed");
+  multi->texture.deleteValues(1, 1);
+  check(!path->containsNode(multi->texture[1]), "path after the texture is removed");
+  path->unref();
+  copy = shape->copy();
+  copy->ref();
+  t = getTextures(copy);
+  check(t.enabled[0] && !t.enabled[1] && t.size[0] == SbVec2s(1, 1), "copy a MultiTexture");
+  copy->unref();
+  shape->unref();
+}
+
+void testTexCoords()
+{
+  SoSeparator * root = new SoSeparator;
+  root->ref();
+  // These are not for the X3D shape.
+  SoTextureCoordinate2 * outer = new SoTextureCoordinate2;
+  outer->point.setValue(9, 9);
+  root->addChild(outer);
+  SoRotation * rotation = new SoRotation;
+  root->addChild(rotation);
+  SoX3DShape * shape = new SoX3DShape;
+  root->addChild(shape);
+  SoX3DAppearance * appearance = new SoX3DAppearance;
+  shape->appearance = appearance;
+  appearance->texture = makePixels(1, 1, 1, { 255 });
+  static const float coords[][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+  SoX3DTriangleSet * set = new SoX3DTriangleSet;
+  set->coord = makeCoords(coords, 3);
+  shape->geometry = set;
+  check(getTriangles(root).texcoords[1] == SbVec4f(1, 0, 0, 1), "default ones, not those outside the shape");
+
+  SoX3DTextureCoordinateGenerator * generator = new SoX3DTextureCoordinateGenerator;
+  set->texCoord = generator;
+  const struct { const char * mode; SbVec4f expected; } modes[] = {
+    { "SPHERE", SbVec4f(0.5f, 0.5f, 0, 1) },
+    { "SPHERE-LOCAL", SbVec4f(0.5f, 0.5f, 0, 1) },
+    { "CAMERASPACENORMAL", SbVec4f(0, 0, 1, 1) },
+    { "COORD", SbVec4f(1, 0, 0, 1) },
+    { "COORD-EYE", SbVec4f(1, 0, 0, 1) },
+    { "CAMERASPACEPOSITION", SbVec4f(1, 0, 0, 1) },
+    { "CAMERASPACEREFLECTIONVECTOR", SbVec4f(1, 0, 0, 1) },
+    { "SPHERE-REFLECT", SbVec4f(1, 0, 0, 1) }
+  };
+  for (const auto & m : modes) {
+    generator->mode = m.mode;
+    check(getTriangles(root).texcoords[1].equals(m.expected, 1e-4f), std::string("mode ") + m.mode);
+  }
+  // Eye space modes follow the shape, and the others do not. A quarter of a
+  // turn around y takes the normal from z to x.
+  rotation->rotation.setValue(SbVec3f(0, 1, 0), float(M_PI) / 2);
+  generator->mode = "SPHERE";
+  check(getTriangles(root).texcoords[1].equals(SbVec4f(1, 0.5f, 0, 1), 1e-4f), "SPHERE when rotated");
+  generator->mode = "COORD-EYE";
+  check(getTriangles(root).texcoords[1].equals(SbVec4f(0, 0, -1, 1), 1e-4f), "COORD-EYE when rotated");
+  generator->mode = "SPHERE-LOCAL";
+  check(getTriangles(root).texcoords[1].equals(SbVec4f(0.5f, 0.5f, 0, 1), 1e-4f), "SPHERE-LOCAL when rotated");
+
+  // From an eye above the point, straight down: reflected back up, and not
+  // changed by refraction.
+  generator->mode = "SPHERE-REFLECT-LOCAL";
+  const float parameters[] = { 0, 1, 0, 5 };
+  generator->parameter.setValues(0, 4, parameters);
+  check(getTriangles(root).texcoords[1].equals(SbVec4f(0, 0, 1, 1), 1e-4f), "SPHERE-REFLECT-LOCAL");
+  generator->parameter.set1Value(0, 1.5f);
+  check(getTriangles(root).texcoords[1].equals(SbVec4f(0, 0, -1, 1), 1e-4f), "refraction");
+  // Snell's law, at 45 degrees.
+  generator->parameter.set1Value(1, -4);
+  const SbVec4f refracted = getTriangles(root).texcoords[1];
+  check(std::fabs(refracted[0] - std::sqrt(0.5f) / 1.5f) < 1e-4f && refracted[2] < 0, "angle of refraction");
+
+  generator->mode = "NOISE";
+  const float noise[] = { 3.3f, 1, 1, 0.4f, 0.3f, 0.2f };
+  generator->parameter.setValues(0, 6, noise);
+  const Triangles a = getTriangles(root);
+  generator->parameter.set1Value(3, 0.401f);
+  const Triangles b = getTriangles(root);
+  check(a.texcoords[0] != a.texcoords[1] && std::fabs(a.texcoords[0][0]) <= 1, "noise varies");
+  check(a.texcoords[0] != b.texcoords[0] && a.texcoords[0].equals(b.texcoords[0], 0.01f), "noise is smooth");
+
+  // The first of several.
+  SoX3DMultiTextureCoordinate * multi = new SoX3DMultiTextureCoordinate;
+  SoX3DTextureCoordinate * first = new SoX3DTextureCoordinate;
+  const float points[][2] = { { 1, 2 }, { 3, 4 }, { 5, 6 } };
+  first->point.setValues(0, 3, points);
+  multi->texCoord.set1Value(0, first);
+  multi->texCoord.set1Value(1, generator);
+  set->texCoord = multi;
+  check(getTriangles(root).texcoords[1] == SbVec4f(3, 4, 0, 1), "MultiTextureCoordinate");
+  // Too few in the second one. The indices are the same, so this must not
+  // read outside of it.
+  SoX3DTextureCoordinate * second = new SoX3DTextureCoordinate;
+  second->point.setValue(7, 8);
+  multi->texCoord.set1Value(1, second);
+  check(getTriangles(root).texcoords[0] == SbVec4f(1, 2, 0, 1), "too few texture coordinates");
+  multi->texCoord.set1Value(1, multi);
+  check(getTriangles(root).points.size() == 3, "nested MultiTextureCoordinate");
+  multi->texCoord.setNum(0);
+  check(getTriangles(root).texcoords[1] == SbVec4f(1, 0, 0, 1), "empty MultiTextureCoordinate");
+  root->unref();
+}
+
+void testRenderTextures()
+{
+  SoSeparator * root = new SoSeparator;
+  root->ref();
+  SoOrthographicCamera * camera = new SoOrthographicCamera;
+  camera->position.setValue(0, 0, 10);
+  camera->nearDistance = 1;
+  camera->farDistance = 20;
+  camera->height = 2;
+  root->addChild(camera);
+  root->addChild(new SoDirectionalLight);
+  SoX3DShape * shape = new SoX3DShape;
+  root->addChild(shape);
+  SoX3DAppearance * appearance = new SoX3DAppearance;
+  shape->appearance = appearance;
+  SoX3DMaterial * material = new SoX3DMaterial;
+  material->ref();
+  material->ambientIntensity = 0;
+  material->diffuseColor.setValue(1, 0.6f, 0);
+  appearance->material = material;
+  static const float coords[][3] = { { -1, -1, 0 }, { 1, -1, 0 }, { 1, 1, 0 }, { -1, 1, 0 } };
+  static const int32_t indices[] = { 0, 1, 2, 3, -1 };
+  SoX3DIndexedFaceSet * set = new SoX3DIndexedFaceSet;
+  set->coord = makeCoords(coords, 4);
+  set->coordIndex.setValues(0, 5, indices);
+  shape->geometry = set;
+
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  renderer.setComponents(SoOffscreenRenderer::RGB);
+  renderer.getGLRenderAction()->setTransparencyType(SoGLRenderAction::BLEND);
+  if (!renderer.render(root)) {
+    material->unref();
+    root->unref();
+    throw Skip();
+  }
+  const auto expect = [&](float r, float g, float b, const std::string & what) {
+    for (int frame = 0; frame < 3; frame++) { // also from the render caches
+      check(renderer.render(root), "render");
+      const SbVec3f color = pixel(renderer, 30, 60);
+      check((color - SbVec3f(r, g, b)).length() < 0.02f,
+            what + ": " + std::to_string(color[0]) + " " + std::to_string(color[1]) + " " +
+            std::to_string(color[2]));
+    }
+  };
+  // The tables in ISO/IEC 19775-1, 17.2.2.
+  SoNode * gray = makePixels(1, 1, 1, { 128 });
+  SoNode * grayalpha = makePixels(1, 1, 2, { 255, 128 });
+  SoNode * rgb = makePixels(1, 1, 3, { 0, 128, 255 });
+  SoNode * rgba = makePixels(1, 1, 4, { 0, 255, 255, 128 });
+  SoNode * const all[] = { gray, grayalpha, rgb, rgba };
+  for (SoNode * node : all) node->ref();
+  expect(1, 0.6f, 0, "no texture");
+  appearance->texture = gray;
+  expect(0.5f, 0.3f, 0, "intensity");
+  appearance->texture = grayalpha;
+  expect(0.5f, 0.3f, 0, "intensity and alpha");
+  appearance->texture = rgb;
+  expect(0, 0.5f, 1, "RGB replaces the diffuse color");
+  appearance->texture = rgba;
+  expect(0, 0.5f, 0.5f, "RGBA");
+  material->transparency = 0.5f;
+  expect(0, 0.5f, 0.5f, "RGBA replaces the transparency");
+  appearance->texture = rgb;
+  expect(0, 0.25f, 0.5f, "RGB with transparency");
+  material->transparency = 0;
+  SoX3DColor * colors = new SoX3DColor;
+  colors->ref();
+  colors->color.setValue(1, 0, 0);
+  set->color = colors;
+  set->colorPerVertex = FALSE;
+  expect(0, 0.5f, 1, "RGB replaces the color node");
+  appearance->texture = gray;
+  expect(0.5f, 0, 0, "intensity with a color node");
+  appearance->material = NULL;
+  expect(0.5f, 0, 0, "unlit intensity with a color node");
+  appearance->texture = rgb;
+  expect(0, 0.5f, 1, "unlit RGB with a color node");
+  set->color = NULL;
+  expect(0, 0.5f, 1, "unlit RGB");
+  appearance->texture = gray;
+  expect(0.5f, 0.5f, 0.5f, "unlit intensity");
+
+  // Position of the pixels, without filtering.
+  SoX3DPixelTexture * four = makePixels(2, 2, 3, { 255, 0, 0,  0, 255, 0,  0, 0, 255,  255, 255, 255 });
+  four->ref();
+  four->textureProperties = new SoX3DTextureProperties;
+  appearance->texture = four;
+  check(renderer.render(root) && near(pixel(renderer, 45, 45), SbVec3f(1, 0, 0)) &&
+        near(pixel(renderer, 55, 45), SbVec3f(0, 1, 0)) && near(pixel(renderer, 45, 55), SbVec3f(0, 0, 1)) &&
+        near(pixel(renderer, 55, 55), SbVec3f(1, 1, 1)), "pixel positions and nearest filter");
+  SoX3DTextureTransform * transform = new SoX3DTextureTransform;
+  transform->translation.setValue(0.5f, 0);
+  appearance->textureTransform = transform;
+  check(renderer.render(root) && near(pixel(renderer, 45, 45), SbVec3f(0, 1, 0)), "TextureTransform");
+  appearance->textureTransform = NULL;
+  four->textureProperties = NULL;
+  check(renderer.render(root) && !near(pixel(renderer, 45, 45), SbVec3f(1, 0, 0)), "linear filter");
+  SoX3DTextureCoordinateGenerator * generator = new SoX3DTextureCoordinateGenerator;
+  set->texCoord = generator;
+  generator->mode = "COORD"; // the center is a corner of the texture
+  four->textureProperties = new SoX3DTextureProperties;
+  check(renderer.render(root) && near(pixel(renderer, 55, 55), SbVec3f(1, 0, 0)) &&
+        near(pixel(renderer, 45, 55), SbVec3f(0, 1, 0)), "generated texture coordinates");
+  // Moves the camera, which must also change what is in the caches.
+  generator->mode = "COORD-EYE";
+  for (int i = 0; i < 3; i++) check(renderer.render(root) && near(pixel(renderer, 55, 55), SbVec3f(1, 0, 0)), "eye space");
+  camera->position.setValue(-0.5f, 0, 10);
+  check(renderer.render(root) && near(pixel(renderer, 55, 55), SbVec3f(1, 0, 0)), "eye space when the camera moves");
+  camera->position.setValue(0, 0, 10);
+  set->texCoord = NULL;
+
+  // a is the texture and b the color of the material.
+  appearance->material = material;
+  material->diffuseColor.setValue(1, 0.6f, 0.2f);
+  SoX3DMultiTexture * multi = new SoX3DMultiTexture;
+  SoNode * a = makePixels(1, 1, 3, { 51, 102, 204 }); // 0.2 0.4 0.8
+  multi->texture.setValue(a);
+  multi->color.setValue(0.5f, 0.5f, 1);
+  multi->alpha = 0.25f;
+  appearance->texture = multi;
+  const struct { const char * mode, * source, * function; float r, g, b; } modes[] = {
+    { "MODULATE", "", "", 0.2f, 0.24f, 0.16f },
+    { "MODULATE2X", "", "", 0.4f, 0.48f, 0.32f },
+    { "MODULATE4X", "", "", 0.8f, 0.96f, 0.64f },
+    { "REPLACE", "", "", 0.2f, 0.4f, 0.8f },
+    { "SELECTARG1", "", "", 0.2f, 0.4f, 0.8f },
+    { "SELECTARG2", "", "", 1, 0.6f, 0.2f },
+    { "ADD", "", "", 1, 1, 1 },
+    { "ADDSIGNED", "", "", 0.7f, 0.5f, 0.5f },
+    { "ADDSIGNED2X", "", "", 1, 1, 1 },
+    { "SUBTRACT", "", "", 0, 0, 0.6f },
+    { "ADDSMOOTH", "", "", 1, 0.76f, 0.84f },
+    { "BLENDDIFFUSEALPHA", "", "", 0.2f, 0.4f, 0.8f },
+    { "BLENDTEXTUREALPHA", "", "", 0.2f, 0.4f, 0.8f },
+    { "BLENDFACTORALPHA", "", "", 0.8f, 0.55f, 0.35f },
+    { "BLENDCURRENTALPHA", "", "", 0.2f, 0.4f, 0.8f },
+    { "OFF", "", "", 1, 0.6f, 0.2f },
+    { "MODULATE, REPLACE", "", "", 0.2f, 0.24f, 0.16f },
+    { "MODULATE", "DIFFUSE", "", 0.2f, 0.24f, 0.16f },
+    { "MODULATE", "FACTOR", "", 0.1f, 0.2f, 0.8f },
+    { "SELECTARG2", "", "COMPLEMENT", 0, 0.4f, 0.8f },
+    { "MODULATE", "FACTOR", "ALPHAREPLICATE", 0.05f, 0.1f, 0.2f }
+  };
+  for (const auto & m : modes) {
+    multi->mode = m.mode;
+    multi->source = m.source;
+    multi->function = m.function;
+    expect(m.r, m.g, m.b, std::string(m.mode) + " " + m.source + " " + m.function);
+  }
+  // DOTPRODUCT3 of two vectors along z.
+  material->diffuseColor.setValue(0.5f, 0.5f, 1);
+  multi->texture.setValue(makePixels(1, 1, 3, { 128, 128, 255 }));
+  multi->mode = "DOTPRODUCT3";
+  multi->source.setNum(0);
+  multi->function.setNum(0);
+  expect(1, 1, 1, "DOTPRODUCT3");
+
+  // Two textures. A color node is not ignored here.
+  multi->mode.setNum(0);
+  multi->texture.set1Value(0, rgb);
+  multi->texture.set1Value(1, gray);
+  material->diffuseColor.setValue(1, 1, 1);
+  expect(0, 0.25f, 0.5f, "two textures");
+  set->color = colors;
+  colors->color.setValue(1, 1, 0);
+  expect(0, 0.25f, 0, "two textures and a color node");
+  set->color = NULL;
+  // Each with its own coordinates.
+  multi->texture.set1Value(0, makePixels(1, 1, 3, { 255, 255, 255 }));
+  multi->texture.set1Value(1, four);
+  SoX3DMultiTextureCoordinate * texcoords = new SoX3DMultiTextureCoordinate;
+  SoX3DTextureCoordinate * same = new SoX3DTextureCoordinate;
+  same->point.setNum(4);
+  for (int i = 0; i < 4; i++) same->point.set1Value(i, SbVec2f(0.75f, 0.25f));
+  texcoords->texCoord.set1Value(0, new SoX3DTextureCoordinateGenerator);
+  texcoords->texCoord.set1Value(1, same);
+  set->texCoord = texcoords;
+  expect(0, 1, 0, "texture coordinates for the second texture");
+  // The same texture nodes combined in another way.
+  SoX3DShape * other = new SoX3DShape;
+  SoX3DAppearance * otherappearance = new SoX3DAppearance;
+  SoX3DMultiTexture * othermulti = new SoX3DMultiTexture;
+  othermulti->texture = multi->texture;
+  othermulti->mode.set1Value(0, "MODULATE");
+  othermulti->mode.set1Value(1, "SELECTARG2");
+  otherappearance->texture = othermulti;
+  otherappearance->material = material;
+  other->appearance = otherappearance;
+  other->geometry = set;
+  root->addChild(other);
+  SoX3DTransform * front = new SoX3DTransform;
+  front->translation.setValue(1, 0, 1); // the right half
+  front->addChild(other);
+  root->replaceChild(other, front);
+  for (int frame = 0; frame < 3; frame++) {
+    check(renderer.render(root) && near(pixel(renderer, 30, 60), SbVec3f(0, 1, 0)) &&
+          near(pixel(renderer, 80, 60), SbVec3f(1, 1, 1)), "textures shared by two shapes");
+  }
+  for (SoNode * node : all) node->unref();
+  colors->unref();
+  four->unref();
+  material->unref();
+  root->unref();
+}
+
+// *************************************************************************
+// Lights, bindable nodes and time
+
+int maxlights;
+SoCallbackAction::Response countLights(void *, SoCallbackAction * action, const SoNode *)
+{
+  maxlights = SoLightElement::getLights(action->getState()).getLength();
+  return SoCallbackAction::CONTINUE;
+}
+
+int getNumLights(SoNode * root, SoNode * shape)
+{
+  maxlights = -1;
+  SoCallbackAction action;
+  action.addPreCallback(shape->getTypeId(), countLights, NULL);
+  action.apply(root);
+  return maxlights;
+}
+
+void testLights()
+{
+  // A light after the shape, in a group with another group.
+  SoX3DGroup * root = new SoX3DGroup;
+  root->ref();
+  SoX3DTransform * transform = new SoX3DTransform;
+  root->addChild(transform);
+  SoX3DShape * shape = new SoX3DShape;
+  transform->addChild(shape);
+  SoX3DMaterial * material = new SoX3DMaterial;
+  material->ambientIntensity = 0.5f;
+  SoX3DAppearance * appearance = new SoX3DAppearance;
+  appearance->material = material;
+  material->diffuseColor.setValue(1, 1, 1);
+  shape->appearance = appearance;
+  SoX3DBox * box = new SoX3DBox;
+  shape->geometry = box;
+  SoX3DDirectionalLight * light = new SoX3DDirectionalLight;
+  light->ref();
+  transform->addChild(light);
+  check(getNumLights(root, box) == 1, "light after the shape, once");
+  transform->removeChild(light);
+  SoX3DGroup * other = new SoX3DGroup;
+  other->addChild(light);
+  root->addChild(other);
+  check(getNumLights(root, box) == 0, "light in another group");
+  root->addChild(light);
+  check(getNumLights(root, box) == 1, "light in a parent group");
+  transform->addChild(light);
+  check(getNumLights(root, box) == 1, "the same light twice");
+  transform->translation.setValue(1, 0, 0);
+  check(getNumLights(root, box) == 2, "the same light in two coordinate systems");
+  light->on = FALSE;
+  check(getNumLights(root, box) == 0, "light which is off");
+  light->on = TRUE;
+  transform->removeChild(light);
+  transform->translation.setValue(0, 0, 0);
+
+  SoSeparator * scene = new SoSeparator;
+  scene->ref();
+  SoOrthographicCamera * camera = new SoOrthographicCamera;
+  camera->position.setValue(0, 0, 10);
+  camera->nearDistance = 1;
+  camera->farDistance = 20;
+  camera->height = 1;
+  scene->addChild(camera);
+  SoEnvironment * environment = new SoEnvironment;
+  environment->ambientIntensity = 0; // the default is not zero
+  scene->addChild(environment);
+  scene->addChild(root);
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  renderer.setComponents(SoOffscreenRenderer::RGB);
+  const auto expect = [&](float r, float g, float b, const std::string & what) {
+    for (int frame = 0; frame < 3; frame++) {
+      check(renderer.render(scene), "render");
+      const SbVec3f color = pixel(renderer, 50, 50);
+      check((color - SbVec3f(r, g, b)).length() < 0.02f, what + ": " + std::to_string(color[0]) +
+            " " + std::to_string(color[1]) + " " + std::to_string(color[2]));
+    }
+  };
+  if (!renderer.render(scene)) {
+    light->unref();
+    scene->unref();
+    root->unref();
+    throw Skip();
+  }
+  expect(1, 1, 1, "light from the front");
+  light->color.setValue(1, 0.5f, 0);
+  light->intensity = 0.5f;
+  expect(0.5f, 0.25f, 0, "color and intensity");
+  light->ambientIntensity = 0.4f;
+  expect(0.7f, 0.35f, 0, "ambient intensity");
+  light->direction.setValue(0, 0, 1);
+  expect(0.2f, 0.1f, 0, "light from behind");
+  transform->rotation.setValue(SbVec3f(0, 1, 0), float(M_PI));
+  root->removeChild(light);
+  transform->addChild(light);
+  expect(0.7f, 0.35f, 0, "the light is in the coordinate system of the group");
+  light->unref();
+  scene->unref();
+  root->unref();
+}
+
+struct Events {
+  std::string text;
+};
+template <class Field> std::string eventText(const Field & field);
+template <> std::string eventText(const SoSFBool & field) { return field.getValue() ? "TRUE" : "FALSE"; }
+template <> std::string eventText(const SoSFFloat & field)
+{
+  char buffer[32];
+  snprintf(buffer, sizeof(buffer), "%g", double(field.getValue()));
+  return buffer;
+}
+template <> std::string eventText(const SoSFTime & field)
+{
+  char buffer[32];
+  snprintf(buffer, sizeof(buffer), "%.10g", field.getValue().getValue());
+  return buffer;
+}
+
+// Records the events of a field.
+template <class Field> class Recorder {
+public:
+  Recorder(Events & destination, Field & source, const char * label)
+    : events(destination), field(source), name(label), sensor(changed, this)
+  {
+    this->sensor.setPriority(0);
+    this->sensor.attach(&source);
+  }
+private:
+  static void changed(void * closure, SoSensor *) {
+    Recorder * r = static_cast<Recorder *>(closure);
+    r->events.text += (r->events.text.empty() ? "" : " ") + r->name + "=" + eventText(r->field);
+  }
+  Events & events;
+  Field & field;
+  std::string name;
+  SoFieldSensor sensor;
+};
+
+void testBindable()
+{
+  SoX3DViewpoint * viewpoint = new SoX3DViewpoint;
+  viewpoint->ref();
+  Events events;
+  Recorder<SoSFBool> bound(events, viewpoint->isBound, "isBound");
+  viewpoint->set_bind = TRUE;
+  viewpoint->set_bind = TRUE;
+  check(events.text == "isBound=TRUE" && viewpoint->bindTime.getValue().getValue() > 0, "bind");
+  SoX3DViewpoint * copy = static_cast<SoX3DViewpoint *>(viewpoint->copy());
+  copy->ref();
+  check(!copy->isBound.getValue(), "a copy is not bound");
+  copy->unref();
+  viewpoint->set_bind = FALSE;
+  check(events.text == "isBound=TRUE isBound=FALSE", "unbind");
+
+  viewpoint->position.setValue(1, 0, 5);
+  viewpoint->centerOfRotation.setValue(1, 0, -5);
+  viewpoint->orientation.setValue(SbVec3f(0, 1, 0), 0.5f);
+  viewpoint->fieldOfView = 1;
+  SbMatrix matrix;
+  matrix.setTransform(SbVec3f(10, 0, 0), SbRotation(SbVec3f(0, 1, 0), 0.25f), SbVec3f(2, 2, 2));
+  SoPerspectiveCamera * camera = new SoPerspectiveCamera;
+  camera->ref();
+  viewpoint->setupCamera(camera, matrix);
+  SbVec3f expected;
+  matrix.multVecMatrix(SbVec3f(1, 0, 5), expected);
+  check(near(camera->position.getValue(), expected), "camera position");
+  check(camera->orientation.getValue().equals(SbRotation(SbVec3f(0, 1, 0), 0.75f), 1e-5f), "camera orientation");
+  check(camera->heightAngle.getValue() == 1 && std::fabs(camera->focalDistance.getValue() - 20) < 1e-3f,
+        "camera angle and focal distance");
+  camera->unref();
+  viewpoint->unref();
+}
+
+void setTime(double now)
+{
+  static_cast<SoSFTime *>(SoDB::getGlobalField("realTime"))->setValue(SbTime(now));
+}
+
+void testTime()
+{
+  SoDB::setRealTimeInterval(SbTime::zero()); // the test sets the time
+  setTime(1000);
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  SoX3DTimeSensor * sensor = new SoX3DTimeSensor;
+  sensor->ref();
+  Recorder<SoSFBool> r1(events, sensor->isActive, "active");
+  Recorder<SoSFBool> r2(events, sensor->isPaused, "paused");
+  Recorder<SoSFTime> r3(events, sensor->cycleTime, "cycle");
+  Recorder<SoSFFloat> r4(events, sensor->fraction_changed, "fraction");
+  Recorder<SoSFTime> r5(events, sensor->time, "time");
+  setTime(1001);
+  expect("", "nothing by default");
+
+  // One cycle.
+  sensor->cycleInterval = SbTime(4.0);
+  sensor->startTime = SbTime(1002.0);
+  setTime(1001.5);
+  expect("", "before it starts");
+  setTime(1003);
+  expect("active=TRUE cycle=1002 fraction=0.25 time=1003", "start");
+  setTime(1004);
+  expect("fraction=0.5 time=1004", "running");
+  check(sensor->elapsedTime.getValue().getValue() == 2.0, "elapsed time");
+  setTime(1007);
+  expect("fraction=1 time=1006 active=FALSE", "end of the cycle");
+  setTime(1008);
+  expect("", "after the end");
+  // A cycle which is shorter than the time between updates.
+  sensor->cycleInterval = SbTime(0.25);
+  sensor->startTime = SbTime(1008.5);
+  setTime(1009);
+  expect("active=TRUE cycle=1008.5 fraction=1 time=1008.75", "short cycle");
+  setTime(1009.5);
+  expect("active=FALSE", "end of a short cycle");
+
+  // A loop with a stop time.
+  sensor->cycleInterval = SbTime(2.0);
+  sensor->loop = TRUE;
+  sensor->stopTime = SbTime(1015.0);
+  sensor->startTime = SbTime(1010.0);
+  setTime(1010);
+  expect("active=TRUE cycle=1010 fraction=0 time=1010", "start of a loop");
+  setTime(1012);
+  expect("cycle=1012 fraction=1 time=1012", "the end of a cycle has fraction 1");
+  setTime(1013);
+  expect("fraction=0.5 time=1013", "second cycle");
+  setTime(1014.5);
+  expect("cycle=1014 fraction=0.25 time=1014.5", "third cycle");
+  setTime(1016);
+  expect("fraction=0.5 time=1015 active=FALSE", "stop time");
+  setTime(1017);
+  expect("", "after the stop time");
+
+  // What is ignored while active.
+  sensor->startTime = SbTime(1018.0);
+  setTime(1018);
+  events.text.clear();
+  sensor->startTime = SbTime(1019.0);
+  sensor->cycleInterval = SbTime(5.0);
+  check(sensor->startTime.getValue().getValue() == 1018 && sensor->cycleInterval.getValue().getValue() == 2,
+        "fields which can not be changed");
+  sensor->stopTime = SbTime(1000.0);
+  setTime(1018.5);
+  expect("fraction=0.25 time=1018.5", "stop time before the start time");
+  sensor->loop = FALSE;
+  setTime(1019);
+  expect("fraction=0.5 time=1019", "loop turned off");
+  setTime(1021);
+  expect("fraction=1 time=1020 active=FALSE", "stops at the end of the cycle");
+
+  // Restart as the standard describes.
+  sensor->loop = TRUE;
+  sensor->startTime = SbTime(1022.0);
+  setTime(1023);
+  events.text.clear();
+  sensor->stopTime = SbTime(1023.0);
+  expect("active=FALSE", "stop now");
+  sensor->startTime = SbTime(1023.5);
+  setTime(1024);
+  expect("active=TRUE cycle=1023.5 fraction=0.25 time=1024", "restart");
+
+  // Pause for 10 seconds.
+  sensor->pauseTime = SbTime(1024.5);
+  setTime(1025);
+  expect("fraction=0.5 time=1024.5 paused=TRUE", "pause");
+  setTime(1030);
+  expect("", "paused");
+  sensor->resumeTime = SbTime(1034.5);
+  setTime(1034);
+  expect("", "still paused");
+  setTime(1035);
+  expect("paused=FALSE fraction=0.75 time=1035", "resume");
+  check(std::fabs(sensor->elapsedTime.getValue().getValue() - 1.5) < 1e-6, "elapsed time without the pause");
+  setTime(1036);
+  expect("cycle=1035.5 fraction=0.25 time=1036", "cycle after a pause");
+  sensor->enabled = FALSE;
+  expect("active=FALSE", "disable");
+  setTime(1037);
+  expect("", "disabled");
+  sensor->pauseTime = SbTime(0.0);
+  sensor->resumeTime = SbTime(0.0);
+  sensor->enabled = TRUE;
+  setTime(1038);
+  check(sensor->isActive.getValue(), "enabled again");
+  SoX3DTimeSensor * copy = static_cast<SoX3DTimeSensor *>(sensor->copy());
+  copy->ref();
+  check(!copy->isActive.getValue(), "copy is not active yet");
+  setTime(1039);
+  check(copy->isActive.getValue(), "copy is active");
+  copy->unref();
+
+  // Would have ended before it was made.
+  SoX3DTimeSensor * old = new SoX3DTimeSensor;
+  old->ref();
+  old->startTime = SbTime(900.0);
+  setTime(1040);
+  check(!old->isActive.getValue(), "ended before the scene was read");
+  old->cycleInterval = SbTime(0.0);
+  old->loop = TRUE;
+  setTime(1041);
+  check(!old->isActive.getValue(), "cycle without a length");
+  old->unref();
+
+  // Drives an interpolator.
+  SoX3DScalarInterpolator * interpolator = new SoX3DScalarInterpolator;
+  interpolator->ref();
+  const float keys[] = { 0, 1 }, values[] = { 10, 20 };
+  interpolator->key.setValues(0, 2, keys);
+  interpolator->keyValue.setValues(0, 2, values);
+  interpolator->set_fraction.connectFrom(&sensor->fraction_changed);
+  sensor->stopTime = SbTime(1042.0);
+  setTime(1042);
+  sensor->cycleInterval = SbTime(10.0);
+  sensor->startTime = SbTime(1043.0);
+  setTime(1046);
+  check(std::fabs(interpolator->value_changed.getValue() - 13) < 1e-4f, "route to an interpolator");
+  interpolator->unref();
+  sensor->unref();
+  setTime(1050); // must not use the destroyed nodes
+}
+
+// The lower left pixel tells which side it is, and the others are green.
+SbBool readSideImage(const SbString & filename, SbImage * image, void *)
+{
+  const char * names[] = { "front", "back", "left", "right", "top", "bottom" };
+  for (int i = 0; i < 6; i++) {
+    if (!strstr(filename.getString(), (std::string("x3dside") + names[i] + ".x3dtest").c_str())) continue;
+    unsigned char bytes[12] = { 255, 0, static_cast<unsigned char>((i + 1) * 40),
+                                0, 255, 0, 0, 255, 0, 0, 255, 0 };
+    image->setValue(SbVec2s(2, 2), 3, bytes);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+void testBackground()
+{
+  SoSeparator * root = new SoSeparator;
+  root->ref();
+  SoPerspectiveCamera * camera = new SoPerspectiveCamera;
+  camera->position.setValue(3, 4, 5); // it follows the camera
+  camera->nearDistance = 5; // and is not clipped
+  camera->farDistance = 6;
+  camera->heightAngle = float(M_PI) / 2;
+  root->addChild(camera);
+  SoRotation * rotation = new SoRotation;
+  root->addChild(rotation);
+  SoX3DBackground * background = new SoX3DBackground;
+  root->addChild(background);
+  const SbColor red(1, 0, 0), green(0, 1, 0), blue(0, 0, 1), white(1, 1, 1);
+  const SbColor sky[] = { red, red, green };
+  const float skyangles[] = { 1.5f, 1.5f };
+  background->skyColor.setValues(0, 3, sky);
+  background->skyAngle.setValues(0, 2, skyangles);
+
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  renderer.setComponents(SoOffscreenRenderer::RGB);
+  if (!renderer.render(root)) {
+    root->unref();
+    throw Skip();
+  }
+  check(near(pixel(renderer, 50, 90), red) && near(pixel(renderer, 50, 10), green), "sky");
+  const SbColor ground[] = { blue, blue };
+  background->groundColor.setValues(0, 2, ground);
+  background->groundAngle = 1.0f;
+  // The bottom edge of the image is 45 degrees down.
+  check(renderer.render(root) && near(pixel(renderer, 50, 2), blue) &&
+        near(pixel(renderer, 50, 40), green), "ground to an angle");
+  background->groundAngle = float(M_PI) / 2;
+  check(renderer.render(root) && near(pixel(renderer, 50, 40), blue) &&
+        near(pixel(renderer, 50, 60), red), "ground to the horizon");
+  rotation->rotation.setValue(SbVec3f(0, 0, 1), float(M_PI));
+  check(renderer.render(root) && near(pixel(renderer, 50, 60), blue), "rotated by the parents");
+  rotation->rotation.setValue(SbRotation::identity());
+  background->transparency = 0.5f;
+  check(renderer.render(root) && std::fabs(pixel(renderer, 50, 60)[0] - 0.5f) < 0.02f, "transparency");
+  background->transparency = 0;
+
+  // Interpolated between straight up and the horizon. The middle of the image
+  // to the top edge is 45 degrees.
+  background->groundColor.setNum(0);
+  background->groundAngle.setNum(0);
+  background->skyColor.set1Value(1, green);
+  background->skyAngle.setNum(1);
+  background->skyAngle.set1Value(0, float(M_PI) / 2);
+  check(renderer.render(root) && std::fabs(pixel(renderer, 50, 99)[0] - 0.5f) < 0.03f &&
+        std::fabs(pixel(renderer, 50, 51)[1] - 1.0f) < 0.03f, "interpolated colors");
+
+  // In front of the background, and before it in the scene.
+  SoSeparator * object = new SoSeparator;
+  SoTranslation * translation = new SoTranslation;
+  translation->translation.setValue(3, 4, -1.5f);
+  object->addChild(translation);
+  SoX3DShape * shape = new SoX3DShape;
+  shape->geometry = new SoX3DBox;
+  object->addChild(shape);
+  root->insertChild(object, 1);
+  for (int frame = 0; frame < 3; frame++) {
+    check(renderer.render(root) && near(pixel(renderer, 50, 50), white) &&
+          near(pixel(renderer, 50, 40), green), "object in front of the background");
+  }
+
+  // An orthographic camera.
+  SoOrthographicCamera * orthographic = new SoOrthographicCamera;
+  root->replaceChild(camera, orthographic);
+  root->removeChild(object);
+  orthographic->nearDistance = 1;
+  orthographic->farDistance = 2;
+  check(renderer.render(root) && pixel(renderer, 50, 99)[0] > 0.1f &&
+        pixel(renderer, 50, 40)[1] == 1, "orthographic camera");
+
+  // Images. The one for each side has another color in the lower left corner.
+  SbImage::addReadImageCB(readSideImage, NULL);
+  const char * names[] = { "front", "back", "left", "right", "top", "bottom" };
+  SoMFString * urls[] = { &background->frontUrl, &background->backUrl, &background->leftUrl,
+                          &background->rightUrl, &background->topUrl, &background->bottomUrl };
+  for (int i = 0; i < 6; i++) {
+    const std::string name = std::string("x3dside") + names[i] + ".x3dtest";
+    fclose(fopen(name.c_str(), "wb"));
+    urls[i]->setValue(name.c_str());
+  }
+  SoPerspectiveCamera * wide = new SoPerspectiveCamera;
+  wide->heightAngle = 1.4f;
+  root->replaceChild(orthographic, wide);
+  const float right = float(M_PI) / 2;
+  const SbRotation views[] = {
+    SbRotation::identity(), SbRotation(SbVec3f(0, 1, 0), float(M_PI)),
+    SbRotation(SbVec3f(0, 1, 0), right), SbRotation(SbVec3f(0, 1, 0), -right),
+    SbRotation(SbVec3f(1, 0, 0), right), SbRotation(SbVec3f(1, 0, 0), -right)
+  };
+  for (int i = 0; i < 6; i++) {
+    wide->orientation = views[i];
+    check(renderer.render(root), "render");
+    const SbVec3f corner = pixel(renderer, 5, 5);
+    check(near(corner, SbVec3f(1, 0, (i + 1) * 40 / 255.0f)), std::string("image for the side ") + names[i]);
+    check(near(pixel(renderer, 95, 5), SbVec3f(0, 1, 0)) && near(pixel(renderer, 5, 95), SbVec3f(0, 1, 0)),
+          std::string("orientation of ") + names[i]);
+  }
+  SbImage::removeReadImageCB(readSideImage, NULL);
+  for (int i = 0; i < 6; i++) remove((std::string("x3dside") + names[i] + ".x3dtest").c_str());
+  root->unref();
+}
+
+// *************************************************************************
+// Readers
+
+// Collects the messages while it exists.
+class Messages {
+public:
+  Messages() {
+    SoReadError::setHandlerCallback(store, &this->errors);
+    SoDebugError::setHandlerCallback(store, &this->warnings);
+  }
+  ~Messages() {
+    SoReadError::setHandlerCallback(SoReadError::getHandlerCallback(), NULL);
+    SoDebugError::setHandlerCallback(print, NULL);
+    SoReadError::setHandlerCallback(print, NULL);
+  }
+  std::string errors, warnings;
+private:
+  static void store(const SoError * error, void * data) {
+    *static_cast<std::string *>(data) += std::string(error->getDebugString().getString()) + "\n";
+  }
+  static void print(const SoError * error, void *) {
+    std::cerr << error->getDebugString().getString() << '\n';
+  }
+};
+
+// Returns the scene with a reference, or NULL.
+SoX3DScene * readText(const std::string & text)
+{
+  SoInput in;
+  in.setBuffer(text.data(), text.length());
+  check(SoX3DDB::isX3DFile(&in), "not recognized as X3D: " + text.substr(0, 60));
+  SoX3DScene * scene = SoX3DDB::readAll(&in);
+  if (scene) scene->ref();
+  return scene;
+}
+
+const std::string classicHeader = "#X3D V3.3 utf8\nPROFILE Interchange\n";
+const std::string xmlHeader = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<X3D version='3.3' profile='Interchange'>";
+
+SoX3DScene * readClassic(const std::string & nodes) { return readText(classicHeader + nodes); }
+SoX3DScene * readXml(const std::string & nodes)
+{
+  return readText(xmlHeader + "<Scene>" + nodes + "</Scene></X3D>");
+}
+
+// Compares the X3D fields of two nodes, and the nodes in them.
+void compareNodes(SoNode * a, SoNode * b, const std::string & where, std::map<SoNode *, SoNode *> & seen)
+{
+  if (!a || !b) {
+    check(a == b, where + ": only one is NULL");
+    return;
+  }
+  check(a->getTypeId() == b->getTypeId(), where + ": different types");
+  // A node with several uses is the same node in both.
+  if (seen.count(a)) {
+    check(seen[a] == b, where + ": not the same instance");
+    return;
+  }
+  seen[a] = b;
+  check(a->getName() == b->getName(), where + ": different names");
+  if (a->isOfType(SoX3DScene::getClassTypeId())) {
+    check(static_cast<SoGroup *>(a)->getNumChildren() == static_cast<SoGroup *>(b)->getNumChildren(),
+          where + ": different number of root nodes");
+    for (int i = 0; i < static_cast<SoGroup *>(a)->getNumChildren(); i++) {
+      compareNodes(static_cast<SoGroup *>(a)->getChild(i), static_cast<SoGroup *>(b)->getChild(i),
+                   where + "/" + std::to_string(i), seen);
+    }
+    return;
+  }
+  const SoX3DTypeInfo::NodeInfo * info = SoX3DTypeInfo::find(a->getTypeId());
+  for (int i = 0; i < info->numfields; i++) {
+    SoField * fa = a->getField(info->fields[i].name), * fb = b->getField(info->fields[i].name);
+    const std::string label = where + "/" + info->name + "." + info->fields[i].name;
+    SoFieldList ca, cb;
+    check(fa->getConnections(ca) == fb->getConnections(cb), label + ": different routes");
+    for (int j = 0; j < ca.getLength(); j++) {
+      SbName na, nb;
+      ca[j]->getContainer()->getFieldName(ca[j], na);
+      cb[j]->getContainer()->getFieldName(cb[j], nb);
+      check(na == nb && ca[j]->getContainer()->getName() == cb[j]->getContainer()->getName(),
+            label + ": routes from other fields");
+    }
+    if (fa->isOfType(SoSFNode::getClassTypeId())) {
+      compareNodes(static_cast<SoSFNode *>(fa)->getValue(), static_cast<SoSFNode *>(fb)->getValue(), label, seen);
+    }
+    else if (fa->isOfType(SoMFNode::getClassTypeId())) {
+      const SoMFNode & ma = *static_cast<SoMFNode *>(fa), & mb = *static_cast<SoMFNode *>(fb);
+      check(ma.getNum() == mb.getNum(), label + ": different number of nodes");
+      for (int j = 0; j < ma.getNum(); j++) compareNodes(ma[j], mb[j], label, seen);
+    }
+    else check(fa->isSame(*fb), label + ": different values");
+  }
+}
+
+void compareScenes(SoX3DScene * a, SoX3DScene * b)
+{
+  check(a && b, "scenes are read");
+  std::map<SoNode *, SoNode *> seen;
+  compareNodes(a, b, "", seen);
+  check(!strcmp(a->getProfile().getString(), b->getProfile().getString()) &&
+        !strcmp(a->getVersion().getString(), b->getVersion().getString()), "profile and version");
+  check(a->getNumMeta() == b->getNumMeta() && a->getNumComponents() == b->getNumComponents() &&
+        a->getNumUnits() == b->getNumUnits(), "header statements");
+  for (int i = 0; i < a->getNumMeta(); i++) {
+    check(a->getMetaName(i) == b->getMetaName(i) && a->getMetaContent(i) == b->getMetaContent(i), "META");
+  }
+}
+
+std::string replaceAll(std::string text, const std::string & from, const std::string & to)
+{
+  for (size_t i = 0; (i = text.find(from, i)) != std::string::npos; i += to.length()) text.replace(i, from.length(), to);
+  return text;
+}
+
+// Sets every field of every node in both encodings.
+void testReadFields()
+{
+  // Values for the types, as in Inventor files.
+  const std::map<std::string, std::string> values = {
+    { "SFBool", "" }, { "MFBool", "[TRUE, FALSE, TRUE]" }, { "SFInt32", "17" }, { "MFInt32", "[-1, 0, 2147483647, -2147483648]" },
+    { "SFFloat", "0.3125" }, { "MFFloat", "[1e-3, -2.5E+2, .5, 3.]" },
+    { "SFDouble", "0.1" }, { "MFDouble", "[0.1, 3.141592653589793, 1e300, 123456789012345678901]" },
+    { "SFTime", "12.25" }, { "MFTime", "[1, 2.5]" },
+    { "SFString", "\"a # b, c\"" }, { "MFString", "[\"first # one\", \"say \\\"hi\\\"\", \"\"]" },
+    { "SFVec2f", "1 -2" }, { "MFVec2f", "[1 2, 3 4.5]" }, { "SFVec3f", "1 2 3" }, { "MFVec3f", "[1 2 3, 4 5 6]" },
+    { "SFVec3d", "1 2 3" }, { "MFVec3d", "[1 2 3, 4 5 6]" },
+    { "SFColor", "0.25 0.5 1" }, { "MFColor", "[0 0.5 1, 1 0 0]" }, { "SFColorRGBA", "1 0.5 0 0.25" }, { "MFColorRGBA", "[0 0.5 1 0.25, 1 0 0 1]" },
+    { "SFRotation", "0 0 1 0.5" }, { "MFRotation", "[0 0 1 0.5, 1 0 0 -2]" },
+    { "SFImage", "2 2 3 0xff0000 0x00ff00 0x0000FF 0x102030" }
+  };
+  SoTypeList types;
+  SoType::getAllDerivedFrom(SoNode::getClassTypeId(), types);
+  int tested = 0;
+  for (int i = 0; i < types.getLength(); i++) {
+    const SoX3DTypeInfo::NodeInfo * info = SoX3DTypeInfo::find(types[i]);
+    if (!info || !types[i].canCreateInstance()) continue;
+    std::string classic, xml;
+    std::vector<std::pair<std::string, std::string> > expected;
+    for (int j = 0; j < info->numfields; j++) {
+      const SoX3DTypeInfo::FieldInfo & field = info->fields[j];
+      const std::string type = field.type;
+      if (type.substr(2) == "Node" || field.access == SoX3DTypeInfo::INPUT_ONLY ||
+          field.access == SoX3DTypeInfo::OUTPUT_ONLY) continue;
+      check(values.count(type) == 1, "no test value for " + type);
+      std::string value = values.find(type)->second;
+      if (type == "SFBool") value = strcmp(field.defaultvalue, "true") == 0 ? "FALSE" : "TRUE"; // the other one
+      expected.push_back(std::make_pair(field.name, value));
+      classic += std::string("  ") + field.name + " " + value + " # comment\n";
+      if (type == "SFBool" || type == "MFBool") {
+        value = replaceAll(replaceAll(value, "TRUE", "true"), "FALSE", "false");
+      }
+      if (type == "SFString") value = value.substr(1, value.length() - 2);
+      if (type[0] == 'M') value = value.substr(1, value.length() - 2); // brackets
+      xml += std::string(" ") + field.name + "='" + value + "'";
+    }
+    // Those which are not root nodes can be in a node which is not supported.
+    const bool root = info->conformsTo("X3DChildNode");
+    Messages messages;
+    std::string classicnode = std::string("DEF N ") + info->name + " {\n" + classic + "}";
+    std::string xmlnode = std::string("<") + info->name + " DEF='N'" + xml + "/>";
+    if (!root) {
+      classicnode = "Script { inputOutput SFNode n " + classicnode + " }";
+      xmlnode = "<Script>" + replaceAll(xmlnode, " DEF", " containerField='n' DEF") + "</Script>";
+    }
+    SoX3DScene * a = readClassic(classicnode), * b = readXml(xmlnode);
+    check(a && b && messages.errors.empty(), std::string(info->name) + " is not read: " + messages.errors);
+    check(!root || messages.warnings.empty(), messages.warnings);
+    SoNode * nodes[] = { a->getNamedNode("N"), b->getNamedNode("N") };
+    check(nodes[0] && nodes[1], std::string(info->name) + " has no name");
+    for (size_t j = 0; j < expected.size(); j++) {
+      SoField * field = static_cast<SoField *>(nodes[0]->getField(expected[j].first.c_str())->getTypeId().createInstance());
+      if (field->isOfType(SoMFColorRGBA::getClassTypeId())) {
+        // Coin does not read the fourth component of these.
+        const float colors[][4] = { { 0, 0.5f, 1, 0.25f }, { 1, 0, 0, 1 } };
+        static_cast<SoMFColorRGBA *>(field)->setValues(0, 2, colors);
+      }
+      else check(field->set(expected[j].second.c_str()), "expected value of " + expected[j].first);
+      for (int k = 0; k < 2; k++) {
+        SbString text;
+        nodes[k]->getField(expected[j].first.c_str())->get(text);
+        check(field->isSame(*nodes[k]->getField(expected[j].first.c_str())), std::string(info->name) + "." +
+              expected[j].first + (k ? " in XML" : " in Classic VRML") + ": " + text.getString());
+      }
+      delete field;
+    }
+    a->unref();
+    b->unref();
+    tested++;
+  }
+  check(tested == 50, "number of node types: " + std::to_string(tested));
+}
+
+const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
+PROFILE Interchange
+COMPONENT Geometry3D:2 #/* a comment
+  with two lines */# COMPONENT Rendering:3
+UNIT angle degree 0.017453292519943295
+META "title" "Test \"scene\""
+META "creator" "Coin"
+
+DEF INFO WorldInfo { title "World" info [ "one" "two" ] }
+Background { skyColor 0.2 0.3 0.4 }
+DEF VIEW Viewpoint { position 1,2,3 orientation 0 1 0 90 fieldOfView 45 description "Front" }
+DEF T Transform {
+  translation 1 2 3
+  rotation 0 0 1 180
+  metadata MetadataSet { name "set" value [ MetadataFloat { name "f" value [ 1 2 ] } MetadataString { name "s" value "x" } ] }
+  children [
+    DEF S Shape {
+      appearance DEF A Appearance {
+        material DEF M Material { diffuseColor 1 0 0 transparency 0.5 }
+        texture MultiTexture { mode [ "MODULATE" "ADD" ] texture [
+          PixelTexture { image 1 1 3 0xff8000 textureProperties TextureProperties { anisotropicDegree 2 } }
+          ImageTexture { url [ ] repeatS FALSE } ] }
+        textureTransform TextureTransform { rotation 90 }
+      }
+      geometry IndexedFaceSet {
+        coord DEF C Coordinate { point [ 0 0 0, 1 0 0, 1 1 0, 0 1 0 ] }
+        coordIndex [ 0 1 2 3 -1 ]
+        color ColorRGBA { color [ 1 0 0 1 0 1 0 1 0 0 1 1 1 1 1 0.5 ] }
+        creaseAngle 30
+        solid FALSE
+      }
+    }
+    Group { children USE S }
+    Shape { appearance USE A geometry TriangleSet { coord USE C } }
+    DirectionalLight { direction 0 -1 0 global TRUE }
+  ]
+  ROUTE CLOCK.fraction_changed TO MOVE.set_fraction # both are defined later
+}
+DEF CLOCK TimeSensor { cycleInterval 5 loop TRUE }
+DEF MOVE PositionInterpolator { key [ 0 1 ] keyValue [ 0 0 0 10 0 0 ] }
+DEF TURN OrientationInterpolator { key 0 keyValue 0 1 0 90 }
+ROUTE MOVE.value_changed TO T.set_translation
+ROUTE T.translation_changed TO T.center
+ROUTE TURN.value_changed TO T.rotation
+)x3d";
+
+const char * const xmlScene = R"x3d(<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE X3D PUBLIC "ISO//Web3D//DTD X3D 3.3//EN" "http://www.web3d.org/specifications/x3d-3.3.dtd">
+<X3D profile='Interchange' version='3.3' xmlns:xsd='http://www.w3.org/2001/XMLSchema-instance'
+     xsd:noNamespaceSchemaLocation='http://www.web3d.org/specifications/x3d-3.3.xsd'>
+  <head>
+    <component name='Geometry3D' level='2'/>
+    <component name='Rendering' level='3'/>
+    <unit category='angle' name='degree' conversionFactor='0.017453292519943295'/>
+    <meta name='title' content='Test "scene"'/>
+    <meta name='creator' content='Coin'/>
+  </head>
+  <Scene>
+    <!-- a comment -->
+    <WorldInfo DEF='INFO' title='World' info='"one" "two"'/>
+    <Background skyColor='0.2 0.3 0.4'/>
+    <Viewpoint DEF='VIEW' position='1 2 3' orientation='0 1 0 90' fieldOfView='45' description='Front'/>
+    <Transform DEF='T' translation='1 2 3' rotation='0 0 1 180'>
+      <MetadataSet name='set'>
+        <MetadataFloat name='f' value='1 2' containerField='value'/>
+        <MetadataString name='s' value='"x"' containerField='value'/>
+      </MetadataSet>
+      <Shape DEF='S'>
+        <Appearance DEF='A'>
+          <Material DEF='M' diffuseColor='1 0 0' transparency='0.5'/>
+          <MultiTexture mode='"MODULATE" "ADD"'>
+            <PixelTexture image='1 1 3 0xff8000'><TextureProperties anisotropicDegree='2'/></PixelTexture>
+            <ImageTexture url='' repeatS='false'/>
+          </MultiTexture>
+          <TextureTransform rotation='90'/>
+        </Appearance>
+        <IndexedFaceSet coordIndex='0 1 2 3 -1' creaseAngle='30' solid='false'>
+          <Coordinate DEF='C' point='0 0 0, 1 0 0, 1 1 0, 0 1 0'/>
+          <ColorRGBA color='1 0 0 1 0 1 0 1 0 0 1 1 1 1 1 0.5'/>
+        </IndexedFaceSet>
+      </Shape>
+      <Group><Shape USE='S'/></Group>
+      <Shape>
+        <Appearance USE='A'/>
+        <TriangleSet><Coordinate USE='C'/></TriangleSet>
+      </Shape>
+      <DirectionalLight direction='0 -1 0' global='true'/>
+      <ROUTE fromNode='CLOCK' fromField='fraction_changed' toNode='MOVE' toField='set_fraction'/>
+    </Transform>
+    <TimeSensor DEF='CLOCK' cycleInterval='5' loop='true'/>
+    <PositionInterpolator DEF='MOVE' key='0 1' keyValue='0 0 0 10 0 0'/>
+    <OrientationInterpolator DEF='TURN' key='0' keyValue='0 1 0 90'/>
+    <ROUTE fromNode='MOVE' fromField='value_changed' toNode='T' toField='set_translation'/>
+    <ROUTE fromNode='T' fromField='translation_changed' toNode='T' toField='center'/>
+    <ROUTE fromNode='TURN' fromField='value_changed' toNode='T' toField='rotation'/>
+  </Scene>
+</X3D>
+)x3d";
+
+void testReadScene()
+{
+  SoX3DScene * scenes[2];
+  for (int i = 0; i < 2; i++) {
+    Messages messages;
+    scenes[i] = readText(i ? xmlScene : classicScene);
+    check(scenes[i] != NULL, messages.errors);
+    check(messages.errors.empty() && messages.warnings.empty(), messages.errors + messages.warnings);
+  }
+  compareScenes(scenes[0], scenes[1]);
+
+  SoX3DScene * scene = scenes[0];
+  check(scene->getNumMeta() == 2 && scene->getMetaContent(0) == "Test \"scene\"", "META");
+  check(scene->getProfile() == "Interchange" && scene->getVersion() == "3.3", "PROFILE");
+  check(scene->getNumComponents() == 2 && scene->getComponentName(1) == "Rendering" &&
+        scene->getComponentLevel(1) == 3, "COMPONENT");
+  check(scene->getNumUnits() == 1 && scene->getUnitName(0) == "degree", "UNIT");
+  check(scene->getNumChildren() == 7, "root nodes");
+  SoX3DTransform * transform = static_cast<SoX3DTransform *>(scene->getNamedNode("T"));
+  check(transform && transform->children.getNum() == 4 && transform->getName() == "T", "DEF");
+  check(transform->rotation.getValue().equals(SbRotation(SbVec3f(0, 0, 1), float(M_PI)), 1e-5f), "angle unit");
+  SoX3DViewpoint * viewpoint = static_cast<SoX3DViewpoint *>(scene->getNamedNode("VIEW"));
+  check(std::fabs(viewpoint->fieldOfView.getValue() - M_PI / 4) < 1e-5, "angle unit for a float");
+  check(static_cast<SoX3DGroup *>(transform->children[1])->children[0] == transform->children[0], "USE");
+  // Routes send nothing until there is an event.
+  check(near(transform->translation.getValue(), SbVec3f(1, 2, 3)) &&
+        near(transform->center.getValue(), SbVec3f(0, 0, 0)), "values before the first event");
+
+  SoDB::setRealTimeInterval(SbTime::zero());
+  SoX3DTimeSensor * sensor = static_cast<SoX3DTimeSensor *>(scene->getNamedNode("CLOCK"));
+  setTime(SbTime::getTimeOfDay().getValue() + 100);
+  check(sensor->isActive.getValue(), "the clock runs");
+  check(std::fabs(transform->translation.getValue()[0] - 10 * sensor->fraction_changed.getValue()) < 1e-4 &&
+        near(transform->center.getValue(), transform->translation.getValue()), "routes");
+
+  // A copy has everything too.
+  scene->ref();
+  SoX3DScene * copy = static_cast<SoX3DScene *>(scenes[1]->copy());
+  copy->ref();
+  check(copy->getNumMeta() == 2 && copy->getNamedNode("T") == copy->getChild(3), "copy");
+  copy->unref();
+  scene->unref();
+  scenes[0]->unref();
+  scenes[1]->unref();
+}
+
+void expectError(const std::string & text, const std::string & message)
+{
+  Messages messages;
+  SoX3DScene * scene = readText(text);
+  check(!scene, "read without error: " + text);
+  check(messages.errors.find(message) != std::string::npos,
+        "wrong error: \"" + messages.errors + "\" instead of \"" + message + "\"");
+}
+
+// The scene is read, but with a warning.
+void expectWarning(const std::string & text, const std::string & message, int numroots = 1)
+{
+  Messages messages;
+  SoX3DScene * scene = readText(text);
+  check(scene != NULL, "not read: " + text + "\n" + messages.errors);
+  const int num = scene->getNumChildren();
+  scene->unref();
+  check(message.empty() ? messages.warnings.empty() : messages.warnings.find(message) != std::string::npos,
+        "wrong warning: \"" + messages.warnings + "\" instead of \"" + message + "\"");
+  check(num == numroots, text + ": " + std::to_string(num) + " root nodes");
+}
+
+void testReadErrors()
+{
+  const std::string c = classicHeader;
+  expectError("#X3D V3.3 ascii\n", "first line");
+  expectError(c + "Group {", ":3: Expected \"}\" instead of the end of the file");
+  expectError(c + "\nGroup {\n children [ Box }", ":5: Expected");
+  expectError(c + "Group { foo 1 }", "Group has no field \"foo\"");
+  expectError(c + "Group { addChildren [ ] }", "is for events");
+  expectError(c + "Viewpoint { position 1 2 }", "Expected a number instead of \"}\"");
+  expectError(c + "Viewpoint { position 1 2 nan }", "Expected a number instead of \"nan\"");
+  expectError(c + "Viewpoint { position 1 2 1e99 }", "too large");
+  expectError(c + "Viewpoint { position 1 2 1e }", "Expected a number");
+  expectError(c + "Viewpoint { position 1 2 3x }", "Expected a number");
+  expectError(c + "Viewpoint { position 1 2 1e999999999999 }", "too large");
+  expectError(c + "Viewpoint { jump true }", "Expected TRUE or FALSE instead of \"true\"");
+  expectError(c + "WorldInfo { title \"abc }", "no quote at the end");
+  expectError(c + "WorldInfo { info [ \"a\" ", "Expected \"]\"");
+  expectError(c + "Group { #/* no end", "Expected \"}\"");
+  expectError(c + "Group { } #/* no end", "at the end of a comment");
+  expectError(c + "ROUTE A.b C.d", "Expected \"TO\"");
+  expectError(c + "Group { } }", "Expected a name instead of \"}\"");
+  expectError(c + "Shape { geometry IndexedFaceSet { coordIndex [ 0 1.5 ] } }", "Expected an integer");
+  expectError(c + "Shape { geometry IndexedFaceSet { coordIndex [ 3000000000 ] } }", "too large");
+  expectError(c + "Shape { appearance Appearance { texture PixelTexture { image 2 2 5 0 } } }", "size of an image");
+  expectError(c + "Shape { appearance Appearance { texture PixelTexture { image 30000 30000 4 0 } } }", "Expected an integer");
+  expectError(c + "Script { inputOutput SFFoo x 1 }", "not a type");
+  expectError(c + "Unknown { { }", "no \"}\"");
+
+  expectWarning(c + "Group { } Extrusion { spine [ 0 0 0 ] } Extrusion { }", "Extrusion (component Geometry3D, level 4) is not supported yet", 1);
+  expectWarning(c + "Group { } Foo { a [ { \"}\" } ] b 1 }", "There is no node type \"Foo\"");
+  expectWarning(c + "Group { children [ Box { } ] }", "Box can not be in the field \"children\" of Group");
+  expectWarning(c + "Box { } Group { }", "Box can not be a root node");
+  expectWarning(c + "USE A Group { }", "no node with the name \"A\"");
+  expectWarning(c + "DEF A Group { children USE A }", "can not be used inside itself");
+  expectWarning(c + "DEF A Group { } DEF A Group { }", "more than one node", 2);
+  expectWarning(c + "DEF A Group { } ROUTE A.x TO A.children", "has no field \"x\"");
+  expectWarning(c + "DEF A Group { } ROUTE A.children TO A.bboxSize", "can not receive events");
+  expectWarning(c + "DEF A TimeSensor { } ROUTE A.time TO A.loop", "do not have the same type");
+  expectWarning(c + "DEF A TimeSensor { } ROUTE A.time TO B.loop", "no node with the name \"B\"");
+  expectWarning(c + "PROTO P [ inputOutput SFFloat a 1 ] { Group { } } P { a 2 } Group { }", "PROTO is not supported yet");
+  expectWarning(c + "EXTERNPROTO P [ inputOutput SFFloat a ] \"p.x3dv\" P { } Group { }", "EXTERNPROTO is not");
+  expectWarning(c + "Group { children [ EXTERNPROTO P [ ] [ \"p.x3dv\" ] P { } Group { } ] }", "EXTERNPROTO is not");
+  expectWarning(c + "IMPORT I.a AS b EXPORT c AS d EXPORT e Group { }", "IMPORT is not supported yet");
+  expectWarning(c + "Script { inputOnly SFTime t outputOnly MFNode n inputOutput SFNode m DEF G Group { }\n"
+                "initializeOnly MFVec3f v [ 1 2 3 ] url \"javascript: { }\" } USE G", "Script (component Scripting, level 1)");
+  {
+    Messages script;
+    readClassic("DEF S Script { inputOnly SFTime t initializeOnly SFNode s USE S } DEF T TimeSensor { } ROUTE T.time TO S.t")->unref();
+    check(script.warnings.find("Script (component") != std::string::npos &&
+          script.warnings.find('\n') == script.warnings.length() - 1, "only one message: " + script.warnings);
+  }
+  expectWarning("#X3D V4.0 utf8\nPROFILE Core Group { }", "only 3.0 to 3.3");
+  expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
+  expectWarning("#X3D V3.3 utf8\nGroup { }", "no PROFILE statement");
+  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 Group { }", "component NURBS is not supported yet");
+  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT Geometry3D:4 Group { }", "only supported at level");
+  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT Foo:1 Group { }", "no component \"Foo\"");
+  expectWarning("#X3D V3.3 utf8\nPROFILE Core UNIT foo f 1 Group { }", "no category \"foo\"");
+  expectWarning("#X3D V3.3 utf8\r\nPROFILE Core\r\nGroup { }\r\n", "");
+  expectWarning("#X3D V3.3 utf8\rPROFILE Core\rGroup { }", "");
+
+  const std::string x = "<X3D version='3.3' profile='Interchange'>\n<Scene>\n", end = "</Scene></X3D>";
+  expectError(x + "<Group>" + end, ":3: XML error: mismatched tag");
+  expectError(x, "XML error");
+  expectError("<?xml version='1.0'?><html/>", "not an X3D file");
+  expectError("<?xml version='1.0'?><!DOCTYPE X3D [<!ENTITY a 'b'>]>" + x + end, "entity \"a\" is declared");
+  expectWarning("<?xml version='1.0'?><!DOCTYPE X3D [<!ENTITY % a 'b'>]>" + x + "<Group/>" + end, "");
+  expectWarning("\xef\xbb\xbf" + x + "<Group/>" + end, "");
+  expectWarning(x + "<Group foo='1' class='a' id='b' style='c'/>" + end, "Group has no field \"foo\"");
+  expectWarning(x + "<Viewpoint position='1 2'/>" + end, "instead of the end of the value");
+  expectWarning(x + "<Viewpoint position='1 2 x'/>" + end, "Expected a number");
+  expectWarning(x + "<Viewpoint position='1 2 3 4'/>" + end, "something after the value");
+  expectWarning(x + "<Viewpoint jump='maybe'/>" + end, "Expected true or false");
+  expectWarning(x + "<Viewpoint jump='TRUE'/>" + end, "");
+  expectWarning(x + "<Shape><Color color='1 1 1, 0 0 '/></Shape>" + end, "not a multiple of 3");
+  expectWarning(x + "<Shape><Box/><Sphere/></Shape>" + end, "can only have one node");
+  expectWarning(x + "<Group><Box/></Group>" + end, "Box can not be in Group");
+  expectWarning(x + "<Shape><Box containerField='children'/></Shape>" + end, "Shape has no field \"children\"");
+  expectWarning(x + "<ProtoDeclare name='P'><ProtoBody><Group/></ProtoBody></ProtoDeclare><ProtoInstance name='P'/><Group/>" + end, "ProtoDeclare is not supported yet");
+  expectWarning(x + "<Foo><Bar/></Foo><Group/>" + end, "no node type \"Foo\"");
+  expectWarning(x + "<Script><![CDATA[ if (a < b) { } ]]></Script><Group/>" + end, "Script (component");
+  expectWarning(x + "<ROUTE fromNode='a'/><Group/>" + end, "must have the attribute");
+  expectWarning("<X3D><head><component name='a'/></head></X3D>", "name and a level", 0);
+
+  // Backslashes, which are different in SFString fields in XML.
+  const char * slashes[] = { "WorldInfo { title \"a\\\\b\\\"\" info \"a\\\\b\\\"\" }",
+                             "<WorldInfo title='a\\b&quot;' info='\"a\\\\b\\\"\"'/>" };
+  for (int i = 0; i < 2; i++) {
+    SoX3DScene * info = i ? readXml(slashes[i]) : readClassic(slashes[i]);
+    check(info != NULL, "strings");
+    const SoX3DWorldInfo * node = static_cast<SoX3DWorldInfo *>(info->getChild(0));
+    check(node->title.getValue() == "a\\b\"" && node->info[0] == "a\\b\"",
+          std::string("strings: ") + node->title.getValue().getString() + " " + node->info[0].getString());
+    info->unref();
+  }
+
+  // Limits
+  const SoX3DDB::Limits old = SoX3DDB::getLimits();
+  std::string deep = c, deepxml = x, many = c + "DEF G0 Group { }";
+  for (int i = 0; i < 600; i++) deep += "Group { children ";
+  for (int i = 0; i < 600; i++) deepxml += "<Group>";
+  expectError(deep, "deeper than the limit of 500");
+  expectError(deepxml, "deeper than the limit of 500");
+  for (int i = 1; i < 40; i++) {
+    const std::string last = "USE G" + std::to_string(i - 1) + " ";
+    many += "DEF G" + std::to_string(i) + " Group { children [ " + last + last + "] }\n";
+  }
+  expectError(many, "more than the limit of 1e+09 nodes");
+  SoX3DDB::Limits limits = old;
+  limits.bytes = 100;
+  SoX3DDB::setLimits(limits);
+  expectError(c + std::string(200, ' '), "larger than the limit");
+  SoX3DDB::setLimits(old);
+  // Only the time to use it is a problem, and not the time to find the lights.
+  limits = old;
+  limits.instances = 1e30;
+  SoX3DDB::setLimits(limits);
+  Messages messages;
+  SoX3DScene * scene = readText(many);
+  check(scene && !scene->getBoundViewpoint(), "groups which are used many times");
+  scene->unref();
+  SoX3DDB::setLimits(old);
+}
+
+SoCallbackAction::Response countNode(void * number, SoCallbackAction *, const SoNode *)
+{
+  ++*static_cast<int *>(number);
+  return SoCallbackAction::CONTINUE;
+}
+
+void testReadFiles()
+{
+  // Through SoDB, with a texture next to the file.
+  check(system("mkdir -p x3dreadtest") == 0, "directory");
+  FILE * file = fopen("x3dreadtest/test image.x3dtest", "wb");
+  fclose(file);
+  file = fopen("x3dreadtest/scene.x3dv", "wb");
+  fputs("#X3D V3.3 utf8\nPROFILE Interchange\nShape { appearance Appearance {\n"
+        "texture DEF TEXTURE ImageTexture { url \"test image.x3dtest\" } } }\n", file);
+  fclose(file);
+  file = fopen("x3dreadtest/scene.x3d", "wb");
+  fputs(xmlScene, file);
+  fclose(file);
+  file = fopen("x3dreadtest/scene.iv", "wb");
+  fputs("#Inventor V2.1 ascii\nSeparator { File { name \"scene.x3d\" } Cube { } }\n", file);
+  fclose(file);
+
+  SbImage::addReadImageCB(readTestImage, NULL);
+  SoInput in;
+  check(in.openFile("x3dreadtest/scene.x3dv"), "open");
+  SoSeparator * root = SoDB::readAll(&in);
+  in.closeFile();
+  check(root && root->isOfType(SoX3DScene::getClassTypeId()), "SoDB::readAll");
+  root->ref();
+  SbVec2s size;
+  int components = 0;
+  static_cast<SoX3DImageTexture *>(static_cast<SoX3DScene *>(root)->getNamedNode("TEXTURE"))->getImage().getValue(size, components);
+  check(components > 0, "texture next to the file");
+  root->unref();
+  SbImage::removeReadImageCB(readTestImage, NULL);
+
+  check(in.openFile("x3dreadtest/scene.x3d"), "open");
+  SoNode * node = NULL;
+  check(SoDB::read(&in, node) && node && node->isOfType(SoX3DScene::getClassTypeId()), "SoDB::read");
+  node->ref();
+  node->unref();
+  in.closeFile();
+
+  // In an Inventor file.
+  check(in.openFile("x3dreadtest/scene.iv"), "open");
+  root = SoDB::readAll(&in);
+  in.closeFile();
+  check(root != NULL, "Inventor file");
+  root->ref();
+  // The File node does not show its children to a search.
+  int numshapes = 0;
+  SoCallbackAction count;
+  count.addPreCallback(SoX3DShape::getClassTypeId(), countNode, &numshapes);
+  count.apply(root);
+  check(numshapes == 3, "X3D file in an Inventor file: " + std::to_string(numshapes));
+  root->unref();
+
+  // Messages have the name of the file.
+  file = fopen("x3dreadtest/scene.x3dv", "wb");
+  fputs("#X3D V3.3 utf8\nPROFILE Interchange\nShape {\n", file);
+  fclose(file);
+  {
+    Messages messages;
+    check(in.openFile("x3dreadtest/scene.x3dv") && !SoDB::readAll(&in), "file with an error");
+    in.closeFile();
+    check(messages.errors.find("x3dreadtest/scene.x3dv:4: Expected") != std::string::npos, messages.errors);
+  }
+  // Other files are not X3D.
+  const char * others[] = { "#Inventor V2.1 ascii\nCube { }", "#X3", "<svg/>", "", "x", "#VRML V2.0 utf8\n" };
+  for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+    SoInput other;
+    other.setBuffer(others[i], strlen(others[i]));
+    check(!SoX3DDB::isX3DFile(&other), std::string("is not X3D: ") + others[i]);
+    char c = 0;
+    // SoInput itself removes "#X3", as it is a comment without an end.
+    check(i == 0 || i == 1 || i == 5 || !others[i][0] || (other.get(c) && c == others[i][0]), "input is not changed");
+  }
+  const char * names[] = { "test image.x3dtest", "scene.x3dv", "scene.x3d", "scene.iv" };
+  for (int i = 0; i < 4; i++) remove((std::string("x3dreadtest/") + names[i]).c_str());
+  remove("x3dreadtest");
+}
+
+void testScene()
+{
+  SoX3DScene * scene = readClassic(
+    "DEF T Transform { translation 5 0 0 rotation 0 0 1 3.14159265 children [ DEF V1 Viewpoint { position 0 0 7 fieldOfView 1 } "
+    "DEF B1 Background { skyColor 1 0 0 groundColor 0 1 0 groundAngle [ ] } "
+    "DEF L DirectionalLight { global TRUE direction 0 0 -1 } ] }"
+    "DEF V2 Viewpoint { position 0 0 20 } DEF V3 Viewpoint { jump FALSE }"
+    "DEF B2 Background { skyColor 0 0 1 } DEF N NavigationInfo { }"
+    "DEF S Shape { geometry DEF BOX Box { } appearance Appearance { material Material { diffuseColor 1 1 1 } } }");
+  check(scene != NULL, "read");
+  const auto node = [&](const char * name) { return static_cast<SoX3DBindableNode *>(scene->getNamedNode(name)); };
+  check(scene->getBoundViewpoint() == node("V1") && scene->getBoundBackground() == node("B1") &&
+        scene->getBoundNavigationInfo() == node("N"), "the first ones are bound");
+  check(node("V1")->isBound.getValue() && !node("V2")->isBound.getValue(), "isBound");
+
+  Events events;
+  Recorder<SoSFBool> r1(events, node("V1")->isBound, "V1"), r2(events, node("V2")->isBound, "V2"),
+    r3(events, node("V3")->isBound, "V3");
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(events.text == text, what + ": \"" + events.text + "\"");
+    events.text.clear();
+  };
+  SoPerspectiveCamera * camera = scene->getCamera();
+  check(near(camera->position.getValue(), SbVec3f(5, 0, 7)) && camera->heightAngle.getValue() == 1, "camera");
+  node("V2")->set_bind = TRUE;
+  expect("V1=FALSE V2=TRUE", "bind the second");
+  check(node("V1")->bindTime.getValue() == node("V2")->bindTime.getValue(), "same time");
+  check(scene->getBoundViewpoint() == node("V2") && near(scene->getCamera()->position.getValue(), SbVec3f(0, 0, 20)),
+        "camera at the second");
+  // The camera moves with the viewpoint, from where the user has moved it.
+  camera->position.setValue(1, 0, 20);
+  static_cast<SoX3DViewpoint *>(node("V2"))->position.setValue(0, 0, 30);
+  scene->getCamera();
+  check(near(camera->position.getValue(), SbVec3f(1, 0, 30)), "camera follows the viewpoint");
+  static_cast<SoX3DViewpoint *>(node("V2"))->orientation.setValue(SbVec3f(0, 1, 0), float(M_PI) / 2);
+  scene->getCamera();
+  check(near(camera->position.getValue(), SbVec3f(0, 0, 29)), "camera turns with the viewpoint");
+  node("V3")->set_bind = TRUE;
+  expect("V2=FALSE V3=TRUE", "bind the third");
+  scene->getCamera();
+  check(near(camera->position.getValue(), SbVec3f(0, 0, 29)), "no jump");
+  node("V1")->set_bind = TRUE;
+  expect("V3=FALSE V1=TRUE", "bind one in the stack");
+  node("V2")->set_bind = FALSE;
+  expect("", "unbind one which is not bound");
+  node("V1")->set_bind = FALSE;
+  expect("V1=FALSE V3=TRUE", "unbind");
+  node("V3")->set_bind = FALSE;
+  expect("V3=FALSE", "unbind the last");
+  check(!scene->getBoundViewpoint() && near(scene->getCamera()->position.getValue(), SbVec3f(0, 0, 10)), "standard viewpoint");
+  node("V2")->set_bind = TRUE;
+  node("V1")->set_bind = TRUE;
+  events.text.clear();
+  scene->getCamera();
+  SoX3DTransform * transform = static_cast<SoX3DTransform *>(scene->getNamedNode("T"));
+  transform->translation.setValue(6, 0, 0);
+  scene->getCamera();
+  check(near(camera->position.getValue(), SbVec3f(6, 0, 7)), "camera follows the parent");
+  // Removing the bound node binds the next.
+  SoNode * first = node("V1");
+  transform->removeChild(first);
+  check(scene->getBoundViewpoint() == node("V2"), "bound node is removed");
+  transform->addChild(first);
+  check(scene->getBoundViewpoint() == node("V2"), "added again");
+
+  // Lights and background.
+  check(getNumLights(scene, scene->getNamedNode("BOX")) == 1, "global light");
+  static_cast<SoX3DDirectionalLight *>(scene->getNamedNode("L"))->global = FALSE;
+  check(getNumLights(scene, scene->getNamedNode("BOX")) == 0, "light which is not global");
+  static_cast<SoX3DDirectionalLight *>(scene->getNamedNode("L"))->global = TRUE;
+  SoSeparator * root = new SoSeparator;
+  root->ref();
+  SoPerspectiveCamera * view = new SoPerspectiveCamera;
+  view->position.setValue(0, 0, 10);
+  root->addChild(view);
+  SoEnvironment * environment = new SoEnvironment;
+  environment->ambientIntensity = 0;
+  root->addChild(environment);
+  root->addChild(scene);
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  renderer.setComponents(SoOffscreenRenderer::RGB);
+  const SbVec3f red(1, 0, 0), green(0, 1, 0), blue(0, 0, 1), white(1, 1, 1);
+  if (renderer.render(root)) {
+    for (int frame = 0; frame < 3; frame++) {
+      check(renderer.render(root), "render");
+      // The ground is up, as the transform turns the background.
+      check(near(pixel(renderer, 50, 95), green) || near(pixel(renderer, 50, 95), red), "background");
+      check(near(pixel(renderer, 50, 50), white), "global light: " + std::to_string(pixel(renderer, 50, 50)[0]));
+    }
+    node("B2")->set_bind = TRUE;
+    check(renderer.render(root) && near(pixel(renderer, 50, 95), blue) && near(pixel(renderer, 50, 50), white),
+          "other background");
+    static_cast<SoX3DDirectionalLight *>(scene->getNamedNode("L"))->global = FALSE;
+    check(renderer.render(root) && near(pixel(renderer, 50, 50), SbVec3f(0, 0, 0)), "without the light");
+  }
+  root->unref();
+  scene->unref();
+}
+
 } // namespace
 
 int main(int argc, char ** argv)
@@ -1363,7 +2951,14 @@ int main(int argc, char ** argv)
     { "interpolators", testInterpolators },
     { "faceset", testFaceSet }, { "trianglesets", testTriangleSets },
     { "lines", testLines }, { "shapenode", testShapeNode },
-    { "rendershapes", testRenderShapes } };
+    { "rendershapes", testRenderShapes },
+    { "textures", testTextures }, { "texcoords", testTexCoords },
+    { "rendertextures", testRenderTextures },
+    { "lights", testLights }, { "bindable", testBindable },
+    { "time", testTime }, { "background", testBackground },
+    { "readfields", testReadFields }, { "readscene", testReadScene },
+    { "readerrors", testReadErrors }, { "readfiles", testReadFiles },
+    { "scene", testScene } };
 
   SoDB::init();
   SoInteraction::init();

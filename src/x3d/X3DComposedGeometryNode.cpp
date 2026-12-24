@@ -103,6 +103,8 @@
 #include <Inventor/X3Dnodes/SoX3DComposedGeometryNode.h>
 
 #include <Inventor/SoPrimitiveVertex.h>
+#include <Inventor/X3Dnodes/SoX3DMultiTextureCoordinate.h>
+#include <Inventor/X3Dnodes/SoX3DTextureCoordinateGenerator.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetPrimitiveCountAction.h>
@@ -111,8 +113,10 @@
 #include <Inventor/bundles/SoTextureCoordinateBundle.h>
 #include <Inventor/details/SoFaceDetail.h>
 #include <Inventor/details/SoPointDetail.h>
-#include <Inventor/elements/SoMultiTextureCoordinateElement.h>
-#include <Inventor/elements/SoMultiTextureEnabledElement.h>
+#include <Inventor/elements/SoGLMultiTextureCoordinateElement.h>
+#include <Inventor/elements/SoLazyElement.h>
+#include <Inventor/elements/SoOverrideElement.h>
+#include <Inventor/elements/SoTextureCombineElement.h>
 #include <Inventor/misc/SoState.h>
 #include <Inventor/system/gl.h>
 
@@ -120,6 +124,7 @@
 #include "rendering/SoGL.h"
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DMeshP.h"
+#include "x3d/SoX3DTextureUnitsP.h"
 
 #ifdef COIN_THREADSAFE
 #include <Inventor/threads/SbMutex.h>
@@ -194,36 +199,76 @@ SoX3DComposedGeometryNode::getMesh(void)
   return PRIVATE(this)->mesh;
 }
 
-// Sets the coordinates, texture coordinates and colors in the state.
-void
+static void
+apply(SoAction * action, SoNode * node)
+{
+  if (action->isOfType(SoGLRenderAction::getClassTypeId())) {
+    node->GLRender(static_cast<SoGLRenderAction *>(action));
+  }
+  else node->doAction(action);
+}
+
+// Whether the color node is used. A single texture with colors replaces it.
+static SbBool
+use_colors(SoAction * action)
+{
+  SoState * state = action->getState();
+  if (!state->isElementEnabled(SoLazyElement::getClassStackIndex()) ||
+      SoOverrideElement::getDiffuseColorOverride(state)) return FALSE;
+
+  // SoX3DMultiTexture always sets the combine element.
+  if (state->isElementEnabled(SoTextureCombineElement::getClassStackIndex()) &&
+      !SoTextureCombineElement::isDefault(state, 0)) return TRUE;
+  return SoX3DTextureUnits::getNumComponents(action, 0) < 3;
+}
+
+// Sets the coordinates, texture coordinates and colors in the state. Returns
+// whether the color indices can be used.
+SbBool
 SoX3DComposedGeometryNode::traverseProperties(SoAction * action)
 {
   const SoX3DMesh & mesh = this->getMesh();
-  SoNode * nodes[] = {
-    this->coord.getValue(),
-    mesh.source.numtexcoords ? this->texCoord.getValue() : NULL,
-    mesh.source.numcolors ? this->color.getValue() : NULL
-  };
-  const SbBool rendering = action->isOfType(SoGLRenderAction::getClassTypeId());
-  for (int i = 0; i < 3; i++) {
-    if (!nodes[i]) continue;
-    if (rendering) nodes[i]->GLRender(static_cast<SoGLRenderAction *>(action));
-    else nodes[i]->doAction(action);
-  }
+  if (this->coord.getValue()) apply(action, this->coord.getValue());
+  this->setupTextureCoordinates(action, mesh);
+  const SbBool colors = mesh.source.numcolors > 0 && use_colors(action);
+  if (colors) apply(action, this->color.getValue());
+  return colors;
+}
 
+// Every texture unit is set, since the state may have coordinates from
+// elsewhere in the scene, which are not for the indices of this mesh.
+void
+SoX3DComposedGeometryNode::setupTextureCoordinates(SoAction * action, const SoX3DMesh & mesh)
+{
   SoState * state = action->getState();
-  if (!mesh.texcoords.empty() &&
-      state->isElementEnabled(SoMultiTextureEnabledElement::getClassStackIndex()) &&
-      state->isElementEnabled(SoMultiTextureCoordinateElement::getClassStackIndex())) {
-    int lastunit = -1;
-    (void) SoMultiTextureEnabledElement::getEnabledUnits(state, lastunit);
-    for (int i = 0; i <= lastunit; i++) {
-      if (SoMultiTextureCoordinateElement::getType(state, i) !=
-          SoMultiTextureCoordinateElement::DEFAULT) continue;
-      SoMultiTextureCoordinateElement::set2(state, this, i, int(mesh.texcoords.size()),
+  if (!state->isElementEnabled(SoMultiTextureCoordinateElement::getClassStackIndex())) return;
+
+  SoNode * node = this->texCoord.getValue();
+  const SoMFNode * nodes = NULL;
+  if (node && node->isOfType(SoX3DMultiTextureCoordinate::getClassTypeId())) {
+    nodes = &static_cast<SoX3DMultiTextureCoordinate *>(node)->texCoord;
+  }
+  const SbBool rendering = action->isOfType(SoGLRenderAction::getClassTypeId());
+  const int oldunit = SoX3DTextureUnits::get(state);
+  const int last = SoX3DTextureUnits::getLast(state);
+  for (int unit = 0; unit <= last; unit++) {
+    // The last one is used for the rest of the units.
+    if (nodes) node = nodes->getNum() ? (*nodes)[SbMin(unit, nodes->getNum() - 1)] : NULL;
+    // No coordinates are used if any of the nodes lacks them, but those which
+    // are computed are.
+    const SbBool usenode = node && (mesh.source.numtexcoords > 0 ||
+      node->isOfType(SoX3DTextureCoordinateGenerator::getClassTypeId()));
+    if (usenode) {
+      SoX3DTextureUnits::set(state, this, unit);
+      apply(action, node);
+    }
+    else if (!mesh.texcoords.empty()) {
+      if (rendering) SoGLMultiTextureCoordinateElement::setTexGen(state, this, unit, NULL);
+      SoMultiTextureCoordinateElement::set2(state, this, unit, int(mesh.texcoords.size()),
                                             &mesh.texcoords[0]);
     }
   }
+  SoX3DTextureUnits::set(state, this, oldunit);
 }
 
 // Doc in parent
@@ -236,13 +281,12 @@ SoX3DComposedGeometryNode::GLRender(SoGLRenderAction * action)
 
   SoState * state = action->getState();
   state->push();
-  this->traverseProperties(action);
+  const SbBool colors = this->traverseProperties(action);
   this->setupShapeHints(state, this->ccw.getValue(), this->solid.getValue());
 
   if (this->shouldGLRender(action)) {
     SoMaterialBundle mb(action);
     SoTextureCoordinateBundle tb(action, TRUE);
-    const SbBool colors = mesh.source.numcolors > 0;
     const SbBool textures = tb.needCoordinates();
     const SbBool normals = !mb.isColorOnly() || tb.isFunction();
     mb.sendFirst();
@@ -282,7 +326,7 @@ SoX3DComposedGeometryNode::callback(SoCallbackAction * action)
 {
   SoState * state = action->getState();
   state->push();
-  this->traverseProperties(action);
+  (void) this->traverseProperties(action);
   this->setupShapeHints(state, this->ccw.getValue(), this->solid.getValue());
   inherited::callback(action);
   state->pop();
@@ -309,7 +353,7 @@ SoX3DComposedGeometryNode::generatePrimitives(SoAction * action)
 
   SoState * state = action->getState();
   state->push();
-  this->traverseProperties(action);
+  const SbBool colors = this->traverseProperties(action);
   {
     SoTextureCoordinateBundle tb(action, FALSE);
     SoPrimitiveVertex vertex;
@@ -329,7 +373,7 @@ SoX3DComposedGeometryNode::generatePrimitives(SoAction * action)
       pointdetail.setTextureCoordIndex(corner.texcoord);
       vertex.setPoint(point);
       vertex.setNormal(normal);
-      vertex.setMaterialIndex(corner.color);
+      vertex.setMaterialIndex(colors ? corner.color : 0);
       if (tb.needCoordinates()) {
         vertex.setTextureCoords(tb.isFunction() ? tb.get(point, normal) : tb.get(corner.texcoord));
       }

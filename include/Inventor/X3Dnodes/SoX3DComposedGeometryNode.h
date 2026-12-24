@@ -76,7 +76,8 @@ protected:
 
 private:
   const SoX3DMesh & getMesh(void);
-  void traverseProperties(SoAction * action);
+  SbBool traverseProperties(SoAction * action);
+  void setupTextureCoordinates(SoAction * action, const SoX3DMesh & mesh);
 
   SoX3DComposedGeometryNodeP * pimpl;
 };

@@ -73,6 +73,9 @@ protected:
   void copyContents(const SoFieldContainer * from, SbBool copyconnections) override;
 
 private:
+  void setupTexture(SoAction * action);
+  void setupState(SoAction * action);
+
   SoX3DAppearanceP * pimpl;
 };
 

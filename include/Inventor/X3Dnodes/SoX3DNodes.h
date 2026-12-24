@@ -34,6 +34,9 @@
 #define COIN_SOX3DNODES_H
 
 #include <Inventor/X3Dnodes/SoX3DAppearance.h>
+#include <Inventor/X3Dnodes/SoX3DBackground.h>
+#include <Inventor/X3Dnodes/SoX3DBackgroundNode.h>
+#include <Inventor/X3Dnodes/SoX3DBindableNode.h>
 #include <Inventor/X3Dnodes/SoX3DBox.h>
 #include <Inventor/X3Dnodes/SoX3DColor.h>
 #include <Inventor/X3Dnodes/SoX3DColorInterpolator.h>
@@ -43,9 +46,11 @@
 #include <Inventor/X3Dnodes/SoX3DCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinateInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DCylinder.h>
+#include <Inventor/X3Dnodes/SoX3DDirectionalLight.h>
 #include <Inventor/X3Dnodes/SoX3DGeometryNode.h>
 #include <Inventor/X3Dnodes/SoX3DGroup.h>
 #include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
+#include <Inventor/X3Dnodes/SoX3DImageTexture.h>
 #include <Inventor/X3Dnodes/SoX3DIndexedFaceSet.h>
 #include <Inventor/X3Dnodes/SoX3DIndexedLineSet.h>
 #include <Inventor/X3Dnodes/SoX3DIndexedTriangleFanSet.h>
@@ -60,21 +65,35 @@
 #include <Inventor/X3Dnodes/SoX3DMetadataInteger.h>
 #include <Inventor/X3Dnodes/SoX3DMetadataSet.h>
 #include <Inventor/X3Dnodes/SoX3DMetadataString.h>
+#include <Inventor/X3Dnodes/SoX3DMultiChannelNode.h>
+#include <Inventor/X3Dnodes/SoX3DMultiTexture.h>
+#include <Inventor/X3Dnodes/SoX3DMultiTextureCoordinate.h>
+#include <Inventor/X3Dnodes/SoX3DMultiTextureTransform.h>
+#include <Inventor/X3Dnodes/SoX3DNavigationInfo.h>
 #include <Inventor/X3Dnodes/SoX3DNormal.h>
 #include <Inventor/X3Dnodes/SoX3DNormalInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DOrientationInterpolator.h>
+#include <Inventor/X3Dnodes/SoX3DPixelTexture.h>
 #include <Inventor/X3Dnodes/SoX3DPointSet.h>
 #include <Inventor/X3Dnodes/SoX3DPositionInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DScalarInterpolator.h>
+#include <Inventor/X3Dnodes/SoX3DScene.h>
 #include <Inventor/X3Dnodes/SoX3DShape.h>
 #include <Inventor/X3Dnodes/SoX3DSphere.h>
+#include <Inventor/X3Dnodes/SoX3DTexture2DNode.h>
 #include <Inventor/X3Dnodes/SoX3DTextureCoordinate.h>
+#include <Inventor/X3Dnodes/SoX3DTextureCoordinateGenerator.h>
+#include <Inventor/X3Dnodes/SoX3DTextureProperties.h>
 #include <Inventor/X3Dnodes/SoX3DTextureTransform.h>
+#include <Inventor/X3Dnodes/SoX3DTimeDependentNode.h>
+#include <Inventor/X3Dnodes/SoX3DTimeSensor.h>
 #include <Inventor/X3Dnodes/SoX3DTransform.h>
 #include <Inventor/X3Dnodes/SoX3DTriangleFanSet.h>
 #include <Inventor/X3Dnodes/SoX3DTriangleSet.h>
 #include <Inventor/X3Dnodes/SoX3DTriangleStripSet.h>
 #include <Inventor/X3Dnodes/SoX3DUnlitGeometryNode.h>
+#include <Inventor/X3Dnodes/SoX3DViewpoint.h>
+#include <Inventor/X3Dnodes/SoX3DViewpointNode.h>
 #include <Inventor/X3Dnodes/SoX3DWorldInfo.h>
 
 #endif // !COIN_SOX3DNODES_H

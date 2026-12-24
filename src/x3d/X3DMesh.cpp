@@ -46,6 +46,7 @@
 #include <Inventor/X3Dnodes/SoX3DColor.h>
 #include <Inventor/X3Dnodes/SoX3DColorRGBA.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinate.h>
+#include <Inventor/X3Dnodes/SoX3DMultiTextureCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DNormal.h>
 #include <Inventor/X3Dnodes/SoX3DTextureCoordinate.h>
 #include <Inventor/errors/SoDebugError.h>
@@ -65,6 +66,29 @@ post_bad_index(const char * what)
 SoX3DMesh::Source::Source(void)
   : coords(NULL), normals(NULL), numcoords(0), numcolors(0), numnormals(0), numtexcoords(0)
 {
+}
+
+static int
+count_texcoords(SoNode * node)
+{
+  if (!node) return 0;
+  if (node->isOfType(SoX3DTextureCoordinate::getClassTypeId())) {
+    return static_cast<SoX3DTextureCoordinate *>(node)->point.getNum();
+  }
+  if (node->isOfType(SoX3DMultiTextureCoordinate::getClassTypeId())) {
+    // The indices are used for all of them.
+    const SoMFNode & nodes = static_cast<SoX3DMultiTextureCoordinate *>(node)->texCoord;
+    int num = nodes.getNum() ? INT_MAX : 0;
+    for (int i = 0; i < nodes.getNum(); i++) {
+      SoNode * child = nodes[i];
+      // They can not be nested.
+      const SbBool nested = child && child->isOfType(node->getTypeId());
+      num = SbMin(num, nested ? 0 : count_texcoords(child));
+    }
+    return num;
+  }
+  // Other nodes generate the coordinates, so any index can be used.
+  return INT_MAX;
 }
 
 SoX3DMesh::Source::Source(SoNode * coord, SoNode * color, SoNode * normal, SoNode * texcoord)
@@ -87,9 +111,7 @@ SoX3DMesh::Source::Source(SoNode * coord, SoNode * color, SoNode * normal, SoNod
     this->normals = vector.getValues(0);
   }
   if (texcoord) {
-    // Other nodes generate the coordinates, so any index can be used.
-    this->numtexcoords = texcoord->isOfType(SoX3DTextureCoordinate::getClassTypeId()) ?
-      static_cast<SoX3DTextureCoordinate *>(texcoord)->point.getNum() : INT_MAX;
+    this->numtexcoords = count_texcoords(texcoord);
   }
 }
 

@@ -1,0 +1,164 @@
+/**************************************************************************\
+ * Copyright (c) Kongsberg Oil & Gas Technologies AS
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ *
+ * Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * Redistributions in binary form must reproduce the above copyright
+ * notice, this list of conditions and the following disclaimer in the
+ * documentation and/or other materials provided with the distribution.
+ *
+ * Neither the name of the copyright holder nor the names of its
+ * contributors may be used to endorse or promote products derived from
+ * this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+\**************************************************************************/
+
+#ifdef HAVE_CONFIG_H
+#include <config.h>
+#endif // HAVE_CONFIG_H
+
+#ifdef HAVE_X3D
+
+/*!
+  \class SoX3DDB SoX3DDB.h Inventor/X3Dnodes/SoX3DDB.h
+  \brief The SoX3DDB class reads X3D files.
+
+  \ingroup coin_X3Dnodes
+
+  Files can be in the Classic VRML encoding (.x3dv, ISO/IEC 19776-2) or the XML
+  encoding (.x3d, ISO/IEC 19776-1), also when compressed with gzip if Coin can
+  read that. SoDB::readAll() uses this class for such files, so it is only needed
+  to get the SoX3DScene without a cast, or to set limits.
+
+  Syntax errors are reported with SoReadError, and nothing is read then. If the
+  file uses something which is not supported, or is not correct otherwise, there
+  is a warning from SoDebugError, and that part of the scene is left out. The
+  messages have the name of the file and the line.
+*/
+
+/*!
+  \struct SoX3DDB::Limits
+  Limits for files, as protection against those which are made to use too much
+  memory or time.
+
+  \var size_t SoX3DDB::Limits::bytes
+  The size of the file, after it has been decompressed. The default is 1 GB.
+
+  \var int SoX3DDB::Limits::depth
+  How deep nodes can be nested. The default is 500.
+
+  \var double SoX3DDB::Limits::instances
+  The number of nodes in the scene when those which are used several times are
+  counted each time. The default is 1e9.
+*/
+
+#include <Inventor/X3Dnodes/SoX3DDB.h>
+
+#include <cstring>
+#include <string>
+
+#include <Inventor/SoInput.h>
+#include <Inventor/X3Dnodes/SoX3DScene.h>
+
+#include "x3d/SoX3DReadersP.h"
+#include "x3d/SoX3DSceneBuilderP.h"
+
+static SoX3DDB::Limits x3d_limits = { size_t(1) << 30, 500, 1e9 };
+
+/*!
+  Sets the limits for files which are read after this.
+*/
+void
+SoX3DDB::setLimits(const Limits & limits)
+{
+  x3d_limits = limits;
+}
+
+/*!
+  Returns the current limits.
+*/
+const SoX3DDB::Limits &
+SoX3DDB::getLimits(void)
+{
+  return x3d_limits;
+}
+
+/*!
+  Returns whether \a in is at the start of a file which seems to be X3D. It is
+  not changed by this.
+*/
+SbBool
+SoX3DDB::isX3DFile(SoInput * in)
+{
+  // The version is only known if Coin has read the header of an Inventor or VRML
+  // file. It puts other headers back.
+  if (in->getIVVersion() > 0.0f || in->getNumBytesRead() > 0) return FALSE;
+
+  static const char * const starts[] = {
+    "#X3D ", "<?xml", "<X3D", "<!DOCTYPE X3D", "\xef\xbb\xbf<?xml", "\xef\xbb\xbf<X3D", "\xef\xbb\xbf#X3D "
+  };
+  std::string text;
+  SbBool found = FALSE, possible = TRUE;
+  char c;
+  while (!found && possible && in->get(c)) {
+    text += c;
+    possible = FALSE;
+    for (size_t i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+      if (strncmp(starts[i], text.c_str(), text.length()) != 0) continue;
+      possible = TRUE;
+      if (strlen(starts[i]) == text.length()) found = TRUE;
+    }
+  }
+  for (size_t i = text.length(); i > 0; i--) in->putBack(text[i - 1]);
+  return found;
+}
+
+/*!
+  Reads all of \a in. Returns \c NULL if there is an error.
+*/
+SoX3DScene *
+SoX3DDB::readAll(SoInput * in)
+{
+  const char * filename = in->getCurFileName();
+  SoX3DSceneBuilder builder(filename ? filename : "", x3d_limits);
+
+  // SoInput::read() has the syntax of Inventor files.
+  std::string text;
+  (void) in->isValidFile(); // reads the header, or puts it back
+  char c;
+  while (in->get(c)) {
+    if (text.length() >= x3d_limits.bytes) {
+      builder.error(0, "The file is larger than the limit of %.0f bytes.", double(x3d_limits.bytes));
+      return NULL;
+    }
+    text += c;
+  }
+  if (in->hasReadError()) {
+    builder.error(0, "The file could not be read.");
+    return NULL;
+  }
+  if (text.compare(0, 3, "\xef\xbb\xbf") == 0) text.erase(0, 3); // byte order mark
+
+  const SbBool ok = !text.empty() && text[0] == '#' ?
+    so_x3d_read_classic(text, builder) : so_x3d_read_xml(text, builder);
+  return ok ? builder.finish() : NULL;
+}
+
+#endif // HAVE_X3D

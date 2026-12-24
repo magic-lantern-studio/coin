@@ -67,6 +67,7 @@ public:
   void replaceChild(SoNode * oldchild, SoNode * newchild) override;
   SoChildList * getChildren(void) const override;
 
+  void callback(SoCallbackAction * action) override;
   void GLRenderBelowPath(SoGLRenderAction * action) override;
   void GLRenderInPath(SoGLRenderAction * action) override;
   void getMatrix(SoGetMatrixAction * action) override;
