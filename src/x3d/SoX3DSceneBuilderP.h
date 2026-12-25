@@ -241,4 +241,10 @@ private:
   int numwarnings;
 };
 
+// Whether the values of a field are angles.
+SbBool so_x3d_is_angle(const SoX3DTypeInfo::FieldInfo * field);
+// Returns the field of a node which another one is for if that is not given, or NULL.
+const SoX3DTypeInfo::FieldInfo * so_x3d_find_container(const SoX3DTypeInfo::NodeInfo * parent,
+                                                       const SoX3DTypeInfo::NodeInfo * node);
+
 #endif // !COIN_SOX3DSCENEBUILDERP_H

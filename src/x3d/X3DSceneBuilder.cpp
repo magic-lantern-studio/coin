@@ -267,8 +267,8 @@ can_be_set(const FieldInfo * field)
 }
 
 // Returns whether the values of a field are angles.
-static SbBool
-is_angle(const FieldInfo * field)
+SbBool
+so_x3d_is_angle(const FieldInfo * field)
 {
   const char * name = field->name;
   if (strcmp(field->type + 2, "Rotation") == 0) return TRUE;
@@ -285,7 +285,7 @@ find_field_class(const std::string & type)
   if (type == "SFMatrix4f") return SoType::fromName("SFMatrix");
   if (type == "MFMatrix4f") return SoType::fromName("MFMatrix");
   const SoType result = SoType::fromName(type.c_str());
-  return result.isDerivedFrom(SoField::getClassTypeId()) && result.canCreateInstance() ? result : SoType::badType();
+  return !result.isBad() && result.isDerivedFrom(SoField::getClassTypeId()) && result.canCreateInstance() ? result : SoType::badType();
 }
 
 // *************************************************************************
@@ -745,6 +745,20 @@ is_accepted(const FieldInfo * field, const NodeInfo * node)
   return FALSE;
 }
 
+const FieldInfo *
+so_x3d_find_container(const NodeInfo * parent, const NodeInfo * node)
+{
+  const FieldInfo * field = parent->findField(node->containerfield);
+  if (field && is_node_field(field) && can_be_set(field) && is_accepted(field, node)) return field;
+  // It is clear what is meant if there is another field for this type.
+  for (int i = 0; i < parent->numfields; i++) {
+    const FieldInfo * other = &parent->fields[i];
+    if (is_node_field(other) && can_be_set(other) && other->nodetypes &&
+        strcmp(other->nodetypes, "X3DNode") != 0 && is_accepted(other, node)) return other;
+  }
+  return NULL;
+}
+
 void
 SoX3DSceneBuilder::addNode(const int line, const SoX3DNodeRef & node, const std::string & fieldname)
 {
@@ -774,14 +788,7 @@ SoX3DSceneBuilder::addNode(const int line, const SoX3DNodeRef & node, const std:
     }
   }
   else {
-    field = parent.info->findField(node.info->containerfield);
-    if (field && !(is_node_field(field) && can_be_set(field) && is_accepted(field, node.info))) field = NULL;
-    // It is clear what is meant if there is another field for this type.
-    for (int i = 0; i < parent.info->numfields && !field; i++) {
-      const FieldInfo * other = &parent.info->fields[i];
-      if (is_node_field(other) && can_be_set(other) && other->nodetypes &&
-          strcmp(other->nodetypes, "X3DNode") != 0 && is_accepted(other, node.info)) field = other;
-    }
+    field = so_x3d_find_container(parent.info, node.info);
     if (!field) {
       this->warning(line, "%s can not be in %s.", node.info->name, type.c_str());
       return;
@@ -832,7 +839,7 @@ SoX3DSceneBuilder::parseField(SoX3DValueParser & parser, const FieldInfo * info,
   const SoType type = find_field_class(info->type);
   std::shared_ptr<SoField> field;
   if (!type.isBad()) field.reset(static_cast<SoField *>(type.createInstance()));
-  ok = parser.readField(info->type, field.get(), is_angle(info) ? this->anglescale : 1.0);
+  ok = parser.readField(info->type, field.get(), so_x3d_is_angle(info) ? this->anglescale : 1.0);
   return field;
 }
 
@@ -852,7 +859,7 @@ SoX3DSceneBuilder::readField(SoX3DValueParser & parser, const FieldInfo * field)
   }
   SoNode * node = this->scope->open.back().node;
   return parser.readField(field->type, node ? node->getField(field->name) : NULL,
-                          is_angle(field) ? this->anglescale : 1.0);
+                          so_x3d_is_angle(field) ? this->anglescale : 1.0);
 }
 
 void
@@ -1033,6 +1040,7 @@ SoX3DSceneBuilder::instantiate(const int line, const OpenNode & instance, SoX3DN
     inner.links->addField(field->name, field->type, field->info.access);
   }
   inner.links->name = instance.prototype->name;
+  inner.links->prototype = instance.prototype;
   inner.links->top = this->root.scene->getTop();
   inner.scene.reset(new SoX3DContext);
   inner.scene->parent = this->scope->scene;
@@ -1056,6 +1064,15 @@ SoX3DSceneBuilder::instantiate(const int line, const OpenNode & instance, SoX3DN
     const std::map<std::string, FieldPtr>::const_iterator value = instance.values.find(field->name);
     if (value != instance.values.end() && value->second) inner.links->setValue(field->name, *value->second);
     else if (field->value) inner.links->setValue(field->name, *field->value);
+  }
+
+  std::map<std::string, std::vector<SoX3DNodeRef> >::const_iterator defaults;
+  for (defaults = inner.defaults.begin(); defaults != inner.defaults.end(); ++defaults) {
+    std::vector<SoNode *> values;
+    for (size_t i = 0; i < defaults->second.size(); i++) {
+      if (defaults->second[i].node) values.push_back(defaults->second[i].node);
+    }
+    inner.links->setDefaultNodes(defaults->first, values);
   }
 
   if (!inner.roots.empty()) result = inner.roots[0];

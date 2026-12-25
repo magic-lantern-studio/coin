@@ -49,6 +49,8 @@
 
 #include <Inventor/X3Dnodes/SoX3D.h>
 #include <Inventor/X3Dnodes/SoX3DNodes.h>
+#include <Inventor/X3Dnodes/SoToX3DAction.h>
+#include <Inventor/X3Dnodes/SoX3DWriteAction.h>
 #include <Inventor/X3Dfields/SoMFImage.h>
 #include <Inventor/X3Dfields/SoMFMatrix3d.h>
 #include <Inventor/X3Dfields/SoMFMatrix3f.h>
@@ -191,6 +193,9 @@ so_x3d_init(void)
   SoX3DViewpoint::initClass();
   SoX3DVisibilitySensor::initClass();
   SoX3DWorldInfo::initClass();
+
+  SoToX3DAction::initClass();
+  SoX3DWriteAction::initClass();
 }
 
 #endif // HAVE_X3D

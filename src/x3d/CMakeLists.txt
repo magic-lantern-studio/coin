@@ -1,5 +1,6 @@
 # source files
 set(COIN_X3D_FILES
+	ToX3DAction.cpp
 	X3DAnchor.cpp
 	X3DAppearance.cpp
 	X3DAudioClip.cpp
@@ -7,6 +8,8 @@ set(COIN_X3D_FILES
 	X3DBackground.cpp
 	X3DBackgroundNode.cpp
 	X3DBillboard.cpp
+	X3DBinaryInfoset.cpp
+	X3DBinaryReader.cpp
 	X3DBindableNode.cpp
 	X3DBindingStack.cpp
 	X3DBooleanFilter.cpp
@@ -15,6 +18,7 @@ set(COIN_X3D_FILES
 	X3DBooleanTrigger.cpp
 	X3DBox.cpp
 	X3DBrowser.cpp
+	X3DClassicEncoder.cpp
 	X3DClassicReader.cpp
 	X3DCollision.cpp
 	X3DColor.cpp
@@ -31,12 +35,17 @@ set(COIN_X3D_FILES
 	X3DDirectionalLight.cpp
 	X3DDragSensorNode.cpp
 	X3DEcmaScript.cpp
+	X3DElementEncoder.cpp
+	X3DElementReader.cpp
 	X3DElevationGrid.cpp
+	X3DEncoder.cpp
 	X3DEnvironmentalSensorNode.cpp
 	X3DEvents.cpp
 	X3DExecutionContext.cpp
 	X3DExtrusion.cpp
+	X3DFastInfoset.cpp
 	X3DFieldRef.cpp
+	X3DFieldValue.cpp
 	X3DFields.cpp
 	X3DFog.cpp
 	X3DFontStyle.cpp
@@ -99,6 +108,7 @@ set(COIN_X3D_FILES
 	X3DScalarInterpolator.cpp
 	X3DScene.cpp
 	X3DSceneBuilder.cpp
+	X3DSceneWriter.cpp
 	X3DScript.cpp
 	X3DScriptEngine.cpp
 	X3DScriptNode.cpp
@@ -138,6 +148,8 @@ set(COIN_X3D_FILES
 	X3DVisibilitySensor.cpp
 	X3DWeakNode.cpp
 	X3DWorldInfo.cpp
+	X3DWriteAction.cpp
+	X3DXMLInfoset.cpp
 	X3DXMLReader.cpp
 )
 
@@ -150,8 +162,12 @@ set(COIN_X3D_INTERNAL_FILES
 	SoX3DContextP.h
 	SoX3DEcmaScriptLibraryP.h
 	SoX3DEcmaScriptP.h
+	SoX3DElementReaderP.h
+	SoX3DEncoderP.h
 	SoX3DEventsP.h
+	SoX3DFastInfosetP.h
 	SoX3DFieldRefP.h
+	SoX3DFieldValueP.h
 	SoX3DInputFieldsP.h
 	SoX3DLightsP.h
 	SoX3DMacrosP.h
@@ -165,6 +181,7 @@ set(COIN_X3D_INTERNAL_FILES
 	SoX3DReadersP.h
 	SoX3DRouteP.h
 	SoX3DSceneBuilderP.h
+	SoX3DSceneWriterP.h
 	SoX3DTextureUnitsP.h
 	SoX3DUpdatesP.h
 	SoX3DUrlP.h

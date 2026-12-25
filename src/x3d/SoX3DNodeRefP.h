@@ -49,6 +49,7 @@ class SoField;
 class SoNode;
 class SoX3DContext;
 class SoX3DInline;
+class SoX3DPrototype;
 class SoX3DWeakNode;
 
 // What the fields of an instance of a prototype are in the nodes it is made of.
@@ -76,13 +77,19 @@ public:
   // find the instance for it. It is not found by what is in the instance.
   static void add(SoNode * node, const std::shared_ptr<const SoX3DInterface> & interface);
   static std::shared_ptr<const SoX3DInterface> find(const SoNode * node, const SoX3DContext * viewer);
+  // Which nodes are the default of the prototype for a field, so that they can be left
+  // out when the instance is written.
+  void setDefaultNodes(const std::string & name, const std::vector<SoNode *> & nodes);
+  SbBool isDefault(const std::string & name, const std::vector<SoNode *> & nodes) const;
   typedef std::vector<std::pair<const SoNode *, std::shared_ptr<const SoX3DInterface> > > List;
   static List findAll(const SoX3DContext * top);
 
   std::string name; // of the prototype
+  std::shared_ptr<SoX3DPrototype> prototype; // which can be an external one
   const SoX3DContext * top; // the scene it is in, which can have been destroyed
   std::map<std::string, Field> fields;
   std::vector<std::string> order; // the names of the fields
+  std::map<std::string, std::vector<std::shared_ptr<SoX3DWeakNode> > > defaults;
 
 private:
   void removeTargets(const SoNode * node);

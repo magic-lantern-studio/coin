@@ -600,7 +600,8 @@ SoDB::read(SoInput * in, SoBase *& base)
   }
 
 #ifdef HAVE_X3D
-  if (!valid && SoX3DDB::isX3DFile(in)) {
+  // Memory buffers are valid without a header, so that this must be tested as well.
+  if (SoX3DDB::isX3DFile(in)) {
     base = SoX3DDB::readAll(in);
     return (base != NULL);
   }
@@ -1300,7 +1301,8 @@ SoDB::readAllWrapper(SoInput * in, const SoType & grouptype)
   }
 
 #ifdef HAVE_X3D
-  if (!valid && SoX3DDB::isX3DFile(in)) {
+  // Memory buffers are valid without a header, so that this must be tested as well.
+  if (SoX3DDB::isX3DFile(in)) {
     SoX3DScene * scene = SoX3DDB::readAll(in);
     if (!scene || scene->isOfType(grouptype)) return scene;
     SoGroup * root = (SoGroup *)grouptype.createInstance();

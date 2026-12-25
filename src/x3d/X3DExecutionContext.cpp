@@ -130,7 +130,7 @@ SoX3DExecutionContext::getScene(void) const
 }
 
 /*!
-  Returns "VRML" for the Classic VRML encoding, "XML", or "SCRIPTED" if the scene is
+  Returns "VRML" for the Classic VRML encoding, "XML", "BINARY", or "SCRIPTED" if the scene is
   not from a file.
 */
 SbString

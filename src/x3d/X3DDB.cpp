@@ -42,15 +42,16 @@
 
   \ingroup coin_X3Dnodes
 
-  Files can be in the Classic VRML encoding (.x3dv, ISO/IEC 19776-2) or the XML
-  encoding (.x3d, ISO/IEC 19776-1), also when compressed with gzip if Coin can
-  read that. SoDB::readAll() uses this class for such files, so it is only needed
+  Files can be in the Classic VRML encoding (.x3dv, ISO/IEC 19776-2), the XML
+  encoding (.x3d, ISO/IEC 19776-1), or the compressed binary encoding (.x3db,
+  ISO/IEC 19776-3), and also compressed with gzip if Coin can read that. Files which
+  are encrypted or signed are not supported. SoDB::readAll() uses this class for such files, so it is only needed
   to get the SoX3DScene without a cast, or to set limits.
 
   Syntax errors are reported with SoReadError, and nothing is read then. If the
   file uses something which is not supported, or is not correct otherwise, there
   is a warning from SoDebugError, and that part of the scene is left out. The
-  messages have the name of the file and the line.
+  messages have the name of the file, and the line if there are lines.
 */
 
 /*!
@@ -83,12 +84,12 @@
 
 #include <Inventor/X3Dnodes/SoX3DDB.h>
 
-#include <cstring>
 #include <string>
 
 #include <Inventor/SoInput.h>
 #include <Inventor/X3Dnodes/SoX3DScene.h>
 
+#include "x3d/SoX3DFastInfosetP.h"
 #include "x3d/SoX3DReadersP.h"
 #include "x3d/SoX3DSceneBuilderP.h"
 
@@ -123,8 +124,9 @@ SoX3DDB::isX3DFile(SoInput * in)
   // file. It puts other headers back.
   if (in->getIVVersion() > 0.0f || in->getNumBytesRead() > 0) return FALSE;
 
-  static const char * const starts[] = {
-    "#X3D ", "<?xml", "<X3D", "<!DOCTYPE X3D", "\xef\xbb\xbf<?xml", "\xef\xbb\xbf<X3D", "\xef\xbb\xbf#X3D "
+  static const std::string starts[] = {
+    "#X3D ", "<?xml", "<X3D", "<!DOCTYPE X3D", "\xef\xbb\xbf<?xml", "\xef\xbb\xbf<X3D", "\xef\xbb\xbf#X3D ",
+    std::string(SoX3DFastInfoset::MAGIC, sizeof(SoX3DFastInfoset::MAGIC))
   };
   std::string text;
   SbBool found = FALSE, possible = TRUE;
@@ -133,9 +135,9 @@ SoX3DDB::isX3DFile(SoInput * in)
     text += c;
     possible = FALSE;
     for (size_t i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
-      if (strncmp(starts[i], text.c_str(), text.length()) != 0) continue;
+      if (starts[i].compare(0, text.length(), text) != 0) continue;
       possible = TRUE;
-      if (strlen(starts[i]) == text.length()) found = TRUE;
+      if (starts[i].length() == text.length()) found = TRUE;
     }
   }
   for (size_t i = text.length(); i > 0; i--) in->putBack(text[i - 1]);
@@ -161,6 +163,12 @@ so_x3d_read(SoInput * in, SoX3DSceneBuilder & builder)
     builder.error(0, "The file could not be read.");
     return FALSE;
   }
+  const std::string magic(SoX3DFastInfoset::MAGIC, sizeof(SoX3DFastInfoset::MAGIC));
+  size_t start = 0;
+  // The XML declaration can be there in the binary encoding too.
+  if (text.compare(0, 5, "<?xml") == 0) start = text.find("?>") + 2;
+  if (start != 1 && text.compare(start, magic.length(), magic) == 0) return so_x3d_read_binary(text, builder);
+
   if (text.compare(0, 3, "\xef\xbb\xbf") == 0) text.erase(0, 3); // byte order mark
 
   return !text.empty() && text[0] == '#' ?

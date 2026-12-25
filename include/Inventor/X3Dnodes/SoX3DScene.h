@@ -33,8 +33,10 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 \**************************************************************************/
 
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <Inventor/X3Dnodes/SoX3DExecutionContext.h>
 #include <Inventor/nodes/SoSubNode.h>
@@ -115,6 +117,7 @@ private:
   friend class SoX3DPointer;
   friend class SoX3DSceneBuilder;
   friend class SoX3DSceneP;
+  friend class SoX3DSceneWriter;
   friend class SoX3DScript;
   const std::shared_ptr<SoX3DContext> & getContext(void) const;
   void setNamedNode(const std::string & name, const SoX3DNodeRef & node);
@@ -124,6 +127,8 @@ private:
   void setExport(const std::string & name, const SoX3DNodeRef & node);
   void addImportRoute(const SoX3DImportRoute & route);
   void connectImports(void);
+  const std::map<std::string, SoX3DNodeRef> & getExports(void) const;
+  const std::vector<SoX3DImportRoute> & getImportRoutes(void) const;
 
   SoX3DSceneP * pimpl;
 };

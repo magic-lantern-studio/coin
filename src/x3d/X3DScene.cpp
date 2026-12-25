@@ -1020,6 +1020,18 @@ SoX3DScene::addImportRoute(const SoX3DImportRoute & route)
   }
 }
 
+const std::map<std::string, SoX3DNodeRef> &
+SoX3DScene::getExports(void) const
+{
+  return PRIVATE(this)->exports;
+}
+
+const std::vector<SoX3DImportRoute> &
+SoX3DScene::getImportRoutes(void) const
+{
+  return PRIVATE(this)->importroutes;
+}
+
 // Makes the routes to nodes in other files, if those have been read. When they are
 // removed, the connections of the nodes in them are too.
 void

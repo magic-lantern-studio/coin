@@ -567,6 +567,11 @@ SoX3DValueParser::readField(const char * x3dtype, SoField * field, const double 
               return FALSE;
             }
             if (!rotation || i == 3) value *= scale;
+            // The largest float is a bit larger than that if it is written with few digits.
+            static const double TOO_LARGE = 3.4028235677973366e38;
+            if (!isdouble && std::fabs(value) > FLT_MAX && std::fabs(value) < TOO_LARGE) {
+              value = value < 0.0 ? -FLT_MAX : FLT_MAX;
+            }
             if (!isdouble && std::fabs(value) > FLT_MAX) {
               return this->fail("A number is too large");
             }

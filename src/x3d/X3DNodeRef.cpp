@@ -107,6 +107,25 @@ SoX3DInterface::removeTargets(const SoNode * node)
 }
 
 void
+SoX3DInterface::setDefaultNodes(const std::string & fieldname, const std::vector<SoNode *> & values)
+{
+  std::vector<std::shared_ptr<SoX3DWeakNode> > & list = this->defaults[fieldname];
+  list.clear();
+  for (size_t i = 0; i < values.size(); i++) list.push_back(std::make_shared<SoX3DWeakNode>(values[i]));
+}
+
+SbBool
+SoX3DInterface::isDefault(const std::string & fieldname, const std::vector<SoNode *> & values) const
+{
+  const std::map<std::string, std::vector<std::shared_ptr<SoX3DWeakNode> > >::const_iterator it = this->defaults.find(fieldname);
+  if (it == this->defaults.end() || it->second.size() != values.size()) return FALSE;
+  for (size_t i = 0; i < values.size(); i++) {
+    if (it->second[i]->get() != values[i]) return FALSE;
+  }
+  return TRUE;
+}
+
+void
 SoX3DInterface::add(SoNode * node, const std::shared_ptr<const SoX3DInterface> & interface)
 {
   if (!instances) {
@@ -280,6 +299,7 @@ SoX3DInterfaceCopies::get(const std::shared_ptr<const SoX3DInterface> & interfac
   if (found != this->copies.end()) return found->second;
   const std::shared_ptr<SoX3DInterface> links(new SoX3DInterface);
   links->name = interface->name;
+  links->prototype = interface->prototype;
   links->top = this->top;
   for (size_t i = 0; i < interface->order.size(); i++) {
     const std::string & name = interface->order[i];
@@ -290,6 +310,15 @@ SoX3DInterfaceCopies::get(const std::shared_ptr<const SoX3DInterface> & interfac
       const SoX3DInterface::Target target = { this->find(field.targets[j].node), field.targets[j].field };
       if (target.node) links->addTarget(name, target);
     }
+  }
+  std::map<std::string, std::vector<std::shared_ptr<SoX3DWeakNode> > >::const_iterator it;
+  for (it = interface->defaults.begin(); it != interface->defaults.end(); ++it) {
+    std::vector<SoNode *> nodes;
+    for (size_t i = 0; i < it->second.size(); i++) {
+      SoNode * copy = it->second[i]->get() ? this->find(it->second[i]->get()) : NULL;
+      if (copy) nodes.push_back(copy);
+    }
+    if (nodes.size() == it->second.size()) links->setDefaultNodes(it->first, nodes);
   }
   this->copies[interface.get()] = links;
   SoNode * copy = node ? this->find(node) : NULL;

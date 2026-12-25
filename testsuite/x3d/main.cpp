@@ -84,6 +84,8 @@
 #include <Inventor/X3Dnodes/SoX3DNodes.h>
 #include <Inventor/X3Dnodes/SoX3DScriptEngine.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
+#include <Inventor/X3Dnodes/SoToX3DAction.h>
+#include <Inventor/X3Dnodes/SoX3DWriteAction.h>
 
 namespace {
 
@@ -3353,6 +3355,21 @@ SoX3DScene * readXml(const std::string & nodes)
   return readText(xmlHeader + "<Scene>" + nodes + "</Scene></X3D>");
 }
 
+// A file has the axis and angle of rotations, which are rounded.
+bool sameValue(const SoField & a, const SoField & b)
+{
+  if (a.isSame(b)) return true;
+  if (a.getTypeId() != b.getTypeId()) return false;
+  if (a.isOfType(SoSFRotation::getClassTypeId())) {
+    return static_cast<const SoSFRotation &>(a).getValue().equals(static_cast<const SoSFRotation &>(b).getValue(), 1e-6f);
+  }
+  if (!a.isOfType(SoMFRotation::getClassTypeId())) return false;
+  const SoMFRotation & ra = static_cast<const SoMFRotation &>(a), & rb = static_cast<const SoMFRotation &>(b);
+  bool same = ra.getNum() == rb.getNum();
+  for (int i = 0; same && i < ra.getNum(); i++) same = ra[i].equals(rb[i], 1e-6f);
+  return same;
+}
+
 // Compares the X3D fields of two nodes, and the nodes in them.
 void compareNodes(SoNode * a, SoNode * b, const std::string & where, std::map<SoNode *, SoNode *> & seen)
 {
@@ -3378,9 +3395,19 @@ void compareNodes(SoNode * a, SoNode * b, const std::string & where, std::map<So
     return;
   }
   const SoX3DTypeInfo::NodeInfo * info = SoX3DTypeInfo::find(a->getTypeId());
-  for (int i = 0; i < info->numfields; i++) {
-    SoField * fa = a->getField(info->fields[i].name), * fb = b->getField(info->fields[i].name);
-    const std::string label = where + "/" + info->name + "." + info->fields[i].name;
+  std::vector<std::string> names;
+  for (int i = 0; i < info->numfields; i++) names.push_back(info->fields[i].name);
+  if (a->isOfType(SoX3DScript::getClassTypeId())) {
+    const SoX3DScript * sa = static_cast<SoX3DScript *>(a), * sb = static_cast<SoX3DScript *>(b);
+    check(sa->getNumUserFields() == sb->getNumUserFields(), where + ": different number of fields");
+    for (int i = 0; i < sa->getNumUserFields(); i++) {
+      names.push_back(sa->getUserField(i)->name);
+      check(names.back() == sb->getUserField(i)->name, where + ": different fields");
+    }
+  }
+  for (size_t i = 0; i < names.size(); i++) {
+    SoField * fa = a->getField(names[i].c_str()), * fb = b->getField(names[i].c_str());
+    const std::string label = where + "/" + info->name + "." + names[i];
     SoFieldList ca, cb;
     check(fa->getConnections(ca) == fb->getConnections(cb), label + ": different routes");
     for (int j = 0; j < ca.getLength(); j++) {
@@ -3398,7 +3425,7 @@ void compareNodes(SoNode * a, SoNode * b, const std::string & where, std::map<So
       check(ma.getNum() == mb.getNum(), label + ": different number of nodes");
       for (int j = 0; j < ma.getNum(); j++) compareNodes(ma[j], mb[j], label, seen);
     }
-    else check(fa->isSame(*fb), label + ": different values");
+    else check(sameValue(*fa, *fb), label + ": different values");
   }
 }
 
@@ -3414,6 +3441,21 @@ void compareScenes(SoX3DScene * a, SoX3DScene * b)
   for (int i = 0; i < a->getNumMeta(); i++) {
     check(a->getMetaName(i) == b->getMetaName(i) && a->getMetaContent(i) == b->getMetaContent(i), "META");
   }
+}
+
+std::string writeX3D(SoNode * node, SoX3DWriteAction::Encoding encoding)
+{
+  SoOutput out;
+  out.setBuffer(malloc(1000), 1000, realloc);
+  SoX3DWriteAction action(&out);
+  action.setEncoding(encoding);
+  action.apply(node);
+  void * data;
+  size_t size;
+  out.getBuffer(data, size);
+  const std::string result(static_cast<char *>(data), size);
+  free(data);
+  return result;
 }
 
 std::string replaceAll(std::string text, const std::string & from, const std::string & to)
@@ -6105,6 +6147,709 @@ void testMovie()
   remove("x3dtest.mpg");
 }
 
+// *************************************************************************
+// Writing, the binary encoding and the conversion
+
+const SoX3DWriteAction::Encoding encodings[] = { SoX3DWriteAction::XML, SoX3DWriteAction::CLASSIC, SoX3DWriteAction::BINARY };
+
+SoX3DScene * readBytes(const std::string & data)
+{
+  SoInput in;
+  in.setBuffer(const_cast<char *>(data.data()), data.size());
+  SoX3DScene * scene = SoX3DDB::readAll(&in);
+  if (scene) scene->ref();
+  return scene;
+}
+
+// Writes the scene in all encodings, and reads it again.
+void checkWritten(SoX3DScene * scene, const std::string & what)
+{
+  for (int i = 0; i < 3; i++) {
+    const std::string label = what + ", encoding " + std::to_string(i) + ": ";
+    Messages messages;
+    const std::string data = writeX3D(scene, encodings[i]);
+    SoX3DScene * copy = readBytes(data);
+    check(copy != NULL, label + messages.errors);
+    check(messages.errors.empty() && messages.warnings.empty(), label + messages.errors + messages.warnings);
+    try { compareScenes(scene, copy); }
+    catch (const std::exception & e) { throw std::runtime_error(label + e.what() + "\n" + (i < 2 ? data : "")); }
+    check(writeX3D(copy, encodings[i]) == data, label + "the same is written again");
+    copy->unref();
+  }
+}
+
+// Returns the first node of a type, which can also be in a field.
+SoNode * findNode(SoNode * node, SoType type)
+{
+  if (!node || node->isOfType(type)) return node;
+  std::vector<SoNode *> nodes;
+  if (node->isOfType(SoX3DScene::getClassTypeId())) {
+    for (int i = 0; i < static_cast<SoGroup *>(node)->getNumChildren(); i++) nodes.push_back(static_cast<SoGroup *>(node)->getChild(i));
+  }
+  SoFieldList fields;
+  const int num = node->getFields(fields);
+  for (int i = 0; i < num; i++) {
+    if (fields[i]->isOfType(SoSFNode::getClassTypeId())) nodes.push_back(static_cast<SoSFNode *>(fields[i])->getValue());
+    else if (fields[i]->isOfType(SoMFNode::getClassTypeId())) {
+      const SoMFNode * list = static_cast<const SoMFNode *>(fields[i]);
+      for (int j = 0; j < list->getNum(); j++) nodes.push_back((*list)[j]);
+    }
+  }
+  SoNode * found = NULL;
+  for (size_t i = 0; i < nodes.size() && !found; i++) found = findNode(nodes[i], type);
+  return found;
+}
+
+template <class Type> Type * find(SoX3DScene * scene)
+{
+  SoNode * node = findNode(scene, Type::getClassTypeId());
+  check(node != NULL, std::string("no node of type ") + Type::getClassTypeId().getName().getString());
+  return static_cast<Type *>(node);
+}
+
+void testWriteScene()
+{
+  SoX3DScene * scene = readText(classicScene);
+  check(scene != NULL, "scene");
+  checkWritten(scene, "scene");
+  scene->unref();
+
+  scene = readText(classicHeader + "PROTO Ball [ initializeOnly SFFloat size 2 inputOutput SFColor color 1 0 0\n"
+                   "  inputOutput MFNode extra [ ] ]\n"
+                   "{ Transform { children [ Shape { appearance Appearance { material DEF M Material { diffuseColor IS color } }\n"
+                   "  geometry Sphere { radius IS size } } Group { children IS extra } ] } }\n"
+                   "DEF B Ball { size 3 extra [ Shape { geometry Box { } } ] }\nBall { }\n"
+                   "DEF I ColorInterpolator { key [ 0 1 ] keyValue [ 0 0 0 1 1 1 ] }\nROUTE I.value_changed TO B.color\n");
+  check(scene != NULL, "prototype");
+  for (int i = -1; i < 3; i++) {
+    SoX3DScene * copy = scene;
+    if (i < 0) copy->ref();
+    else copy = readBytes(writeX3D(scene, encodings[i]));
+    check(copy && copy->getNumChildren() == 3, "prototypes");
+    checkBox(copy->getChild(0), SbVec3f(-3, -3, -3), SbVec3f(3, 3, 3), "instance");
+    checkBox(copy->getChild(1), SbVec3f(-2, -2, -2), SbVec3f(2, 2, 2), "instance with defaults");
+    static_cast<SoX3DColorInterpolator *>(named(copy, "I"))->set_fraction = 0.5f;
+    processSensors();
+    const SoX3DMaterial * material = find<SoX3DMaterial>(copy);
+    check(near(material->diffuseColor.getValue(), SbVec3f(0.5f, 0.5f, 0.5f)), "route to an instance: " + eventText(SbVec3f(material->diffuseColor.getValue())));
+    copy->unref();
+  }
+  scene->unref();
+
+  // Values which are not easy to write.
+  scene = new SoX3DScene;
+  scene->ref();
+  SoX3DWorldInfo * info = new SoX3DWorldInfo;
+  const char * strings[] = { "", " ", "\"quotes\" 'and' \\ \\n", "<&>]]>", "a\nb\tc", "#no comment", "\xc3\xa4\xe2\x82\xac\xf0\x9f\x98\x80",
+                                   "[ 1, 2 ]", "&amp;" };
+  info->info.setValues(0, int(sizeof(strings) / sizeof(strings[0])), strings);
+  info->title = "a \"title\" \\";
+  scene->addChild(info);
+  SoX3DCoordinate * coord = new SoX3DCoordinate;
+  const SbVec3f points[] = { SbVec3f(0.1f, -0.0f, 1e-30f), SbVec3f(3.4028235e38f, 1.0f / 3.0f, 16777216.0f), SbVec3f(-1e-45f, 1e10f, 0.3f) };
+  coord->point.setValues(0, 3, points);
+  SoX3DShape * shape = new SoX3DShape;
+  SoX3DPointSet * pointset = new SoX3DPointSet;
+  pointset->coord = coord;
+  shape->geometry = pointset;
+  scene->addChild(shape);
+  // Two nodes with one name, and one without which is used twice.
+  SoX3DGroup * groups[2];
+  for (int i = 0; i < 2; i++) {
+    groups[i] = new SoX3DGroup;
+    groups[i]->addChild(shape);
+    scene->addChild(groups[i]);
+  }
+  for (int i = 0; i < 3; i++) {
+    SoX3DScene * copy = readBytes(writeX3D(scene, encodings[i]));
+    check(copy && copy->getNumChildren() == 4, "special values");
+    const SoX3DWorldInfo * read = static_cast<SoX3DWorldInfo *>(copy->getChild(0));
+    check(read->info == info->info && read->title == info->title, "strings");
+    const SoX3DPointSet * readpoints = static_cast<SoX3DPointSet *>(static_cast<SoX3DShape *>(copy->getChild(1))->geometry.getValue());
+    check(memcmp(static_cast<SoX3DCoordinate *>(readpoints->coord.getValue())->point.getValues(0), points, sizeof(points)) == 0, "numbers");
+    check(static_cast<SoX3DGroup *>(copy->getChild(2))->getChild(0) == copy->getChild(1), "shared node");
+    copy->unref();
+  }
+  groups[0]->setName("same");
+  groups[1]->setName("same");
+  // A connection which was not made in a file.
+  SoX3DPositionInterpolator * interpolator = new SoX3DPositionInterpolator;
+  SoX3DTransform * transform = new SoX3DTransform;
+  scene->addChild(interpolator);
+  scene->addChild(transform);
+  transform->translation.connectFrom(&interpolator->value_changed);
+  for (int i = 0; i < 3; i++) {
+    Messages messages;
+    SoX3DScene * copy = readBytes(writeX3D(scene, encodings[i]));
+    check(copy && copy->getNumChildren() == 6 && messages.warnings.empty(), "names and routes: " + messages.warnings);
+    check(copy->getChild(2)->getName() != copy->getChild(3)->getName(), "different names");
+    SoX3DTransform * target = static_cast<SoX3DTransform *>(copy->getChild(5));
+    SoField * master = NULL;
+    check(target->translation.getConnectedField(master) &&
+          master == &static_cast<SoX3DPositionInterpolator *>(copy->getChild(4))->value_changed, "route");
+    copy->unref();
+  }
+
+  // Names which are not UTF-8.
+  {
+    SoX3DScene * other = readText(classicHeader + "PROTO P\xd1 [ inputOutput SFFloat s\xe4 1 ] { Group { } }\n"
+                                  "DEF A\xfc P\xd1 { } DEF S Script { inputOnly SFTime i\xf6 }\n"
+                                  "DEF T TimeSensor { }\nROUTE T.time TO S.i\xf6\n");
+    check(other != NULL, "names which are not UTF-8");
+    for (int i = 0; i < 3; i++) {
+      SoX3DScene * copy = readBytes(writeX3D(other, encodings[i]));
+      check(copy && copy->getNumChildren() == 3 && copy->getNamedNode("A\xc3\xbc") != NULL, "names which were not UTF-8");
+      const SoField * input = copy->getChild(1)->getField("i\xc3\xb6");
+      check(input && input->isConnected(), "route to a field with such a name");
+      copy->unref();
+    }
+    other->unref();
+  }
+
+  // The usual functions of Coin must find out that it is X3D, also in memory.
+  for (int i = 0; i < 3; i++) {
+    const std::string data = writeX3D(scene, encodings[i]);
+    SoInput in, in2;
+    in.setBuffer(const_cast<char *>(data.data()), data.size());
+    SoSeparator * root = SoDB::readAll(&in);
+    check(root && root->isOfType(SoX3DScene::getClassTypeId()), "SoDB::readAll()");
+    root->ref();
+    root->unref();
+    in2.setBuffer(const_cast<char *>(data.data()), data.size());
+    SoNode * node = NULL;
+    check(SoDB::read(&in2, node) && node && node->isOfType(SoX3DScene::getClassTypeId()), "SoDB::read()");
+    node->ref();
+    node->unref();
+  }
+  {
+    // An Inventor scene in memory does not need a header.
+    const std::string data = "Cube { width 3 }";
+    SoInput in;
+    in.setBuffer(const_cast<char *>(data.data()), data.size());
+    SoSeparator * root = SoDB::readAll(&in);
+    check(root && root->getNumChildren() == 1 && root->getChild(0)->isOfType(SoCube::getClassTypeId()), "Inventor buffer");
+    root->ref();
+    root->unref();
+  }
+
+  // Only what is on a path.
+  SoPath * path = new SoPath(scene);
+  path->ref();
+  path->append(groups[1]);
+  SoOutput out;
+  out.setBuffer(malloc(1000), 1000, realloc);
+  SoX3DWriteAction action(&out);
+  check(action.getOutput() == &out && action.getEncoding() == SoX3DWriteAction::XML, "defaults");
+  action.apply(path);
+  void * data;
+  size_t size;
+  out.getBuffer(data, size);
+  const std::string text(static_cast<char *>(data), size);
+  free(data);
+  check(text.find("WorldInfo") == std::string::npos && text.find("PointSet") != std::string::npos &&
+        text.find("DEF='same'") != std::string::npos, "path: " + text);
+  path->unref();
+
+  // Nodes which are not from X3D must be converted before.
+  scene->addChild(new SoCube);
+  Messages messages;
+  SoX3DScene * copy = readBytes(writeX3D(scene, SoX3DWriteAction::XML));
+  check(copy && copy->getNumChildren() == 6 && messages.warnings.find("Cube") != std::string::npos, "Inventor node: " + messages.warnings);
+  copy->unref();
+  scene->unref();
+}
+
+// Makes files byte by byte, as the ITU-T X.891 standard has it.
+struct Infoset {
+  std::string data;
+  Infoset(const std::string & flags = std::string(1, '\0')) : data(std::string("\xe0\0\0\1", 4) + flags) { }
+  static std::string byte(int value) { return std::string(1, static_cast<char>(value)); }
+  // From the second bit.
+  static std::string name(const std::string & text)
+  {
+    if (text.size() <= 64) return byte(int(text.size()) - 1) + text;
+    return byte(0x40) + byte(int(text.size()) - 65) + text;
+  }
+  // From the fifth bit, after other bits.
+  static std::string value(int first, const std::string & text)
+  {
+    const int size = int(text.size());
+    if (size <= 8) return byte(first | (size - 1)) + text;
+    if (size <= 264) return byte(first | 8) + byte(size - 9) + text;
+    return byte(first | 12) + bytes(static_cast<unsigned int>(size - 265) >> 16 >> 8, 1) + byte((size - 265) >> 16) + byte((size - 265) >> 8) + byte(size - 265) + text;
+  }
+  void start(const std::string & element, bool attributes) { this->data += byte(attributes ? 0x7c : 0x3c) + name(element); }
+  void attribute(const std::string & key, const std::string & text) { this->data += byte(0x78) + name(key) + (text.empty() ? byte(0xff) : value(0, text)); }
+  // A value in a format, 2 for an alphabet or 3 for an algorithm.
+  void attribute(const std::string & key, int format, int index, const std::string & content)
+  {
+    this->data += byte(0x78) + name(key) + byte(format << 4 | (index - 1) >> 4) + value(((index - 1) & 15) << 4, content);
+  }
+  void end() { this->data += '\xf0'; }
+  void startScene(bool attribute = false)
+  {
+    this->start("X3D", true);
+    this->attribute("version", "3.3");
+    this->attribute("profile", "Immersive");
+    this->end();
+    this->start("Scene", attribute);
+  }
+};
+
+std::string bigEndian(unsigned int value) { const std::string b = bytes(value, 4); return std::string(b.rbegin(), b.rend()); }
+std::string bigEndian(const std::vector<int> & values)
+{
+  std::string result;
+  for (size_t i = 0; i < values.size(); i++) result += bigEndian(static_cast<unsigned int>(values[i]));
+  return result;
+}
+std::string bigFloats(const std::vector<float> & values)
+{
+  std::string result;
+  for (size_t i = 0; i < values.size(); i++) {
+    unsigned int bits;
+    memcpy(&bits, &values[i], 4);
+    result += bigEndian(bits);
+  }
+  return result;
+}
+
+// The zlib format without compression.
+std::string zlib(const std::string & text)
+{
+  unsigned int a = 1, b = 0;
+  for (size_t i = 0; i < text.size(); i++) {
+    a = (a + static_cast<unsigned char>(text[i])) % 65521;
+    b = (b + a) % 65521;
+  }
+  const unsigned int size = static_cast<unsigned int>(text.size());
+  return "\x78\x01\x01" + bytes(size, 2) + bytes(size ^ 0xffff, 2) + text + bigEndian(b << 16 | a);
+}
+
+// Packs the low bits of the values.
+std::string packBits(const std::vector<std::pair<unsigned int, int> > & values)
+{
+  std::string result;
+  int used = 0;
+  for (size_t i = 0; i < values.size(); i++) {
+    for (int bit = values[i].second - 1; bit >= 0; bit--, used++) {
+      if (used % 8 == 0) result += '\0';
+      if (values[i].first >> bit & 1) result.back() = static_cast<char>(result.back() | 0x80 >> used % 8);
+    }
+  }
+  return result;
+}
+
+// A flags byte with an initial vocabulary, which has the tables of the standard and
+// more alphabets or algorithms.
+std::string vocabulary(const std::string & content, int flags = 0) { return "\x20" + Infoset::byte(0x10 | flags >> 8) + Infoset::byte(flags) + Infoset::name("urn:web3d:x3d:fi-vocabulary-3.3") + content; }
+
+// Reads an element with one value of a format.
+std::string readValue(const char * element, const char * field, int format, int index, const std::string & content)
+{
+  Infoset file(vocabulary(""));
+  file.startScene();
+  file.start("Shape", false);
+  const bool inset = strcmp(element, "Coordinate") == 0;
+  if (inset) file.start("PointSet", false);
+  file.start(element, true);
+  file.attribute(field, format, index, content);
+  file.end();
+  for (int i = 0; i < (inset ? 5 : 4); i++) file.end();
+  file.end();
+  SoX3DScene * scene = readBytes(file.data);
+  if (!scene) return "error";
+  SoNode * node = static_cast<SoX3DShape *>(scene->getChild(0))->geometry.getValue();
+  if (inset) node = static_cast<SoX3DPointSet *>(node)->coord.getValue();
+  SbString text;
+  node->getField(field)->get(text);
+  scene->unref();
+  return replaceAll(replaceAll(replaceAll(text.getString(), "\n", ""), "  ", " "), "  ", " ");
+}
+
+void testBinary()
+{
+  {
+    Infoset file;
+    file.startScene();
+    file.start("WorldInfo", true);
+    file.attribute("title", "\xc3\xa4 text which is longer than eight bytes");
+    // UTF-16, with a pair of surrogates.
+    file.data += Infoset::byte(0x78) + Infoset::name("info") + Infoset::value(0x10, std::string("\0\"\x20\xac\xd8\x3d\xde\0\0\"", 10));
+    file.data += "\xff\xf0\xf0\xf0";
+    SoX3DScene * scene = readBytes(file.data);
+    check(scene && scene->getNumChildren() == 1 && scene->getProfile() == "Immersive", "file");
+    const SoX3DWorldInfo * info = static_cast<SoX3DWorldInfo *>(scene->getChild(0));
+    check(info->title.getValue() == "\xc3\xa4 text which is longer than eight bytes", "UTF-8");
+    check(info->info.getNum() == 1 && info->info[0] == "\xe2\x82\xac\xf0\x9f\x98\x80", "UTF-16");
+    scene->unref();
+
+    // Every file which ends too early, or has another byte, must not be a problem.
+    for (size_t i = 5; i < file.data.size() - 1; i++) {
+      Messages messages;
+      check(!readBytes(file.data.substr(0, i)) && !messages.errors.empty(), "file which ends too early");
+      for (int j = 0; j < 256; j += 5) {
+        std::string changed = file.data;
+        changed[i] = static_cast<char>(j);
+        SoX3DScene * other = readBytes(changed);
+        if (other) other->unref();
+      }
+    }
+  }
+
+  const std::string ints = "[ 0, 1, -1, 300, -70000 ]", floats = "[ 1.5 -2 0 ]";
+  const char * const line = "IndexedLineSet", * const coordinate = "Coordinate";
+  const auto expect = [&](const std::string & found, const std::string & expected, const std::string & what) {
+    check(found == expected, what + ": \"" + found + "\" instead of \"" + expected + "\"");
+  };
+  // The algorithms of Fast Infoset.
+  expect(readValue(line, "coordIndex", 3, 3, std::string("\0\0\0\1\xff\xff\1\x2c", 8)), "[ 0, 1, -1, 300 ]", "short");
+  expect(readValue(line, "coordIndex", 3, 4, bigEndian({ 0, 1, -1, 300, -70000 })), ints, "int");
+  expect(readValue(line, "coordIndex", 3, 5, bigEndian({ 0, 7, -1, -2 })), "[ 7, -2 ]", "long");
+  expect(readValue(line, "colorPerVertex", 3, 6, "\x30"), "FALSE", "boolean");
+  expect(readValue(coordinate, "point", 3, 7, bigFloats({ 1.5f, -2, 0 })), "1.5 -2 0", "float");
+  expect(readValue(coordinate, "point", 3, 8, bigEndian({ 0x3ff80000, 0, -0x40000000, 0, 0, 0 })), "1.5 -2 0", "double");
+  expect(readValue(coordinate, "point", 3, 10, "1.5 -2 0"), "1.5 -2 0", "CDATA");
+  // An alphabet, with four bits for each character and 1111 at the end.
+  expect(readValue(coordinate, "point", 2, 1, "\x1c\x5e\xa2\xe0" + std::string("\xff", 1)), "1.5 -2 0", "numeric alphabet");
+
+  // The algorithms of X3D, with the numbers of the standard and of other programs.
+  const std::string deltas = std::string("\1", 1) + bigEndian(5) + zlib(bigEndian({ 0, 1, -2, 301, -70300 }));
+  const std::string olddeltas = bigEndian(5) + std::string("\1", 1) + zlib(bigEndian({ 1, 2, -1, 302, -70299 }));
+  const std::string nodeltas = bigEndian(5) + std::string(1, '\0') + zlib(bigEndian({ 1, 2, 0, 301, -69999 }));
+  // 5 bits for the exponent, 3 for the fraction and one for the sign.
+  const std::vector<std::pair<unsigned int, int> > numbers = { { 0x84, 9 }, { 0x188, 9 }, { 0, 9 } };
+  std::vector<std::pair<unsigned int, int> > quantized = { { 5, 3 }, { 3, 5 }, { 1, 1 } };
+  const std::string start = packBits(quantized);
+  quantized.insert(quantized.end(), numbers.begin(), numbers.end());
+  const std::string range = std::string("\x13", 1) + bigEndian(100000) +
+    packBits({ { 100000, 19 }, { 100001, 19 }, { 99999, 19 }, { 100300, 19 }, { 30000, 19 } });
+  for (int i = 32; i <= 33; i++) {
+    const std::string label = i == 32 ? " of the standard" : " of other programs";
+    expect(readValue(coordinate, "point", 3, i, packBits(quantized)), "1.5 -2 0", "quantized" + label);
+    expect(readValue(line, "coordIndex", 3, i + 1, deltas), ints, "deltas" + label);
+    expect(readValue(line, "coordIndex", 3, i + 1, olddeltas), ints, "other deltas" + label);
+    expect(readValue(line, "coordIndex", 3, i + 1, nodeltas), ints, "no deltas" + label);
+    expect(readValue(coordinate, "point", 3, i + 2, start + bigEndian(3) + zlib(packBits(numbers))), "1.5 -2 0", "compressed quantized" + label);
+    expect(readValue(coordinate, "point", 3, i + 2, std::string("\5\3", 2) + bigEndian(4) + bigEndian(3) + zlib(packBits(numbers))),
+           "1.5 -2 0", "other compressed quantized" + label);
+    expect(readValue(coordinate, "point", 3, i + 3, zlib(bigFloats({ 1.5f, -2, 0 }))), "1.5 -2 0", "compressed float" + label);
+    expect(readValue(coordinate, "point", 3, i + 5, zlib(bigEndian({ 0x3ff80000, 0, -0x40000000, 0, 0, 0 }))), "1.5 -2 0", "compressed double" + label);
+    expect(readValue(line, "coordIndex", 3, i + 7, range), ints, "range" + label);
+  }
+  {
+    // Values which are not valid.
+    const struct { int index; std::string content, message; } bad[] = {
+      { 4, "abc", "The bytes of a value are not valid" }, { 50, "abc", "An encoding algorithm is not known" },
+      { 35, zlib("abc"), "The bytes of a value are not valid" }, { 35, "\x78\x01zzzzzzzz", "The bytes of a value are not valid" }
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+      Messages messages;
+      expect(readValue(coordinate, "point", 3, bad[i].index, bad[i].content), "error", "bad value");
+      check(messages.errors.find(bad[i].message) != std::string::npos, "bad value: " + messages.errors);
+    }
+    // What gets large when it is decompressed.
+    const SoX3DDB::Limits old = SoX3DDB::getLimits();
+    SoX3DDB::Limits limits = old;
+    limits.bytes = 10000;
+    SoX3DDB::setLimits(limits);
+    Messages messages;
+    const std::string found = readValue(coordinate, "point", 3, 35, zlib(std::string(12000, '\0')));
+    SoX3DDB::setLimits(old);
+    expect(found, "error", "limit");
+    check(messages.errors.find("limit") != std::string::npos, "limit: " + messages.errors);
+  }
+  {
+    // An alphabet and an algorithm which are in the file.
+    Infoset file(vocabulary(Infoset::byte(0) + Infoset::name("eurt") + Infoset::byte(0) + Infoset::name("my:algorithm"), 0xc00));
+    file.startScene();
+    file.start("Transform", false);
+    file.start("Switch", true);
+    file.attribute("whichChoice", "0");
+    file.end();
+    file.start("Collision", true);
+    file.attribute("enabled", 2, 16, packBits({ { 3, 3 }, { 2, 3 }, { 1, 3 }, { 0, 3 }, { 7, 3 } }));
+    file.data += "\xff\xf0\xf0\xf0\xf0\xf0";
+    SoX3DScene * scene = readBytes(file.data);
+    check(scene != NULL, "file with an alphabet");
+    scene->unref();
+    file.data = replaceAll(file.data, "my:algorithm", "my:algoritxx");
+    scene = readBytes(file.data);
+    check(scene != NULL, "file with an algorithm which is not used");
+    scene->unref();
+  }
+  const struct { std::string flags, message; } unsupported[] = {
+    { "\x40", "additional data" }, { "\x10", "notations or entities" },
+    { std::string("\x20\x10\0", 3) + Infoset::name("urn:other"), "The vocabulary \"urn:other\" is not known" }
+  };
+  for (size_t i = 0; i < 3; i++) {
+    Messages messages;
+    Infoset file(unsupported[i].flags);
+    file.startScene();
+    file.data += "\xf0\xf0\xf0";
+    check(!readBytes(file.data) && messages.errors.find(unsupported[i].message) != std::string::npos, "unsupported: " + messages.errors);
+  }
+  // Types of fields which do not exist, or are the name of something else.
+  const char * const types[] = { "NoType", "SFNothing", "Cube", "X3DGroup", "Field", "" };
+  for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    const std::string field = std::string("<field name='a' type='") + types[i] + "' accessType='inputOutput'/>";
+    Messages messages;
+    SoX3DScene * scenes[] = {
+      readText(xmlHeader + "<Scene><Script>" + field + "</Script></Scene></X3D>"),
+      readText(xmlHeader + "<Scene><ProtoDeclare name='P'><ProtoInterface>" + field +
+               "</ProtoInterface><ProtoBody><Group/></ProtoBody></ProtoDeclare></Scene></X3D>"),
+      readText(classicHeader + "PROTO P [ inputOutput " + types[i] + " a 1 ] { Group { } }")
+    };
+    for (int j = 0; j < 3; j++) {
+      if (scenes[j]) scenes[j]->unref();
+    }
+    check(!messages.errors.empty(), std::string("type of a field: ") + types[i]);
+  }
+  // Encryption and signatures.
+  expectError("<?xml version=\"1.0\"?><X3D version='3.3' profile='Immersive'><Scene>"
+              "<xenc:EncryptedData xmlns:xenc='http://www.w3.org/2001/04/xmlenc#'/></Scene></X3D>", "encrypted");
+  expectError("<?xml version=\"1.0\"?><X3D version='3.3' profile='Immersive'><Scene>"
+              "<Signature xmlns='http://www.w3.org/2000/09/xmldsig#'/></Scene></X3D>", "ignat");
+  {
+    Messages messages;
+    Infoset file;
+    file.startScene();
+    file.start("EncryptedData", false);
+    file.data += "\xf0\xf0\xf0\xf0";
+    check(!readBytes(file.data) && messages.errors.find("encrypted") != std::string::npos, "encrypted: " + messages.errors);
+  }
+}
+
+// Reads an Inventor file and converts it.
+SoX3DScene * convert(const std::string & text, std::string * warnings = NULL)
+{
+  SoInput in;
+  in.setBuffer(const_cast<char *>(text.data()), text.size());
+  SoSeparator * root = SoDB::readAll(&in);
+  check(root != NULL, "Inventor file: " + text);
+  root->ref();
+  Messages messages;
+  SoToX3DAction action;
+  action.apply(root);
+  SoX3DScene * scene = action.getX3DSceneGraph();
+  check(scene != NULL, "conversion");
+  scene->ref();
+  if (warnings) *warnings = messages.warnings;
+  else check(messages.warnings.empty(), "conversion: " + messages.warnings);
+
+  if (!warnings) {
+    scene->setProfile("Immersive"); // as it is written
+    // Nodes which are used several times get a name.
+    SoX3DScene * written = readBytes(writeX3D(scene, SoX3DWriteAction::XML));
+    check(written != NULL, "converted scene");
+    checkWritten(written, "converted scene");
+    written->unref();
+  }
+  // The same triangles and lines must be there.
+  const Triangles before = getTriangles(root), after = getTriangles(scene);
+  root->unref();
+  if (!warnings) {
+    check(before.points.size() == after.points.size(), "number of points: " + std::to_string(after.points.size()) + " instead of " +
+          std::to_string(before.points.size()) + " for " + text);
+  }
+  return scene;
+}
+
+void testConvert()
+{
+  const std::string header = "#Inventor V2.1 ascii\n";
+  SoX3DScene * scene = convert(header + "DEF VIEW PerspectiveCamera { position 1 2 10 focalDistance 10 heightAngle 1 }\n"
+                               "DEF LAMP PointLight { location 1 2 3 intensity 0.5 }\n"
+                               "Separator { Translation { translation 5 0 0 } Rotation { rotation 0 0 1 1.5707963 }\n"
+                               "  Material { diffuseColor 1 0 0 transparency 0.25 } DEF BOX Cube { width 4 } }\n"
+                               "Sphere { }");
+  check(scene->getNumChildren() == 4, "root nodes");
+  const SoX3DViewpoint * view = static_cast<SoX3DViewpoint *>(scene->getChild(0));
+  check(view->getName() == "VIEW" && near(view->position.getValue(), SbVec3f(1, 2, 10)) && view->fieldOfView.getValue() == 1.0f &&
+        near(view->centerOfRotation.getValue(), SbVec3f(1, 2, 0)), "camera");
+  check(!static_cast<SoX3DPointLight *>(scene->getChild(1))->global.getValue(), "light");
+  checkBox(scene->getChild(2), SbVec3f(4, -2, -1), SbVec3f(6, 2, 1), "transformed cube");
+  checkBox(scene->getChild(3), SbVec3f(-1, -1, -1), SbVec3f(1, 1, 1), "sphere after the separator");
+  const SoX3DMaterial * material = find<SoX3DMaterial>(scene);
+  check(near(material->diffuseColor.getValue(), SbVec3f(1, 0, 0)) && material->transparency.getValue() == 0.25f, "material");
+  scene->unref();
+
+  // The same nodes with the same state are the same shape.
+  scene = convert(header + "DEF PART Separator { Material { diffuseColor 0 1 0 } Cone { } }\nTranslation { translation 3 0 0 }\nUSE PART");
+  check(scene->getNumChildren() == 2, "used twice");
+  check(static_cast<SoX3DTransform *>(scene->getChild(1))->getChild(0) == scene->getChild(0), "shared node");
+  scene->unref();
+
+  // All children of a switch are there.
+  scene = convert(header + "Switch { whichChild 1 Cube { } Separator { Cone { } Sphere { } } Translation { } }");
+  const SoX3DSwitch * sw = find<SoX3DSwitch>(scene);
+  check(sw->whichChoice.getValue() == 1 && sw->getNumChildren() == 3 &&
+        sw->getChild(1)->isOfType(SoX3DGroup::getClassTypeId()), "switch");
+  scene->unref();
+  // What is after it has the state of the child.
+  scene = convert(header + "Switch { whichChild 0 Translation { translation 4 0 0 } } Cube { }");
+  checkBox(scene, SbVec3f(3, -1, -1), SbVec3f(5, 1, 1), "after a switch");
+  scene->unref();
+
+  scene = convert(header + "Separator { Coordinate3 { point [ 0 0 0, 1 0 0, 1 1 0, 0 1 0 ] }\n"
+                  "Material { diffuseColor [ 1 0 0, 0 1 0 ] } MaterialBinding { value PER_FACE_INDEXED }\n"
+                  "IndexedFaceSet { coordIndex [ 0, 1, 2, -1, 0, 2, 3, -1 ] materialIndex [ 1, 0 ] } }");
+  const SoX3DIndexedFaceSet * faces = find<SoX3DIndexedFaceSet>(scene);
+  check(!faces->colorPerVertex.getValue() && faces->colorIndex.getNum() == 2 && faces->colorIndex[0] == 1 &&
+        faces->coordIndex.getNum() == 8 && !faces->solid.getValue(), "faces");
+  scene->unref();
+  scene = convert(header + "Coordinate3 { point [ 0 0 0, 1 0 0, 1 1 0, 0 1 0 ] } DrawStyle { lineWidth 3 }\n"
+                  "BaseColor { rgb 0 0 1 } LineSet { numVertices [ 4 ] }");
+  const SoX3DIndexedLineSet * lines = find<SoX3DIndexedLineSet>(scene);
+  check(lines->coordIndex.getNum() == 5 && lines->coordIndex[4] == -1, "one line");
+  check(find<SoX3DLineProperties>(scene)->linewidthScaleFactor.getValue() == 3.0f, "line width");
+  check(near(find<SoX3DMaterial>(scene)->emissiveColor.getValue(), SbVec3f(0, 0, 1)), "line color");
+  scene->unref();
+  scene = convert(header + "Coordinate3 { point [ 0 0 0, 1 0 0, 1 1 0 ] } PointSet { }");
+  check(static_cast<SoX3DCoordinate *>(find<SoX3DPointSet>(scene)->coord.getValue())->point.getNum() == 3, "points");
+  scene->unref();
+
+  const char * const copies[] = {
+    "Array { numElements1 3 separation1 2 0 0 origin CENTER Cube { width 1 } }",
+    "MultipleCopy { matrix [ 1 0 0 0  0 1 0 0  0 0 1 0  -2 0 0 1, 1 0 0 0  0 1 0 0  0 0 1 0  2 0 0 1 ] Cube { width 1 } }",
+  };
+  for (int i = 0; i < 2; i++) {
+    scene = convert(header + copies[i]);
+    checkBox(scene, SbVec3f(-2.5f, -1, -1), SbVec3f(2.5f, 1, 1), "copies");
+    scene->unref();
+  }
+
+  // The texture must be at the same place.
+  scene = convert(header + "Texture2 { image 2 1 1 0x00 0xff wrapS CLAMP }\n"
+                  "Texture2Transform { translation 0.5 0.25 rotation 0.5 scaleFactor 2 2 center 0.5 0.5 } Cube { }");
+  {
+    const SoX3DTextureTransform * node = find<SoX3DTextureTransform>(scene);
+    const float angle = node->rotation.getValue();
+    SbMatrix matrix = SbMatrix::identity(), part;
+    const SbVec2f move = node->translation.getValue(), scale = node->scale.getValue();
+    part.setTranslate(SbVec3f(move[0], move[1], 0));
+    matrix.multRight(part);
+    part.setRotate(SbRotation(SbVec3f(0, 0, 1), angle));
+    matrix.multRight(part);
+    part.setScale(SbVec3f(scale[0], scale[1], 1));
+    matrix.multRight(part);
+    SbMatrix expected = SbMatrix::identity();
+    part.setTranslate(SbVec3f(-0.5f, -0.5f, 0));
+    expected.multRight(part);
+    part.setScale(SbVec3f(2, 2, 1));
+    expected.multRight(part);
+    part.setRotate(SbRotation(SbVec3f(0, 0, 1), 0.5f));
+    expected.multRight(part);
+    part.setTranslate(SbVec3f(1.0f, 0.75f, 0));
+    expected.multRight(part);
+    const SbVec3f points[] = { SbVec3f(0, 0, 0), SbVec3f(1, 0, 0), SbVec3f(0, 1, 0) };
+    for (int i = 0; i < 3; i++) {
+      SbVec3f a, b;
+      matrix.multVecMatrix(points[i], a);
+      expected.multVecMatrix(points[i], b);
+      check(near(a, b), "texture transform");
+    }
+    check(!find<SoX3DPixelTexture>(scene)->repeatS.getValue() && find<SoX3DPixelTexture>(scene)->repeatT.getValue(), "texture");
+  }
+  scene->unref();
+
+  scene = convert(header + "Font { name \"Times:Bold Italic\" size 2 } AsciiText { string [ \"a\", \"b\" ] justification CENTER }");
+  const SoX3DText * text = find<SoX3DText>(scene);
+  const SoX3DFontStyle * style = static_cast<SoX3DFontStyle *>(text->fontStyle.getValue());
+  check(text->string.getNum() == 2 && style->size.getValue() == 2.0f && style->style.getValue() == "BOLDITALIC" &&
+        style->justify[0] == "MIDDLE" && style->family[1] == "SERIF", "text");
+  scene->unref();
+
+  std::string warnings;
+  scene = convert(header + "OrthographicCamera { } ClipPlane { } Text2 { string \"a\" }", &warnings);
+  check(warnings.find("OrthographicCamera") != std::string::npos && warnings.find("ClipPlane") != std::string::npos &&
+        warnings.find("Text2") != std::string::npos, "warnings: " + warnings);
+  scene->unref();
+
+  {
+    SoSeparator * group = new SoSeparator;
+    group->ref();
+    SoCube * first = new SoCube, * second = new SoCube;
+    group->addChild(first);
+    group->addChild(second);
+    second->width.connectFrom(&first->width);
+    first->width = 5.0f;
+    Messages messages;
+    SoToX3DAction action;
+    action.apply(group);
+    check(messages.warnings.find("connections") != std::string::npos, "warning for a connection: " + messages.warnings);
+    checkBox(action.getX3DSceneGraph()->getChild(1), SbVec3f(-2.5f, -1, -1), SbVec3f(2.5f, 1, 1), "current value");
+    group->unref();
+  }
+
+  // Only the part on a path, and X3D nodes are used as they are.
+  SoSeparator * root = new SoSeparator;
+  root->ref();
+  root->addChild(new SoCone);
+  SoTranslation * translation = new SoTranslation;
+  translation->translation = SbVec3f(2, 0, 0);
+  root->addChild(translation);
+  SoCube * cube = new SoCube;
+  root->addChild(cube);
+  SoX3DShape * shape = new SoX3DShape;
+  shape->geometry = new SoX3DSphere;
+  root->addChild(shape);
+  SoPath * path = new SoPath(root);
+  path->ref();
+  path->append(cube);
+  SoToX3DAction action;
+  check(action.getX3DSceneGraph() == NULL, "no scene before");
+  action.apply(path);
+  check(action.getX3DSceneGraph() != NULL, "scene of a path");
+  checkBox(action.getX3DSceneGraph(), SbVec3f(1, -1, -1), SbVec3f(3, 1, 1), "path");
+  action.apply(root);
+  const SoX3DTransform * moved = static_cast<SoX3DTransform *>(action.getX3DSceneGraph()->getChild(1));
+  check(moved->getNumChildren() == 2 && moved->getChild(1) == shape, "X3D node");
+  path->unref();
+  root->unref();
+}
+
+void testConvertVRML()
+{
+  if (SoType::fromName("VRMLTransform") == SoType::badType()) throw Skip();
+  const std::string header = "#VRML V2.0 utf8\n";
+  std::string warnings;
+  SoX3DScene * scene = convert(header + "PROTO Ball [ field SFFloat size 1 ] { Shape { geometry Sphere { radius IS size } } }\n"
+                               "NavigationInfo { } Viewpoint { }\n"
+                               "DEF T Transform { translation 1 0 0 children [\n"
+                               "  Shape { appearance DEF A Appearance { material Material { diffuseColor 1 0 0 } } geometry Box { } }\n"
+                               "  Shape { appearance USE A geometry Text { string \"a\" fontStyle FontStyle { style \"BOLD\" } } } ] }\n"
+                               "Switch { whichChoice 1 choice [ Group { } DEF BALL Ball { size 2 } ] }\n"
+                               "LOD { range 5 level [ Group { } Group { } ] }\nCollision { collide FALSE }\n"
+                               "DEF C1 TimeSensor { cycleInterval 2 } DEF I1 PositionInterpolator { key [ 0 1 ] keyValue [ 0 0 0, 1 1 1 ] }\n"
+                               "DEF I2 PositionInterpolator { }\n"
+                               "DEF S Script { eventIn SFFloat in eventOut SFVec3f out field SFNode node USE T field MFInt32 list [ 1 2 ]\n"
+                               "  url \"javascript: function in(v) { }\" }\n"
+                               "ROUTE C1.fraction_changed TO I1.set_fraction\nROUTE C1.fraction_changed TO S.in\n"
+                               "ROUTE I1.value_changed TO T.set_translation\nROUTE I2.value_changed TO T.translation\n", &warnings);
+  check(warnings.empty(), "conversion: " + warnings);
+  const SoX3DNavigationInfo * navigation = find<SoX3DNavigationInfo>(scene);
+  check(navigation->type.getNum() == 2 && navigation->type[0] == "WALK", "NavigationInfo has another default");
+  check(near(find<SoX3DViewpoint>(scene)->position.getValue(), SbVec3f(0, 0, 10)), "default of the standard");
+  check(find<SoX3DSwitch>(scene)->getNumChildren() == 2 && find<SoX3DSwitch>(scene)->whichChoice.getValue() == 1, "choice");
+  check(find<SoX3DSwitch>(scene)->getChild(1)->getName() == "BALL", "name of an instance");
+  check(find<SoX3DLOD>(scene)->getNumChildren() == 2 && find<SoX3DLOD>(scene)->range[0] == 5.0f, "level");
+  check(!find<SoX3DCollision>(scene)->enabled.getValue(), "collide");
+  check(static_cast<SoX3DFontStyle *>(find<SoX3DText>(scene)->fontStyle.getValue())->style.getValue() == "BOLD", "font style");
+  SoX3DTransform * transform = static_cast<SoX3DTransform *>(named(scene, "T"));
+  check(static_cast<SoX3DShape *>(transform->getChild(0))->appearance.getValue() ==
+        static_cast<SoX3DShape *>(transform->getChild(1))->appearance.getValue(), "shared node");
+  SoX3DScript * script = static_cast<SoX3DScript *>(named(scene, "S"));
+  check(script->getNumUserFields() == 4 && static_cast<SoSFNode *>(script->getField("node"))->getValue() == transform &&
+        static_cast<SoMFInt32 *>(script->getField("list"))->getNum() == 2 &&
+        strncmp(script->url[0].getString(), "ecmascript:", 11) == 0, "script");
+  SoFieldList sources;
+  check(transform->translation.getConnections(sources) == 2, "two routes to one field");
+  sources.truncate(0);
+  check(script->getField("in")->getConnections(sources) == 1, "route to a script");
+  scene->unref();
+}
+
 } // namespace
 
 int main(int argc, char ** argv)
@@ -6132,6 +6877,8 @@ int main(int argc, char ** argv)
     { "lod", testLOD }, { "billboard", testBillboard }, { "collision", testCollisions },
     { "fog", testFog }, { "lineproperties", testLineProperties }, { "loadsensor", testLoadSensor },
     { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser },
+    { "writescene", testWriteScene }, { "binary", testBinary }, { "convert", testConvert },
+    { "convertvrml", testConvertVRML },
 #ifdef HAVE_X3D_SCRIPTING
   { "ecmascript", testEcmaScript },
 #endif // HAVE_X3D_SCRIPTING

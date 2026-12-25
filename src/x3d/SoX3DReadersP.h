@@ -48,5 +48,6 @@ class SoX3DSceneBuilder;
 SbBool so_x3d_read(SoInput * in, SoX3DSceneBuilder & builder);
 SbBool so_x3d_read_classic(const std::string & text, SoX3DSceneBuilder & builder);
 SbBool so_x3d_read_xml(const std::string & text, SoX3DSceneBuilder & builder);
+SbBool so_x3d_read_binary(const std::string & bytes, SoX3DSceneBuilder & builder);
 
 #endif // !COIN_SOX3DREADERSP_H
