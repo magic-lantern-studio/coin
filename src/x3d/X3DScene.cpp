@@ -96,6 +96,8 @@
 #include <Inventor/X3Dnodes/SoX3DSound.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 #include <Inventor/X3Dnodes/SoX3DTransformSensor.h>
+#include <Inventor/X3Dnodes/SoX3DPickSensorNode.h>
+#include <Inventor/X3Dnodes/SoX3DPickableGroup.h>
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>
 #include <Inventor/SoPickedPoint.h>
 #include <Inventor/actions/SoCallbackAction.h>
@@ -126,6 +128,8 @@
 #include "x3d/SoX3DEventsP.h"
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DNodeRefP.h"
+#include "x3d/SoX3DPickQueryP.h"
+#include "x3d/SoX3DPickerP.h"
 #include "x3d/SoX3DPointerP.h"
 #include "x3d/SoX3DViewP.h"
 
@@ -154,6 +158,7 @@ public:
   static void syncCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor)) {
     static_cast<SoX3DSceneP *>(closure)->sync();
     static_cast<SoX3DSceneP *>(closure)->updateSensors();
+    static_cast<SoX3DSceneP *>(closure)->updatePickSensors();
   }
   void sync(void);
   void collect(void);
@@ -161,7 +166,8 @@ public:
   void collectKept(SoX3DSceneP & destination) const;
   void updateCamera(void);
   SbMatrix getMatrix(const Chain & chain) const;
-  SbBool findNode(const SoNode * node, const SoNode * wanted, Chain & chain, std::set<const SoNode *> & visited) const;
+  SbBool findNode(SoNode * node, const SoNode * wanted, Chain & chain, std::set<const SoNode *> & without, std::vector<Chain> & found) const;
+  const std::vector<Chain> & findTarget(const SoNode * target);
   void setTarget(SoX3DTransformSensor * sensor);
   SbBool isUsed(const Chain & chain) const;
   template <class Action> void addScoped(Action * action, void (SoNode::*method)(Action *));
@@ -172,6 +178,8 @@ public:
   void updateCollisions(const SbVec3f & position, const SbTime & now);
   void setView(SoState * state);
   void updateSensors(void);
+  void findObjects(SoX3DPickSensorNode * picksensor, const std::vector<Chain> & places, SoX3DPickQuery & query);
+  void updatePickSensors(void);
   SbBool handleKey(SoHandleEventAction * action);
 
   struct Component { SbString name; int level; };
@@ -201,7 +209,7 @@ public:
   // destroyed without a notification.
   std::vector<SoX3DBindableNode *> bindables[NUM_KINDS];
   std::map<const SoNode *, Chain> chains; // to the first instance of those
-  std::map<const SoNode *, Chain> targets; // to the first instance of those of SoX3DTransformSensor, empty if there is none
+  std::map<const SoNode *, std::vector<Chain> > targets; // to all instances of the objects some sensors are for
   std::vector<std::pair<SoNode *, Chain> > lights;
   std::vector<SoNode *> scoped; // clip planes and fog which are root nodes, and so for all of the scene
   std::set<const SoNode *> single; // groups which only have to be searched once
@@ -228,6 +236,10 @@ public:
   SbBool hasposition;
   SbVec3f lastviewer; // the position of the previous view
   std::set<SoX3DEnvironmentalSensorNode *> updated; // these have a reference
+  typedef std::map<SoX3DPickSensorNode *, std::vector<Chain> > PickSensors;
+  PickSensors picksensors;
+  std::set<SoX3DPickSensorNode *> updatedpicksensors; // these have a reference
+  SoX3DPicker picker;
   SoX3DView view;
   SbBool hasview; // it has been rendered
   size_t numinstances;
@@ -269,6 +281,12 @@ SoX3DSceneP::collect(SoNode * node)
   if (node->isOfType(SoX3DEnvironmentalSensorNode::getClassTypeId())) {
     if (this->numinstances >= MAXINSTANCES) return FALSE;
     this->environmental[static_cast<SoX3DEnvironmentalSensorNode *>(node)].push_back(this->current);
+    this->numinstances++;
+    return TRUE;
+  }
+  if (node->isOfType(SoX3DPickSensorNode::getClassTypeId())) {
+    if (this->numinstances >= MAXINSTANCES) return FALSE;
+    this->picksensors[static_cast<SoX3DPickSensorNode *>(node)].push_back(this->current);
     this->numinstances++;
     return TRUE;
   }
@@ -322,6 +340,7 @@ SoX3DSceneP::collect(void)
   this->scoped.clear();
   this->keysensors.clear();
   this->environmental.clear();
+  this->picksensors.clear();
   this->collisions.clear();
   this->numinstances = 0;
   this->haspointing = FALSE;
@@ -593,35 +612,49 @@ SoX3DSceneP::setView(SoState * state)
   this->sensor.schedule();
 }
 
-// Finds the way to the first instance of a node.
+// Finds the ways to all instances of a node, but not more than MAXINSTANCES. Returns whether
+// there are any. Nodes without one are only searched once.
 SbBool
-SoX3DSceneP::findNode(const SoNode * node, const SoNode * wanted, Chain & chain, std::set<const SoNode *> & visited) const
+SoX3DSceneP::findNode(SoNode * node, const SoNode * wanted, Chain & chain, std::set<const SoNode *> & without, std::vector<Chain> & found) const
 {
-  if (node == wanted) return TRUE;
-  if (!node->isOfType(SoGroup::getClassTypeId()) || !visited.insert(node).second) return FALSE;
+  if (node == wanted) {
+    found.push_back(chain);
+    return TRUE;
+  }
+  // This also ends loops, as a node is in the set while it is searched.
+  if (!node->isOfType(SoGroup::getClassTypeId()) || !without.insert(node).second) return FALSE;
   const SoChildList * children = node->getChildren();
-  for (int i = 0; children && i < children->getLength(); i++) {
+  SbBool result = FALSE;
+  for (int i = 0; children && i < children->getLength() && found.size() < MAXINSTANCES; i++) {
     chain.push_back(i);
-    if (this->findNode((*children)[i], wanted, chain, visited)) return TRUE;
+    if (this->findNode((*children)[i], wanted, chain, without, found)) result = TRUE;
     chain.pop_back();
   }
-  return FALSE;
+  if (result) without.erase(node);
+  return result;
+}
+
+const std::vector<SoX3DSceneP::Chain> &
+SoX3DSceneP::findTarget(const SoNode * target)
+{
+  const std::map<const SoNode *, std::vector<Chain> >::const_iterator it = this->targets.find(target);
+  if (it != this->targets.end()) return it->second;
+  std::vector<Chain> & found = this->targets[target];
+  std::set<const SoNode *> without;
+  Chain chain;
+  (void) this->findNode(PUBLIC(this), target, chain, without, found);
+  return found;
 }
 
 void
 SoX3DSceneP::setTarget(SoX3DTransformSensor * transformsensor)
 {
   const SoNode * target = transformsensor->targetObject.getValue();
-  if (target && !this->targets.count(target)) {
-    Chain & chain = this->targets[target];
-    std::set<const SoNode *> visited;
-    if (!this->findNode(PUBLIC(this), target, chain, visited)) chain.clear();
-  }
-  if (!target || this->targets[target].empty()) {
+  if (!target || this->findTarget(target).empty()) {
     transformsensor->setTarget(NULL, SbMatrix::identity());
     return;
   }
-  const Chain & chain = this->targets[target];
+  const Chain & chain = this->findTarget(target)[0];
   const SbMatrix matrix = this->getMatrix(chain);
   SoPath * path = new SoPath(PUBLIC(this));
   path->ref();
@@ -696,6 +729,81 @@ SoX3DSceneP::updateSensors(void)
   this->view.previousposition = position;
   this->updateCollisions(position, now);
   this->view.hasprevious = TRUE;
+}
+
+// Finds the shapes a pick sensor can find.
+void
+SoX3DSceneP::findObjects(SoX3DPickSensorNode * picksensor, const std::vector<Chain> & places, SoX3DPickQuery & query)
+{
+  if (!picksensor->enabled.getValue() || !picksensor->pickingGeometry.getValue()) return;
+  std::set<const SoNode *> above;
+  for (size_t i = 0; i < places.size(); i++) {
+    const SoNode * node = PUBLIC(this);
+    for (size_t j = 0; j < places[i].size(); j++) {
+      above.insert(node);
+      node = (*node->getChildren())[places[i][j]];
+    }
+  }
+  const SoX3DPicker::Filter filter = [&](const SoX3DPickableGroup * group) -> SbBool { return picksensor->canPick(group); };
+  std::set<const SoNode *> known;
+  for (int i = 0; i < picksensor->pickTarget.getNum(); i++) {
+    SoNode * target = picksensor->pickTarget[i];
+    if (!target || !known.insert(target).second) continue;
+    const std::vector<Chain> & chains = this->findTarget(target);
+    for (size_t j = 0; j < chains.size(); j++) {
+      if (!this->isUsed(chains[j])) continue;
+      const SoNode * node = PUBLIC(this);
+      SbBool allowed = TRUE;
+      for (size_t k = 0; k < chains[j].size() && allowed; k++) {
+        if (node->isOfType(SoX3DPickableGroup::getClassTypeId())) allowed = filter(static_cast<const SoX3DPickableGroup *>(node));
+        node = (*node->getChildren())[chains[j][k]];
+      }
+      if (!allowed) continue;
+      // The matrix of the target is left out, as that is traversed.
+      const Chain parent(chains[j].begin(), chains[j].empty() ? chains[j].end() : chains[j].end() - 1);
+      query.picker.addObjects(target, this->getMatrix(parent), filter, above, query.objects);
+    }
+  }
+}
+
+// Unlike the others, these do not depend on the viewer.
+void
+SoX3DSceneP::updatePickSensors(void)
+{
+  this->sync(); // other events may have changed the scene
+  if (this->picksensors.empty() && this->updatedpicksensors.empty()) return;
+
+  // As for the others, everything is computed before the events.
+  std::vector<std::pair<SoX3DPickSensorNode *, SoX3DPickQuery> > updates;
+  PickSensors::const_iterator it;
+  for (it = this->picksensors.begin(); it != this->picksensors.end(); ++it) {
+    std::vector<SbMatrix> matrices;
+    for (size_t i = 0; i < it->second.size(); i++) {
+      const SbMatrix matrix = this->getMatrix(it->second[i]);
+      if (matrix.det4() != 0.0f) matrices.push_back(matrix);
+    }
+    updates.push_back(std::make_pair(it->first, SoX3DPickQuery(this->picker)));
+    SoX3DPickQuery & query = updates.back().second;
+    this->findObjects(it->first, it->second, query);
+    it->first->compute(query, matrices.empty() ? NULL : &matrices[0], int(matrices.size()));
+    if (this->updatedpicksensors.insert(it->first).second) it->first->ref();
+  }
+  this->picker.removeUnused();
+  std::vector<SoX3DPickSensorNode *> removed;
+  std::set<SoX3DPickSensorNode *>::const_iterator old;
+  for (old = this->updatedpicksensors.begin(); old != this->updatedpicksensors.end(); ++old) {
+    if (this->picksensors.count(*old)) continue;
+    updates.push_back(std::make_pair(*old, SoX3DPickQuery(this->picker)));
+    removed.push_back(*old);
+  }
+  {
+    const SoX3DEvents::Scope scope(SbTime::getTimeOfDay());
+    for (size_t i = 0; i < updates.size(); i++) updates[i].first->update(updates[i].second);
+  }
+  for (size_t i = 0; i < removed.size(); i++) {
+    this->updatedpicksensors.erase(removed[i]);
+    removed[i]->unref();
+  }
 }
 
 // Returns whether the key is used by a sensor.
@@ -792,6 +900,8 @@ SoX3DScene::~SoX3DScene()
   for (size_t i = 0; i < pimpl->kept.size(); i++) pimpl->kept[i]->unref();
   std::set<SoX3DEnvironmentalSensorNode *>::iterator node;
   for (node = pimpl->updated.begin(); node != pimpl->updated.end(); ++node) (*node)->unref();
+  std::set<SoX3DPickSensorNode *>::iterator picksensor;
+  for (picksensor = pimpl->updatedpicksensors.begin(); picksensor != pimpl->updatedpicksensors.end(); ++picksensor) (*picksensor)->unref();
   std::set<SoX3DSound *>::iterator sound;
   for (sound = pimpl->sounds.begin(); sound != pimpl->sounds.end(); ++sound) {
     (*sound)->stopPlaying();

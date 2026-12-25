@@ -322,9 +322,10 @@ SoX3DMeshGeometryNode::generatePrimitives(SoAction * action)
     SoFaceDetail facedetail;
     vertex.setDetail(&pointdetail);
 
-    // Picked points have texture coordinates also without a texture.
+    // Picked points have texture coordinates also without a texture. The callback action is for
+    // the pick sensors.
     const SoMultiTextureCoordinateElement * pickcoords = NULL;
-    if (action->isOfType(SoRayPickAction::getClassTypeId())) {
+    if (action->isOfType(SoRayPickAction::getClassTypeId()) || action->isOfType(SoCallbackAction::getClassTypeId())) {
       pickcoords = SoMultiTextureCoordinateElement::getInstance(state);
       if (pickcoords->getType(0) != SoMultiTextureCoordinateElement::EXPLICIT ||
           pickcoords->getNum(0) == 0) pickcoords = NULL;

@@ -3546,7 +3546,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 147, "number of node types: " + std::to_string(tested));
+  check(tested == 166, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -8587,6 +8587,728 @@ void testConvertVRML()
   scene->unref();
 }
 
+// ---- the nodes of package 7b
+
+// The events of a follower whose values are numbers, with a time the test sets.
+class FollowerUser {
+public:
+  FollowerUser(const std::string & text) : user("DEF N " + text)
+  {
+    this->node = this->user.get<SoX3DFollowerNode>("N");
+    this->active.reset(new Recorder<SoSFBool>(this->events, this->node->isActive, "active"));
+    this->value.reset(new Recorder<SoSFFloat>(this->events, this->field("value_changed"), "value"));
+  }
+  SoSFFloat & field(const char * name) { return *static_cast<SoSFFloat *>(this->node->getField(name)); }
+  void expect(const std::string & text, const std::string & what)
+  {
+    check(this->events.text == text, what + ": \"" + this->events.text + "\" instead of \"" + text + "\"");
+    this->events.text.clear();
+  }
+  // At this time, there is only a value.
+  void at(double time, double wanted, const std::string & what)
+  {
+    setTime(time);
+    const float found = this->field("value_changed").getValue();
+    check(std::fabs(found - wanted) < 1e-4, what + ": " + std::to_string(found) + " instead of " + std::to_string(wanted));
+    check(this->node->isActive.getValue() != 0, what + ": active");
+    this->events.text.clear();
+  }
+  User user;
+  SoX3DFollowerNode * node;
+  Events events;
+  std::unique_ptr<Recorder<SoSFBool> > active;
+  std::unique_ptr<Recorder<SoSFFloat> > value;
+};
+
+void testChasers()
+{
+  SoDB::setRealTimeInterval(SbTime::zero());
+  setTime(1000);
+  // How far a transition is after a part of its time.
+  const auto part = [](double x) { return (1 - std::cos(M_PI * x)) / 2; };
+  {
+    FollowerUser u("ScalarChaser { }");
+    setTime(1001);
+    u.expect("value=0", "the initial value is sent once");
+    setTime(1002);
+    u.expect("", "nothing to do");
+    u.field("set_destination") = 10;
+    u.expect("", "the transition has not started yet");
+    setTime(1002.5);
+    u.expect("active=TRUE value=5", "half of the way");
+    u.at(1002.75, 10 * part(0.75), "three quarters");
+    setTime(1003);
+    u.expect("value=10 active=FALSE", "the end");
+    setTime(1004);
+    u.expect("", "after the end");
+    u.field("set_destination") = 10;
+    setTime(1005);
+    u.expect("", "the same destination");
+
+    // The next destination comes before the end.
+    u.field("set_destination") = 20;
+    u.at(1005.5, 15, "first transition");
+    u.field("set_destination") = 0;
+    u.at(1005.75, 10 + 10 * part(0.75) - 20 * part(0.25), "two transitions");
+    u.at(1006.25, 20 - 20 * part(0.75), "only the second one is left");
+    setTime(1006.5);
+    u.expect("value=0 active=FALSE", "the end of both");
+
+    // A value stops the transition, and another one starts there.
+    u.field("set_destination") = 10;
+    u.at(1007, 5, "before the value");
+    u.field("set_value") = 2;
+    u.expect("value=2 active=FALSE", "set_value");
+    setTime(1007.5);
+    u.expect("active=TRUE value=6", "from the new value");
+    u.field("set_value") = 10;
+    u.expect("value=10 active=FALSE", "the value is the destination");
+    setTime(1008);
+    u.expect("", "no transition");
+    // Both at the same time, in either order.
+    u.field("set_destination") = 4;
+    u.field("set_value") = 0;
+    u.expect("value=0", "destination and value");
+    setTime(1008.5);
+    u.expect("active=TRUE value=2", "between them");
+    setTime(1009);
+    u.events.text.clear();
+    u.field("set_value") = 7;
+    u.field("set_destination") = 7;
+    u.expect("value=7", "both are the same");
+    setTime(1010);
+    u.expect("", "both are the same, later");
+
+    // Shorter than the time between updates.
+    u.field("set_destination") = 1;
+    setTime(1020);
+    u.expect("active=TRUE value=1", "a long time later");
+    setTime(1021);
+    u.expect("active=FALSE", "the end is sent at the next update");
+    // The clock is set back.
+    u.field("set_destination") = 3;
+    u.at(1021.5, 2, "before the clock is changed");
+    setTime(500);
+    u.at(500.25, 1 + 2 * part(0.75), "the transition continues");
+    setTime(1030);
+    u.events.text.clear();
+
+    // Very many destinations. The last one always is reached.
+    for (int i = 0; i <= 2000; i++) {
+      u.field("set_destination") = float(i % 7);
+      setTime(1030 + i / 1000.0);
+      const float now = u.field("value_changed").getValue();
+      check(now >= -1e-4f && now <= 6.0001f, "between the destinations: " + std::to_string(now));
+    }
+    setTime(1034);
+    check(u.field("value_changed").getValue() == float(2000 % 7) && !u.node->isActive.getValue(), "the last of many");
+  }
+  {
+    setTime(1040);
+    FollowerUser u("ScalarChaser { duration 4 initialValue 2 initialDestination 6 }");
+    setTime(1041);
+    u.at(1043, 4, "initial transition");
+    SoX3DFollowerNode * copy = static_cast<SoX3DFollowerNode *>(u.node->copy());
+    copy->ref();
+    check(!copy->isActive.getValue(), "a copy is not active");
+    setTime(1043.5);
+    setTime(1045.5);
+    check(std::fabs(static_cast<SoSFFloat *>(copy->getField("value_changed"))->getValue() - 4) < 1e-4f, "a copy starts again");
+    copy->unref();
+  }
+  {
+    FollowerUser u("ScalarChaser { duration 0 initialValue 1 initialDestination 1 }");
+    setTime(1050);
+    u.events.text.clear();
+    u.field("set_destination") = 5;
+    u.expect("value=5", "no duration");
+    setTime(1051);
+    u.expect("", "no duration, later");
+  }
+  {
+    // A loop of routes must end.
+    FollowerUser u("ScalarChaser { duration 0 } ROUTE N.value_changed TO N.set_destination");
+    setTime(1052);
+    u.events.text.clear();
+    u.field("set_destination") = 5;
+    u.expect("value=5", "a loop");
+    // One follows the other.
+    FollowerUser v("ScalarChaser { } DEF M ScalarChaser { } ROUTE N.value_changed TO M.set_destination");
+    setTime(1053);
+    setTime(1054);
+    v.field("set_destination") = 1;
+    for (int i = 0; i <= 30; i++) setTime(1054 + i / 10.0);
+    check(v.user.get<SoX3DScalarChaser>("M")->value_changed.getValue() == 1, "two chasers");
+  }
+  // The other types.
+  User user("DEF C ColorChaser { } DEF P PositionChaser { } DEF Q PositionChaser2D { } DEF R OrientationChaser { } "
+            "DEF V CoordinateChaser { initialValue [ 0 0 0, 1 1 1 ] initialDestination [ 0 0 0, 1 1 1 ] } DEF T TexCoordChaser2D { }");
+  setTime(1060);
+  SoX3DColorChaser * color = user.get<SoX3DColorChaser>("C");
+  SoX3DOrientationChaser * rotation = user.get<SoX3DOrientationChaser>("R");
+  SoX3DCoordinateChaser * points = user.get<SoX3DCoordinateChaser>("V");
+  SoX3DTexCoordChaser2D * texcoords = user.get<SoX3DTexCoordChaser2D>("T");
+  check(color->value_changed.getValue() == SbColor(0.8f, 0.8f, 0.8f) && points->value_changed.getNum() == 2, "initial values");
+  color->set_destination = SbColor(0, 0.4f, 1);
+  user.get<SoX3DPositionChaser>("P")->set_destination.setValue(2, 4, 6);
+  user.get<SoX3DPositionChaser2D>("Q")->set_destination.setValue(2, 4);
+  rotation->set_destination.setValue(SbVec3f(0, 0, 1), 2);
+  const SbVec3f v[] = { SbVec3f(2, 0, 0), SbVec3f(1, 3, 1) };
+  points->set_destination.setValues(0, 2, v);
+  const SbVec2f w[] = { SbVec2f(1, 2), SbVec2f(3, 4), SbVec2f(5, 6) };
+  texcoords->set_destination.setValues(0, 3, w);
+  check(texcoords->value_changed.getNum() == 3 && texcoords->value_changed[2] == w[2], "the first array is used immediately");
+  setTime(1060.5);
+  check(near(color->value_changed.getValue(), SbVec3f(0.4f, 0.6f, 0.9f)), "color");
+  check(near(user.get<SoX3DPositionChaser>("P")->value_changed.getValue(), SbVec3f(1, 2, 3)), "position");
+  check((user.get<SoX3DPositionChaser2D>("Q")->value_changed.getValue() - SbVec2f(1, 2)).length() < 1e-4f, "2D position");
+  check(rotation->value_changed.getValue().equals(SbRotation(SbVec3f(0, 0, 1), 1), 1e-4f), "rotation");
+  check(points->value_changed.getNum() == 2 && near(points->value_changed[0], SbVec3f(1, 0, 0)) && near(points->value_changed[1], SbVec3f(1, 2, 1)), "points");
+  // To the start again, so this adds the parts of both.
+  rotation->set_destination = SbRotation::identity();
+  setTime(1060.75);
+  check(rotation->value_changed.getValue().equals(SbRotation(SbVec3f(0, 0, 1), float(2 * part(0.75) - 2 * part(0.25))), 1e-4f), "two rotations");
+  points->set_destination.setValue(5, 5, 5);
+  check(points->value_changed.getNum() == 1 && points->value_changed[0] == SbVec3f(5, 5, 5) && !points->isActive.getValue(), "another number of points");
+  setTime(1062);
+  check(rotation->value_changed.getValue().equals(SbRotation::identity(), 1e-5f) && !rotation->isActive.getValue(), "the last rotation");
+}
+
+void testDampers()
+{
+  SoDB::setRealTimeInterval(SbTime::zero());
+  setTime(1000);
+  const double e = std::exp(-1.0);
+  {
+    FollowerUser u("ScalarDamper { order 1 tau 1 }");
+    setTime(1001);
+    u.expect("value=0", "the initial value is sent once");
+    setTime(1005);
+    u.field("set_destination") = 10;
+    u.expect("", "the transition has not started yet");
+    u.at(1006, 10 * (1 - e), "after tau");
+    u.at(1008, 10 * (1 - e * e * e), "after three times tau");
+    int num = 0;
+    while (u.node->isActive.getValue() && num++ < 100) setTime(1008 + num / 10.0);
+    // It ends when a thousandth is left, and one update later as that is tested first.
+    check(num >= 39 && num <= 42, "length of the transition: " + std::to_string(num));
+    check(u.field("value_changed").getValue() == 10, "the end is exact");
+    u.events.text.clear();
+    u.field("set_value") = 0;
+    u.expect("value=0", "set_value");
+    u.at(1021, 10 * (1 - e * std::exp(-(1020 - 1008 - num / 10.0))), "from the new value");
+  }
+  {
+    setTime(1100);
+    FollowerUser u("ScalarDamper { order 2 tau 1 tolerance 1 }");
+    setTime(1101);
+    u.field("set_destination") = 10;
+    double first = 10 * (1 - e), second = first * (1 - e);
+    u.at(1102, second, "two filters");
+    first += (10 - first) * (1 - e);
+    second += (first - second) * (1 - e);
+    u.at(1103, second, "two filters, second time");
+    // Now 1.35 and 1.76 are left, and then 0.50 and 0.99.
+    setTime(1104);
+    check(u.node->isActive.getValue() && u.field("value_changed").getValue() < 10, "outside of the tolerance");
+    setTime(1104.0001);
+    check(!u.node->isActive.getValue() && u.field("value_changed").getValue() == 10, "within the tolerance");
+  }
+  for (int order = 0; order <= 7; order++) {
+    setTime(1200);
+    FollowerUser u("ScalarDamper { tau 1 order " + std::to_string(order) + " }");
+    setTime(1201);
+    u.events.text.clear();
+    u.field("set_destination") = 1;
+    if (order == 0) u.expect("value=1", "no filters");
+    else u.at(1202, std::pow(1 - e, SbMin(order, 5)), "number of filters");
+  }
+  {
+    setTime(1300);
+    FollowerUser u("ScalarDamper { tau 0 }");
+    setTime(1301);
+    u.events.text.clear();
+    u.field("set_destination") = 3;
+    u.expect("value=3", "without a delay");
+    // The time can be changed at any time.
+    static_cast<SoX3DDamperNode *>(u.node)->tau = SbTime(1.0);
+    static_cast<SoX3DDamperNode *>(u.node)->tolerance = 0;
+    u.field("set_destination") = 1e6f;
+    setTime(1302);
+    check(u.node->isActive.getValue() != 0, "tau is changed");
+    int num = 0;
+    while (u.node->isActive.getValue() && num++ < 20000) setTime(1302 + num / 100.0);
+    check(num > 1000 && num < 10000, "it ends without a tolerance: " + std::to_string(num));
+    check(u.field("value_changed").getValue() == 1e6f, "exact without a tolerance");
+  }
+  {
+    // Not a number must not go on forever.
+    setTime(1500);
+    FollowerUser u("ScalarDamper { }");
+    setTime(1501);
+    u.field("set_destination") = float(NAN);
+    setTime(1502);
+    setTime(1503);
+    check(!u.node->isActive.getValue(), "not a number");
+  }
+  User user("DEF C ColorDamper { order 1 tau 1 } DEF P PositionDamper { order 1 tau 1 } DEF Q PositionDamper2D { order 1 tau 1 } DEF R OrientationDamper { order 1 tau 1 } "
+            "DEF V CoordinateDamper { order 1 tau 1 initialValue [ 0 0 0, 0 0 0 ] initialDestination [ 1 0 0, 0 2 0 ] } DEF T TexCoordDamper2D { order 1 tau 1 }");
+  setTime(1600);
+  user.get<SoX3DColorDamper>("C")->set_destination = SbColor(0, 0, 0);
+  user.get<SoX3DPositionDamper>("P")->set_destination.setValue(1, 2, 3);
+  user.get<SoX3DPositionDamper2D>("Q")->set_destination.setValue(1, 2);
+  // The other way around is shorter.
+  user.get<SoX3DOrientationDamper>("R")->set_destination.setValue(SbVec3f(0, 1, 0), float(2 * M_PI - 1));
+  SoX3DTexCoordDamper2D * texcoords = user.get<SoX3DTexCoordDamper2D>("T");
+  texcoords->set_destination.setValue(1, 1);
+  texcoords->set_destination.setValue(3, 1);
+  setTime(1601);
+  const float done = float(1 - e);
+  check(near(user.get<SoX3DColorDamper>("C")->value_changed.getValue(), SbVec3f(1, 1, 1) * float(0.8 * e)), "color");
+  check(near(user.get<SoX3DPositionDamper>("P")->value_changed.getValue(), SbVec3f(1, 2, 3) * done), "position");
+  check((user.get<SoX3DPositionDamper2D>("Q")->value_changed.getValue() - SbVec2f(1, 2) * done).length() < 1e-4f, "2D position");
+  SbVec3f turned, wanted;
+  user.get<SoX3DOrientationDamper>("R")->value_changed.getValue().multVec(SbVec3f(1, 0, 0), turned);
+  SbRotation(SbVec3f(0, 1, 0), -done).multVec(SbVec3f(1, 0, 0), wanted);
+  check(near(turned, wanted), "rotation: " + eventText(turned) + " instead of " + eventText(wanted));
+  SoX3DCoordinateDamper * points = user.get<SoX3DCoordinateDamper>("V");
+  check(points->value_changed.getNum() == 2 && near(points->value_changed[1], SbVec3f(0, 2 * done, 0)), "points");
+  check((texcoords->value_changed[0] - SbVec2f(1 + 2 * done, 1)).length() < 1e-4f, "texture coordinates");
+}
+
+// A scene with a pick sensor S, whose results are written as text.
+class PickUser {
+public:
+  PickUser(const std::string & nodes) : user(nodes), sensor(user.get<SoX3DPickSensorNode>("S")) { this->update(); }
+  void update(void) { SoDB::getSensorManager()->processDelayQueue(TRUE); }
+  void points(const std::string & wanted, const std::string & what, const char * name = "pickedPoint")
+  {
+    this->update();
+    std::string text;
+    const SoMFVec3f * field = static_cast<const SoMFVec3f *>(this->sensor->getField(name));
+    for (int i = 0; i < field->getNum(); i++) text += (i ? " " : "") + eventText((*field)[i]);
+    check(text == wanted, what + ": \"" + text + "\" instead of \"" + wanted + "\"");
+  }
+  // The names of the nodes.
+  std::string nodes(void)
+  {
+    std::string text;
+    for (int i = 0; i < this->sensor->pickedGeometry.getNum(); i++) {
+      const SoNode * node = this->sensor->pickedGeometry[i];
+      text += (i ? " " : "") + std::string(node ? node->getName().getString() : "NULL");
+    }
+    check((this->sensor->isActive.getValue() != 0) == !text.empty(), "active: " + text);
+    return text;
+  }
+  void expect(const std::string & wanted, const std::string & what)
+  {
+    this->update();
+    const std::string found = this->nodes();
+    check(found == wanted, what + ": \"" + found + "\" instead of \"" + wanted + "\"");
+  }
+  User user;
+  SoX3DPickSensorNode * sensor;
+};
+
+void testLinePick()
+{
+  const std::string line = "LinePickSensor { pickTarget USE T pickingGeometry LineSet { vertexCount 2 coord DEF C Coordinate { point [ 0 0 0, 12 0 0 ] } } ";
+  const std::string boxes = "DEF T Group { children [ Transform { translation 14 0 0 children DEF B Shape { geometry Box { } } } "
+                            "DEF M Transform { translation 10 0 0 children DEF A Shape { geometry DEF G Box { } } } ] } ";
+  const char * const types[] = { "BOUNDS", "GEOMETRY" };
+  for (int i = 0; i < 2; i++) {
+    const std::string type = std::string("intersectionType \"") + types[i] + "\" ";
+    PickUser u(boxes + "DEF P Transform { translation 5 0 0 children DEF S " + line + type + "sortOrder \"ALL_SORTED\" } }");
+    const std::string what = types[i];
+    u.expect("A A B B", what + ", shapes");
+    u.points("(4 0 0) (6 0 0) (8 0 0) (10 0 0)", what + ", points");
+    u.points("(-1 0 0) (1 0 0) (-1 0 0) (1 0 0)", what + ", normals", "pickedNormal");
+    const std::string texcoord = i ? "(0.5 0.5 0)" : "(0 0 0)";
+    u.points(texcoord + " " + texcoord + " " + texcoord + " " + texcoord, what + ", texture coordinates", "pickedTextureCoordinate");
+
+    // No events if nothing has changed, and only those for what has.
+    int nummoves = 0, numnodes = 0;
+    SoFieldSensor s1([](void * closure, SoSensor *) { ++*static_cast<int *>(closure); }, &nummoves), s2([](void * closure, SoSensor *) { ++*static_cast<int *>(closure); }, &numnodes);
+    s1.setPriority(0);
+    s2.setPriority(0);
+    s1.attach(u.sensor->getField("pickedPoint"));
+    s2.attach(&u.sensor->pickedGeometry);
+    u.user.scene->touch();
+    u.update();
+    u.update();
+    check(nummoves == 0 && numnodes == 0, what + ", nothing has changed");
+    u.user.get<SoX3DTransform>("M")->translation.setValue(10.5f, 0, 0);
+    u.points("(4.5 0 0) (6.5 0 0) (8 0 0) (10 0 0)", what + ", moved");
+    check(nummoves == 1 && numnodes == 0, what + ", events after moving");
+    u.user.get<SoX3DBox>("G")->size.setValue(1, 1, 1);
+    u.points("(5 0 0) (6 0 0) (8 0 0) (10 0 0)", what + ", another size");
+    s1.detach();
+    s2.detach();
+
+    // The sensor is turned, so it finds the other one first, and scaled.
+    SoX3DTransform * place = u.user.get<SoX3DTransform>("P");
+    place->translation.setValue(17, 0, 0);
+    place->rotation.setValue(SbVec3f(0, 0, 1), float(M_PI));
+    place->scale.setValue(2, 3, 4);
+    u.expect("B B A A", what + ", turned");
+    u.points("(1 0 0) (2 0 0) (3 0 0) (3.5 0 0)", what + ", turned");
+    u.points("(-1 0 0) (1 0 0) (-1 0 0) (1 0 0)", what + ", turned, normals", "pickedNormal");
+    u.user.get<SoX3DCoordinate>("C")->point.set1Value(1, SbVec3f(0.4f, 0, 0));
+    u.expect("", what + ", too short");
+    u.points("", what + ", too short");
+    // Completely in a box.
+    place->translation.setValue(14, 0, 0);
+    u.points(i ? "" : "(0 0 0)", what + ", inside");
+  }
+  const std::string geometry = line + "intersectionType \"GEOMETRY\" ";
+  {
+    PickUser u(boxes + "Transform { translation 5 0 0 children DEF S " + geometry + "} }");
+    u.expect("A", "the closest one");
+    u.points("(4 0 0)", "the closest point");
+    u.sensor->sortOrder = "ANY";
+    check(u.nodes() == "A", "any one");
+    u.sensor->sortOrder = "ALL";
+    u.expect("B B A A", "all, in the order of the scene");
+    u.sensor->enabled = FALSE;
+    u.expect("", "disabled");
+    u.sensor->enabled = TRUE;
+    u.expect("B B A A", "enabled");
+    SoX3DPickSensorNode * copy = static_cast<SoX3DPickSensorNode *>(u.sensor->copy());
+    copy->ref();
+    check(!copy->isActive.getValue() && copy->pickedGeometry.getNum() == 0, "a copy");
+    copy->unref();
+  }
+  {
+    // The distance is that to the start of the own line, in the scene.
+    const auto expect = [&](const std::string & scale, const std::string & wanted) {
+      PickUser u("DEF T Group { children [ Transform { translation 3 0 0 children DEF A Shape { geometry Box { } } } Transform { translation 0 10 0 children DEF B Shape { geometry Box { } } } ] } "
+                 "Transform { " + scale + " children DEF S LinePickSensor { intersectionType \"GEOMETRY\" pickTarget USE T pickingGeometry IndexedLineSet { coordIndex [ 0 1 -1 2 3 ] "
+                 "coord Coordinate { point [ 0 0 0, 100 0 0, 0 0 0, 0 100 0 ] } } } }");
+      u.expect(wanted, "two lines, " + scale);
+    };
+    expect("scale 1 1 1", "A");
+    expect("scale 0.01 1 1", "B"); // the first line ends before the box
+  }
+}
+
+void testLinePickSurfaces()
+{
+  // A line in or through a polygon.
+  const auto expect = [](const std::string & what, const std::string & shape, const std::string & from, const std::string & to, const std::string & wanted) {
+    PickUser u("DEF A Shape { geometry " + shape + " } DEF S LinePickSensor { intersectionType \"GEOMETRY\" sortOrder \"ALL_SORTED\" pickTarget USE A "
+               "pickingGeometry LineSet { vertexCount 2 coord Coordinate { point [ " + from + ", " + to + " ] } } }");
+    u.points(wanted, what);
+  };
+  const std::string square = "IndexedFaceSet { coordIndex [ 0 1 2 3 ] coord Coordinate { point [ 0 0 0, 4 0 0, 4 4 0, 0 4 0 ] } }";
+  expect("through the middle", square, "2 2 1", "2 2 -1", "(2 2 0)");
+  expect("through a corner", square, "4 4 1", "4 4 -1", "(4 4 0)");
+  expect("next to it", square, "4.01 4 1", "4.01 4 -1", "");
+  expect("ends on it", square, "1 2 1", "1 2 0", "(1 2 0)");
+  expect("ends before it", square, "1 2 1", "1 2 0.01", "");
+  expect("in the plane, from outside", square, "-1 1 0", "2 1 0", "(0 1 0)");
+  expect("in the plane, to the outside", square, "2 1 0", "7 1 0", "(4 1 0)");
+  expect("in the plane, inside", square, "1 1 0", "3 1 0", "(1 1 0)");
+  expect("in the plane, across", square, "-1 1 0", "5 1 0", "(0 1 0) (4 1 0)");
+  expect("in the plane, outside", square, "-1 5 0", "5 5 0", "");
+  expect("along an edge", square, "-1 0 0", "5 0 0", "(0 0 0) (4 0 0)");
+  const std::string concave = "IndexedFaceSet { convex FALSE coordIndex [ 0 1 2 3 4 5 6 7 ] coord Coordinate { point [ 0 0 0, 6 0 0, 6 4 0, 4 4 0, 4 2 0, 2 2 0, 2 4 0, 0 4 0 ] } }";
+  expect("concave, both ends inside", concave, "1 3 0", "5 3 0", "(2 3 0) (4 3 0)");
+  expect("concave, not across the gap", concave, "1 1 0", "5 1 0", "(1 1 0)");
+  expect("through the gap", concave, "3 3 1", "3 3 -1", "");
+  // Two polygons next to each other have the same point.
+  expect("on a common edge", "IndexedFaceSet { coordIndex [ 0 1 2 3 -1 1 4 5 2 ] coord Coordinate { point [ 0 0 0, 1 0 0, 1 1 0, 0 1 0, 2 0 0, 2 1 0 ] } }", "1 0.5 1", "1 0.5 -1", "(1 0.5 0)");
+  expect("a cylinder", "Cylinder { }", "0.1 5 0.2", "0.1 -5 0.2", "(0.1 1 0.2) (0.1 -1 0.2)");
+  expect("a line without a length", square, "2 2 0", "2 2 0", "");
+  expect("lines are not surfaces", "IndexedLineSet { coordIndex [ 0 1 ] coord Coordinate { point [ -1 0 0, 1 0 0 ] } }", "0 -1 0", "0 1 0", "");
+  // Values at each vertex are used.
+  PickUser u("DEF A Shape { geometry IndexedFaceSet { coordIndex [ 0 1 2 ] coord Coordinate { point [ 0 0 0, 4 0 0, 0 4 0 ] } texCoord TextureCoordinate { point [ 0 0, 1 0, 0 2 ] } "
+             "normal Normal { vector [ 1 0 0, 1 0 0, 1 0 0 ] } } } "
+             "Transform { rotation 0 0 1 1.5707963 children DEF S LinePickSensor { intersectionType \"GEOMETRY\" pickTarget USE A pickingGeometry LineSet { vertexCount 2 coord Coordinate { point [ 1 -2 1, 1 -2 -1 ] } } } }");
+  u.points("(1 -2 0)", "in a turned sensor");
+  u.points("(0.5 0.5 0)", "interpolated texture coordinates", "pickedTextureCoordinate");
+  u.points("(0 -1 0)", "normal of the shape", "pickedNormal");
+}
+
+void testPointPick()
+{
+  const auto expect = [](const std::string & what, const std::string & type, const std::string & shapes, const std::string & points, const std::string & nodes, const std::string & found) {
+    PickUser u("DEF T Group { children [ " + shapes + " ] } DEF S PointPickSensor { sortOrder \"ALL\" intersectionType \"" + type + "\" pickTarget USE T "
+               "pickingGeometry PointSet { coord Coordinate { point [ " + points + " ] } } }");
+    u.expect(nodes, what);
+    u.points(found, what);
+  };
+  const std::string box = "DEF A Shape { geometry Box { } } ", sphere = "DEF B Shape { geometry Sphere { } } ";
+  const std::string turned = "Transform { rotation 0 0 1 0.7853982 children DEF C Shape { geometry Box { } } } ";
+  expect("inside, on it and outside", "GEOMETRY", box, "0 0 0, 0.5 -0.9 0.9, 1 0 0, 1 1 1, 1.01 0 0, 5 5 5", "A A A A", "(0 0 0) (0.5 -0.9 0.9) (1 0 0) (1 1 1)");
+  expect("box, bounds", "BOUNDS", box, "0 0 0, 1.01 0 0", "A", "(0 0 0)");
+  expect("sphere", "GEOMETRY", sphere, "0.9 0.9 0, 0.6 0.6 0", "B", "(0.6 0.6 0)");
+  expect("sphere, bounds", "BOUNDS", sphere, "0.9 0.9 0, 0.6 0.6 0", "B B", "(0.9 0.9 0) (0.6 0.6 0)");
+  expect("turned", "GEOMETRY", turned, "1.3 0 0, 0.9 0.9 0", "C", "(1.3 0 0)");
+  expect("turned, bounds", "BOUNDS", turned, "1.3 0 0, 0.9 0.9 0", "C", "(1.3 0 0)");
+  expect("each point in each shape", "GEOMETRY", box + turned, "0 0 0, 0.9 0.9 0.9, 1.3 0 0", "A C A C", "(0 0 0) (0 0 0) (0.9 0.9 0.9) (1.3 0 0)");
+  expect("no volume", "GEOMETRY", "Shape { geometry IndexedFaceSet { coordIndex [ 0 1 2 3 ] coord Coordinate { point [ 0 0 0, 4 0 0, 4 4 0, 0 4 0 ] } } }", "2 2 0.1, 2 2 -0.1", "", "");
+  expect("mirrored", "GEOMETRY", "Transform { scale -1 1 1 children DEF D Shape { geometry Cone { } } }", "0 -0.9 0, 0 0.9 0.5", "D", "(0 -0.9 0)");
+  // Points in lines with the edges and corners of the triangles, and an open and a concave surface.
+  expect("in line with corners", "GEOMETRY", "DEF E Shape { geometry IndexedFaceSet { coordIndex [ 0 2 1 -1 0 1 3 -1 0 3 2 -1 1 2 3 ] coord Coordinate { point [ 0 0 0, 4 0 0, 0 4 0, 0 0 4 ] } } }",
+         "1 1 1, 1 2 0.5, 2 2 2, -1 0 0, 5 0 0, -1 1 1, 1 5 1", "E E", "(1 1 1) (1 2 0.5)");
+  expect("one side is open", "GEOMETRY", "DEF F Shape { geometry Cylinder { top FALSE } }", "0 0 0, 0.3 0.5 0.2, 0 1.5 0, 0 -1.5 0, 1.5 0 0", "F F", "(0 0 0) (0.3 0.5 0.2)");
+  expect("concave", "GEOMETRY", "DEF H Shape { geometry Extrusion { convex FALSE crossSection [ 0 0, 0 4, 2 4, 2 2, 4 2, 4 4, 6 4, 6 0, 0 0 ] spine [ 0 0 0, 0 2 0 ] } }",
+         "1 1 3, 3 1 3, 5 1 3, 3 1 1, 3 3 1", "H H H", "(1 1 3) (5 1 3) (3 1 1)");
+  PickUser u("DEF T Group { children [ " + box + sphere + " ] } DEF S PointPickSensor { pickTarget USE T pickingGeometry PointSet { coord Coordinate { point [ 5 0 0, 0 0 0, 0.1 0 0 ] } } }");
+  u.points("(0 0 0)", "one of the points");
+  u.expect("A", "one of the shapes");
+}
+
+void testPrimitivePick()
+{
+  // Whether the geometry touches a small box around a point, for both types.
+  const auto expect = [](const std::string & what, const std::string & geometry, const std::string & point, bool actual, bool bounds, const std::string & sensor = "") {
+    for (int i = 0; i < 2; i++) {
+      PickUser u("Transform { translation " + point + " children DEF A Shape { geometry Box { size 0.2 0.2 0.2 } } } Transform { " + sensor + " children DEF S PrimitivePickSensor { "
+                 "pickTarget USE A intersectionType \"" + (i ? "BOUNDS" : "GEOMETRY") + "\" pickingGeometry " + geometry + " } }");
+      u.expect((i ? bounds : actual) ? "A" : "", what + (i ? ", bounds" : ", geometry"));
+    }
+  };
+  expect("sphere", "Sphere { }", "0.8 0.8 0", true, true); // the corner is at 0.99
+  expect("sphere, next to it", "Sphere { }", "0.82 0.82 0", false, true); // and here at 1.018
+  expect("sphere, inside", "Sphere { }", "0 0 0", true, true);
+  expect("sphere, outside", "Sphere { }", "1.2 0 0", false, false);
+  expect("box", "Box { size 2 4 6 }", "1.05 2.05 3.05", true, true);
+  expect("box, outside", "Box { size 2 4 6 }", "1.15 2.05 3.05", false, false);
+  expect("cylinder", "Cylinder { side FALSE top FALSE bottom FALSE }", "0 1.05 0", true, true);
+  expect("cylinder, next to it", "Cylinder { }", "0.82 0 0.82", false, true);
+  // The cone has a radius of 0.2 where the small box ends.
+  expect("cone", "Cone { }", "0.28 0.7 0", true, true);
+  expect("cone, next to it", "Cone { }", "0.32 0.7 0", false, true);
+  expect("cone, at the bottom", "Cone { }", "1.05 -1 0", true, true);
+  expect("cone, above it", "Cone { }", "0 1.2 0", false, false);
+  expect("not the same scale", "Sphere { }", "2.9 0 0", true, true, "scale 3 1 1");
+  expect("not the same scale, above it", "Sphere { }", "0 1.2 0", false, false, "scale 3 1 1");
+  expect("not the same scale, turned", "Sphere { }", "0 2.9 0", true, true, "rotation 0 0 1 1.5707963 scale 3 1 1");
+  expect("negative size", "Sphere { radius -1 }", "0 0 0", false, false);
+
+  const auto sorted = [](const std::string & geometry, const std::string & target, const std::string & wanted) {
+    PickUser u(target + "DEF S PrimitivePickSensor { sortOrder \"ALL_SORTED\" pickTarget USE T intersectionType \"GEOMETRY\" pickingGeometry " + geometry + " }");
+    u.expect(wanted, geometry);
+    u.sensor->sortOrder = "CLOSEST";
+    u.expect(wanted.substr(0, 1), geometry + ", closest");
+  };
+  const auto shape = [](const std::string & name, const std::string & place) {
+    return "Transform { translation " + place + " children DEF " + name + " Shape { geometry Box { size 0.2 0.2 0.2 } } } ";
+  };
+  const std::string three = "DEF T Group { children [ " + shape("A", "0 -0.5 0") + shape("B", "0 0.8 0") + shape("C", "0.2 0 0") + "] } ";
+  sorted("Cylinder { }", three, "C A B");
+  sorted("Sphere { }", three, "C A B");
+  sorted("Box { }", three, "C A B");
+  sorted("Cone { }", three, "B C A");
+  // A closed shape around the sensor, a surface through it, points and lines.
+  sorted("Sphere { }", "DEF T Group { children [ DEF A Shape { geometry Sphere { radius 5 } } DEF R Shape { geometry Rectangle2D { } } "
+         "DEF B Shape { geometry PointSet { coord Coordinate { point [ 0.5 0 0, 9 9 9 ] } } } DEF C Shape { geometry IndexedLineSet { coordIndex [ 0 1 ] coord Coordinate { point [ -5 0.9 0, 5 0.9 0 ] } } } "
+         "Transform { translation 3 0 0 children Shape { geometry Sphere { } } } ] } ", "A R B C");
+}
+
+void testVolumePick()
+{
+  const std::string tetrahedron = "IndexedFaceSet { coordIndex [ 0 1 2 -1 0 3 1 -1 0 2 3 -1 1 3 2 ] coord Coordinate { point [ 0 0 0, 4 0 0, 0 4 0, 0 0 4 ] } }";
+  const auto expect = [&](const std::string & what, const std::string & shape, bool actual, bool bounds, const std::string & sensor = "") {
+    for (int i = 0; i < 2; i++) {
+      PickUser u(shape + " Transform { " + sensor + " children DEF S VolumePickSensor { pickTarget USE T intersectionType \"" + (i ? "BOUNDS" : "GEOMETRY") + "\" pickingGeometry " + tetrahedron + " } }");
+      u.expect((i ? bounds : actual) ? "A" : "", what + (i ? ", bounds" : ", geometry"));
+    }
+  };
+  const auto box = [](const std::string & place) { return "DEF T Transform { translation " + place + " children DEF A Shape { geometry Box { size 1 1 1 } } }"; };
+  expect("a corner is inside", box("1.7 1.7 1.7"), true, true); // which is 1.2 1.2 1.2
+  expect("in the middle", box("1 1 1"), true, true);
+  expect("no corner is inside", box("1.9 1.9 1.9"), false, true);
+  expect("outside", box("5 0 0"), false, false);
+  expect("a triangle through it", "DEF T Group { children DEF A Shape { geometry TriangleSet { coord Coordinate { point [ -50 -50 1, 50 -50 1, 0 50 1 ] } } } }", false, true);
+  expect("a point", "DEF T Group { children DEF A Shape { geometry PointSet { coord Coordinate { point [ 9 9 9, 1 1 1 ] } } } }", true, true);
+  expect("scaled", box("1.9 1.9 1.9"), true, true, "scale 2 1.5 1");
+  // Holes and dents are filled.
+  PickUser u("DEF T Transform { translation 2 2 0 children DEF A Shape { geometry PointSet { coord Coordinate { point 0 0 0 } } } } DEF S VolumePickSensor { pickTarget USE T intersectionType \"GEOMETRY\" "
+             "pickingGeometry IndexedLineSet { coordIndex [ 0 1 -1 2 3 ] coord Coordinate { point [ 0 0 0, 4 4 0, 0 4 0, 4 0 0 ] } } }");
+  u.expect("A", "a flat hull");
+  u.user.get<SoX3DTransform>("T")->translation.setValue(2, 2, 0.01f);
+  u.expect("", "above a flat hull");
+  // The distance is between the centers.
+  PickUser v("DEF T Group { children [ Transform { translation 2 0 0 children DEF A Shape { geometry Box { } } } Transform { translation -1.5 0 0 children DEF B Shape { geometry Box { } } } ] } "
+             "DEF S VolumePickSensor { sortOrder \"ALL_SORTED\" pickTarget USE T intersectionType \"GEOMETRY\" pickingGeometry Sphere { radius 3 } }");
+  v.expect("B A", "sorted");
+  // Many points, most of which are outside.
+  std::string points;
+  for (int i = 0; i < 20000; i++) points += std::to_string(3 + std::cos(i * 0.7) * 2.5) + " " + std::to_string(std::sin(i * 0.7) * 2.95) + " " + std::to_string(i / 10000.0 - 1) + ", ";
+  PickUser w("DEF T Group { children DEF A Shape { geometry PointSet { coord Coordinate { point [ " + points + " ] } } } } DEF S VolumePickSensor { pickTarget USE T intersectionType \"GEOMETRY\" pickingGeometry Sphere { } }");
+  w.expect("A", "many points");
+}
+
+void testPickableGroup()
+{
+  // Which names of a group are found by those of a sensor.
+  const auto matches = [](const std::string & criterion, const std::string & sensor, const std::string & group, bool wanted) {
+    PickUser u("DEF T PickableGroup { objectType [ " + group + " ] children DEF A Shape { geometry Box { } } } "
+               "DEF S PrimitivePickSensor { matchCriterion \"" + criterion + "\" objectType [ " + sensor + " ] pickTarget USE T pickingGeometry Sphere { } }");
+    u.expect(wanted ? "A" : "", criterion + " " + sensor + " in " + group);
+  };
+  const std::string a = "\"A\" ", b = "\"B\" ", c = "\"C\" ", all = "\"ALL\" ", none = "\"NONE\" ";
+  const char * const criteria[] = { "MATCH_ANY", "MATCH_EVERY", "MATCH_ONLY_ONE" };
+  for (int i = 0; i < 3; i++) {
+    const std::string criterion = criteria[i];
+    matches(criterion, all, all, true);
+    matches(criterion, a, all, true);
+    matches(criterion, all, a, true);
+    matches(criterion, a, a, true);
+    matches(criterion, a, b, false);
+    matches(criterion, a, a + none, false);
+    matches(criterion, a, all + none, false);
+    matches(criterion, all + none, a, false);
+    matches(criterion, none, all, false);
+    matches(criterion, a, "", false);
+    matches(criterion, "", a, false);
+    matches(criterion, a + b, a + c, i != 1);
+    matches(criterion, a + b, a + b + c, i != 2);
+  }
+  // All of the groups above a shape count, but only on the way to it.
+  PickUser u("DEF G PickableGroup { children [ DEF T Group { children [ DEF H PickableGroup { objectType \"A\" children DEF A Shape { geometry Box { } } } DEF B Shape { geometry Box { } } ] } ] } "
+             "DEF S PrimitivePickSensor { objectType \"A\" sortOrder \"ALL\" pickTarget USE T pickingGeometry Sphere { } }");
+  u.expect("A B", "in groups");
+  u.user.get<SoX3DPickableGroup>("H")->pickable = FALSE;
+  u.expect("B", "not pickable");
+  u.user.get<SoX3DPickableGroup>("G")->objectType = "B";
+  u.expect("", "the group above the target");
+  SoX3DGroup * other = new SoX3DGroup;
+  other->addChild(u.user.get<SoX3DGroup>("T"));
+  u.user.scene->addChild(other);
+  u.expect("B", "another way to the target");
+}
+
+void testPickTargets()
+{
+  const std::string sensor = "DEF S PrimitivePickSensor { sortOrder \"ALL\" pickTarget USE T pickingGeometry Sphere { } } ";
+  {
+    PickUser u("DEF G Group { children [ DEF W Switch { whichChoice 0 children DEF P Transform { children DEF T Transform { children DEF A Shape { geometry Box { } } } } } ] } " + sensor);
+    u.expect("A", "in the scene");
+    u.user.get<SoX3DSwitch>("W")->whichChoice = -1;
+    u.expect("", "not chosen in a Switch");
+    u.user.get<SoX3DSwitch>("W")->whichChoice = 0;
+    u.user.get<SoX3DTransform>("P")->translation.setValue(5, 0, 0);
+    u.expect("", "moved with its parent");
+    // The same target at another place.
+    SoX3DGroup * other = new SoX3DGroup;
+    other->addChild(u.user.get<SoX3DTransform>("T"));
+    u.user.scene->addChild(other);
+    u.expect("A", "at two places");
+    u.user.scene->removeChild(other);
+    u.expect("", "only at the first place again");
+    u.user.get<SoX3DTransform>("P")->translation.setValue(0, 0, 0);
+    u.expect("A", "back");
+    u.sensor->ref();
+    SoX3DPickSensorNode * removed = u.sensor;
+    u.user.scene->removeChild(removed);
+    u.update();
+    check(!removed->isActive.getValue() && removed->pickedGeometry.getNum() == 0, "the sensor is removed");
+    u.user.scene->addChild(removed);
+    u.expect("A", "the sensor is added");
+    removed->unref();
+    u.user.scene->removeChild(u.user.get<SoX3DGroup>("G"));
+    u.expect("", "the target is removed");
+  }
+  {
+    PickUser u("DEF Q Transform { translation 9 0 0 children DEF S PrimitivePickSensor { pickTarget DEF T Group { children DEF A Shape { geometry Box { } } } pickingGeometry Sphere { } } } Transform { translation 1 0 0 children USE Q }");
+    u.expect("", "the target is not in the scene");
+    u.user.scene->addChild(u.user.get<SoX3DGroup>("T"));
+    u.expect("", "the sensor is at two other places");
+    u.user.get<SoX3DTransform>("Q")->translation.setValue(-1, 0, 0);
+    u.expect("A", "one of the places of the sensor");
+  }
+  {
+    // The transformations of the target and of those above and below it are each used once.
+    PickUser u("Transform { translation 10 0 0 children DEF T Transform { rotation 0 0 1 1.5707963 translation 0 3 0 children Transform { translation 4 0 0 children DEF A Shape { geometry Box { } } } } } "
+               "DEF S LinePickSensor { pickTarget USE T sortOrder \"ALL_SORTED\" intersectionType \"GEOMETRY\" pickingGeometry LineSet { vertexCount 2 coord Coordinate { point [ 10 0 0, 10 20 0 ] } } }");
+    u.points("(10 6 0) (10 8 0)", "a Transform is the target");
+    u.sensor->pickTarget = u.user.get<SoX3DShape>("A");
+    u.points("(10 6 0) (10 8 0)", "a shape is the target");
+  }
+  {
+    // What is in a prototype or another file is not reported itself.
+    PickUser u("PROTO X [ field MFNode others [ ] ] { Group { children [ Shape { geometry Box { } } Group { children IS others } ] } } DEF T Group { children [ DEF I X { } DEF A Shape { geometry Box { } } ] } " + sensor);
+    u.update();
+    check(u.sensor->pickedGeometry.getNum() == 2 && u.sensor->pickedGeometry[0] == u.user.scene->getNamedNode("I") && u.sensor->pickedGeometry[0]->isOfType(SoX3DGroup::getClassTypeId()), "a prototype");
+    u.expect("I A", "a prototype and a shape");
+    u.sensor->pickTarget = u.user.scene->getNamedNode("I");
+    u.expect("I", "a prototype is the target");
+    // For a sensor which is also in it, they are visible.
+    PickUser v("PROTO X [ outputOnly MFNode found ] { Group { children [ DEF B Shape { geometry Box { } } DEF K PrimitivePickSensor { pickTarget USE B pickingGeometry Sphere { } pickedGeometry IS found } ] } } "
+               "DEF I X { } DEF S PrimitivePickSensor { pickTarget USE I pickingGeometry Sphere { } }");
+    v.expect("I", "from the outside");
+    const SoX3DGroup * inside = v.user.get<SoX3DGroup>("I");
+    const SoX3DPickSensorNode * other = static_cast<SoX3DPickSensorNode *>(inside->getChild(1));
+    check(other->pickedGeometry.getNum() == 1 && other->pickedGeometry[0] == inside->getChild(0), "from the inside");
+  }
+  {
+    // The same for a file. A sensor in it can find what is there.
+    check(system("mkdir -p x3dprototest") == 0, "directory");
+    writeFile("picked.x3dv", classicHeader + "Shape { geometry Box { } } DEF K PrimitivePickSensor { pickTarget DEF Q Group { children DEF B Shape { geometry Box { } } } pickingGeometry Sphere { } } Group { children USE Q }");
+    PickUser u("DEF T Group { children Transform { translation 0.5 0 0 children DEF I Inline { url \"x3dprototest/picked.x3dv\" } } } " + sensor);
+    u.update();
+    u.expect("I", "a file");
+    const SoX3DInline * file = u.user.get<SoX3DInline>("I");
+    const SoX3DPickSensorNode * inside = static_cast<SoX3DPickSensorNode *>(file->getChild(1));
+    check(inside->pickedGeometry.getNum() == 1 && inside->pickedGeometry[0]->getName() == "B", "a sensor in a file");
+    remove("x3dprototest/picked.x3dv");
+  }
+  {
+    // One warning for each wrong value, not for each update.
+    const auto expectWarnings = [](const std::string & text, const std::string & wanted) {
+      Messages messages;
+      PickUser u("DEF T Group { children DEF A Shape { geometry Box { } } } DEF S " + text);
+      for (int i = 0; i < 3; i++) {
+        u.user.scene->touch();
+        u.update();
+      }
+      const size_t first = messages.warnings.find(wanted);
+      check(first != std::string::npos && messages.warnings.find(wanted, first + 1) == std::string::npos, "one warning: " + wanted + ", " + messages.warnings);
+    };
+    expectWarnings("LinePickSensor { pickTarget USE T pickingGeometry PointSet { } }", "pickingGeometry can not be a");
+    expectWarnings("PointPickSensor { pickTarget USE T pickingGeometry LineSet { } }", "pickingGeometry can not be a");
+    expectWarnings("PrimitivePickSensor { pickTarget USE T pickingGeometry LineSet { } }", "pickingGeometry can not be a");
+    expectWarnings("PrimitivePickSensor { pickTarget USE T pickingGeometry Box { } sortOrder \"FIRST\" }", "sortOrder");
+    expectWarnings("PrimitivePickSensor { pickTarget USE T pickingGeometry Box { } intersectionType \"EXACT\" }", "intersectionType");
+    expectWarnings("PrimitivePickSensor { pickTarget USE T pickingGeometry Box { } matchCriterion \"MATCH\" }", "matchCriterion");
+    // Nothing to do is not wrong.
+    Messages messages;
+    PickUser u("DEF S LinePickSensor { } VolumePickSensor { pickingGeometry Box { } } PointPickSensor { pickingGeometry PointSet { } }");
+    u.expect("", "nothing");
+    check(messages.warnings.empty() && messages.errors.empty(), "messages for nothing");
+  }
+  {
+    // The place which is found is the destination of a follower.
+    SoDB::setRealTimeInterval(SbTime::zero());
+    setTime(2000);
+    PickUser u("DEF T Transform { children DEF A Shape { geometry Box { } } } DEF S LinePickSensor { pickTarget USE T pickingGeometry LineSet { vertexCount 2 coord Coordinate { point [ 5 0 0, -5 0 0 ] } } } "
+               "DEF F CoordinateChaser { } ROUTE S.pickedPoint TO F.set_destination");
+    setTime(2001);
+    SoX3DCoordinateChaser * chaser = u.user.get<SoX3DCoordinateChaser>("F");
+    setTime(2002);
+    check(near(chaser->value_changed[0], SbVec3f(1, 0, 0)), "at the first place");
+    u.user.get<SoX3DTransform>("T")->translation.setValue(2, 0, 0);
+    u.update();
+    setTime(2002.5);
+    check(near(chaser->value_changed[0], SbVec3f(2, 0, 0)), "half of the way");
+    setTime(2003);
+    check(near(chaser->value_changed[0], SbVec3f(3, 0, 0)), "at the new place");
+  }
+  {
+    // The sensor hides its own target when it finds it.
+    PickUser u("DEF T Group { } " + sensor +
+               "DEF I IntegerTrigger { integerKey -1 } DEF W Switch { whichChoice 0 children DEF U Transform { children DEF B Shape { geometry Box { } } } } "
+               "ROUTE S.isActive TO I.set_boolean ROUTE I.triggerValue TO W.whichChoice");
+    u.sensor->pickTarget = u.user.get<SoX3DTransform>("U");
+    u.update();
+    u.update();
+    u.expect("", "the target is hidden when it is found");
+  }
+}
+
 } // namespace
 
 int main(int argc, char ** argv)
@@ -8603,6 +9325,8 @@ int main(int argc, char ** argv)
     { "volumes", testVolumes }, { "volumestyles", testVolumeStyles }, { "volumesegments", testVolumeSegments },
     { "splines", testSplines }, { "localfog", testLocalFog }, { "twosidedmaterial", testTwoSidedMaterial },
     { "texturebackground", testTextureBackground }, { "transformsensor", testTransformSensor }, { "cubemap", testCubeMap }, { "generatedcubemap", testGeneratedCubeMap },
+    { "chasers", testChasers }, { "dampers", testDampers }, { "linepick", testLinePick }, { "linepicksurfaces", testLinePickSurfaces }, { "pointpick", testPointPick },
+    { "primitivepick", testPrimitivePick }, { "volumepick", testVolumePick }, { "pickablegroup", testPickableGroup }, { "picktargets", testPickTargets },
     { "lines", testLines }, { "shapenode", testShapeNode },
     { "rendershapes", testRenderShapes },
     { "textures", testTextures }, { "texcoords", testTexCoords },

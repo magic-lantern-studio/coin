@@ -89,6 +89,10 @@ so_x3d_init(void)
   SoX3DPointingDeviceSensorNode::initClass();
   SoX3DDragSensorNode::initClass();
   SoX3DEnvironmentalSensorNode::initClass();
+  SoX3DFollowerNode::initClass();
+  SoX3DChaserNode::initClass();
+  SoX3DDamperNode::initClass();
+  SoX3DPickSensorNode::initClass();
   SoX3DChildrenNode::initClass();
   SoX3DGroupingNode::initClass();
   SoX3DInterpolatorNode::initClass();
@@ -136,6 +140,8 @@ so_x3d_init(void)
   SoX3DClipPlane::initClass();
   SoX3DCollision::initClass();
   SoX3DColor::initClass();
+  SoX3DColorChaser::initClass();
+  SoX3DColorDamper::initClass();
   SoX3DColorInterpolator::initClass();
   SoX3DColorRGBA::initClass();
   SoX3DComposedCubeMapTexture::initClass();
@@ -144,6 +150,8 @@ so_x3d_init(void)
   SoX3DComposedVolumeStyle::initClass();
   SoX3DCone::initClass();
   SoX3DCoordinate::initClass();
+  SoX3DCoordinateChaser::initClass();
+  SoX3DCoordinateDamper::initClass();
   SoX3DCoordinateDouble::initClass();
   SoX3DCoordinateInterpolator::initClass();
   SoX3DCoordinateInterpolator2D::initClass();
@@ -176,6 +184,7 @@ so_x3d_init(void)
   SoX3DIntegerTrigger::initClass();
   SoX3DIsoSurfaceVolumeData::initClass();
   SoX3DKeySensor::initClass();
+  SoX3DLinePickSensor::initClass();
   SoX3DLocalFog::initClass();
   SoX3DLOD::initClass();
   SoX3DLineProperties::initClass();
@@ -198,23 +207,34 @@ so_x3d_init(void)
   SoX3DNormal::initClass();
   SoX3DNormalInterpolator::initClass();
   SoX3DOpacityMapVolumeStyle::initClass();
+  SoX3DOrientationChaser::initClass();
+  SoX3DOrientationDamper::initClass();
   SoX3DOrientationInterpolator::initClass();
   SoX3DOrthoViewpoint::initClass();
   SoX3DPackagedShader::initClass();
+  SoX3DPickableGroup::initClass();
   SoX3DPixelTexture::initClass();
   SoX3DPixelTexture3D::initClass();
   SoX3DPlaneSensor::initClass();
   SoX3DPointLight::initClass();
+  SoX3DPointPickSensor::initClass();
   SoX3DPointSet::initClass();
   SoX3DPolyline2D::initClass();
   SoX3DPolypoint2D::initClass();
+  SoX3DPositionChaser::initClass();
+  SoX3DPositionChaser2D::initClass();
+  SoX3DPositionDamper::initClass();
+  SoX3DPositionDamper2D::initClass();
   SoX3DPositionInterpolator::initClass();
   SoX3DPositionInterpolator2D::initClass();
+  SoX3DPrimitivePickSensor::initClass();
   SoX3DProgramShader::initClass();
   SoX3DProjectionVolumeStyle::initClass();
   SoX3DProximitySensor::initClass();
   SoX3DQuadSet::initClass();
   SoX3DRectangle2D::initClass();
+  SoX3DScalarChaser::initClass();
+  SoX3DScalarDamper::initClass();
   SoX3DScalarInterpolator::initClass();
   SoX3DScene::initClass();
   SoX3DScript::initClass();
@@ -235,6 +255,8 @@ so_x3d_init(void)
   SoX3DStaticGroup::initClass();
   SoX3DStringSensor::initClass();
   SoX3DSwitch::initClass();
+  SoX3DTexCoordChaser2D::initClass();
+  SoX3DTexCoordDamper2D::initClass();
   SoX3DText::initClass();
   SoX3DTextureBackground::initClass();
   SoX3DTextureCoordinate::initClass();
@@ -260,6 +282,7 @@ so_x3d_init(void)
   SoX3DViewpointGroup::initClass();
   SoX3DVisibilitySensor::initClass();
   SoX3DVolumeData::initClass();
+  SoX3DVolumePickSensor::initClass();
   SoX3DWorldInfo::initClass();
 
   SoToX3DAction::initClass();
