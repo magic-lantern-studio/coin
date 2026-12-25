@@ -3545,7 +3545,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 119, "number of node types: " + std::to_string(tested));
+  check(tested == 132, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -7553,6 +7553,242 @@ void testCurves2D()
   expectColor("chord, outside", view + "ArcClose2D { radius 2 closureType \"CHORD\" } }", white, 83, 83);
 }
 
+// ---- volumes, which are 2 x 2 x 2 and fill the view
+
+std::string pixels3(const std::string & field, const std::string & image, bool nearest = true)
+{
+  return field + " PixelTexture3D { image [ " + image + " ] " +
+    (nearest ? "textureProperties TextureProperties { minificationFilter \"NEAREST_PIXEL\" magnificationFilter \"NEAREST_PIXEL\" } " : "") + "} ";
+}
+
+std::string volume(const std::string & image, const std::string & style = "", const std::string & fields = "")
+{
+  return orthoView + "VolumeData { dimensions 2 2 2 " + pixels3("voxels", image) + fields + (style.empty() ? "" : " renderStyle " + style) + " }";
+}
+
+void testVolumes()
+{
+  needShaders();
+  const SbVec3f black(0, 0, 0), white(1, 1, 1), red(1, 0, 0), green(0, 1, 0), blue(0, 0, 1), yellow(1, 1, 0), cyan(0, 1, 1), magenta(1, 0, 1);
+  const auto gray = [](float value) { return SbVec3f(value, value, value); };
+
+  // The first color and opacity for each number of components.
+  expectColor("1 component", volume("1 1 1 1 0x80"), gray(0.252f));
+  expectColor("2 components", volume("2 1 1 1 0xff80"), gray(0.502f));
+  expectColor("3 components", volume("3 1 1 1 0xff0000"), SbVec3f(0.299f, 0, 0));
+  expectColor("4 components", volume("4 1 1 1 0x00ff0080"), SbVec3f(0, 0.502f, 0));
+  expectColor("background", "Background { skyColor 0 0 1 } " + volume("4 1 1 1 0xff000080"), SbVec3f(0.502f, 0, 0.498f));
+  expectColor("several voxels", volume("2 1 1 3 0xff80 0xff80 0xff80"), gray(0.876f));
+  expectColor("nothing", volume("1 1 1 1 0"), black);
+
+  // The first image is at the lowest z coordinate.
+  const std::string corners = "4 2 2 2 0x000000ff 0xff0000ff 0x00ff00ff 0xffff00ff 0x0000ffff 0xff00ffff 0x00ffffff 0xffffffff";
+  expectColor("front, left bottom", volume(corners), blue, 25, 25);
+  expectColor("front, right bottom", volume(corners), magenta, 75, 25);
+  expectColor("front, left top", volume(corners), cyan, 25, 75);
+  const std::string behind = replaceAll(volume(corners), "OrthoViewpoint { }", "OrthoViewpoint { position 0 0 -10 orientation 0 1 0 3.14159265 }");
+  expectColor("back, left bottom", behind, red, 25, 25);
+  expectColor("back, left top", behind, yellow, 25, 75);
+
+  // Another size, transformations and perspective.
+  expectColor("dimensions, inside", replaceAll(volume("2 1 1 1 0xffff"), "2 2 2 voxels", "1 2 2 voxels"), white, 27, 50);
+  expectColor("dimensions, outside", replaceAll(volume("2 1 1 1 0xffff"), "2 2 2 voxels", "1 2 2 voxels"), black, 23, 50);
+  expectColor("mirrored", orthoView + "Transform { scale -1 1 1 children " + volume(corners).substr(orthoView.size()) + " }", magenta, 25, 25);
+  expectColor("perspective", "Viewpoint { position 0 0 4 } " + volume(corners).substr(orthoView.size()), magenta, 60, 40);
+  // The camera shows what is more than 1 away, which is 0.9 of the last voxel.
+  expectColor("viewer inside", "Viewpoint { position 0 0 0.9 } " + volume("2 1 1 2 0xff80 0xff80").substr(orthoView.size()), gray(0.467f));
+
+  // A plane, a line and a point.
+  expectColor("plane", replaceAll(volume("2 1 1 1 0xff80"), "2 2 2 voxels", "1 1 0 voxels"), gray(0.502f), 30, 50);
+  expectColor("plane, outside", replaceAll(volume("2 1 1 1 0xff80"), "2 2 2 voxels", "1 1 0 voxels"), black, 20, 50);
+  expectColor("nothing without data", orthoView + "VolumeData { dimensions 2 2 2 }", black);
+  for (const char * size : { "2 0 0 voxels", "0 0 0 voxels" }) (void) getColor(replaceAll(volume("2 1 1 1 0xffff"), "2 2 2 voxels", size));
+
+  // Other shapes.
+  const std::string box = "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 0 0 } } geometry Box { size 1 1 0.5 } } ";
+  const std::string thick = volume("4 1 1 4 0x0000ff80 0x0000ff80 0x0000ff80 0x0000ff80");
+  for (int i = 0; i < 2; i++) {
+    const auto with = [&](const char * z) {
+      const std::string shape = std::string("Transform { translation 0 0 ") + z + " children " + box + " } ";
+      return i ? thick + shape : shape + thick;
+    };
+    expectColor("in front", with("1.5"), red);
+    // One and a half voxels are in front of it.
+    expectColor("inside", with("0"), SbVec3f(0.354f, 0, 0.646f));
+    expectColor("behind", with("-1.5"), SbVec3f(0.062f, 0, 0.938f));
+  }
+  {
+    // It does not matter how transparent objects are drawn.
+    const SoGLRenderAction::TransparencyType types[] = { SoGLRenderAction::NONE, SoGLRenderAction::SCREEN_DOOR, SoGLRenderAction::ADD, SoGLRenderAction::DELAYED_BLEND,
+                                                         SoGLRenderAction::SORTED_OBJECT_BLEND, SoGLRenderAction::SORTED_OBJECT_SORTED_TRIANGLE_BLEND, SoGLRenderAction::WEIGHTED_BLEND };
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+      CameraView view(thick + " " + box);
+      view.renderer.getGLRenderAction()->setTransparencyType(types[i]);
+      const SbVec3f color = view.look();
+      check(nearColor(color, SbVec3f(0.354f, 0, 0.646f)), "transparency type " + std::to_string(i) + ": " + eventText(color));
+    }
+    // The distance to the front is 9.
+    const std::string fog = " Fog { color 0 1 0 visibilityRange 20 }";
+    const SbVec3f foggy = getColor(volume("4 1 1 1 0xff0000ff") + fog), shape = getColor(orthoView + replaceAll(box, "size 1 1 0.5", "size 2 2 0.01") + fog);
+    check(foggy[1] > 0.1f && nearColor(foggy, shape), "fog: " + eventText(foggy) + " " + eventText(shape));
+  }
+  expectColor("clip plane", volume("2 1 1 1 0xffff") + " ClipPlane { plane 1 0 0 0 }", black, 30, 50);
+  expectColor("clip plane, other side", volume("2 1 1 1 0xffff") + " ClipPlane { plane 1 0 0 0 }", white, 70, 50);
+  expectColor("clip plane, half", volume("2 1 1 2 0xff80 0xff80") + " ClipPlane { plane 0 0 -1 0 }", gray(0.502f));
+  {
+    Messages messages;
+    CameraView view(orthoView + "DEF VD VolumeData { dimensions 2 2 2 voxels DEF P PixelTexture3D { image [ 2 1 1 1 0xffff ] } renderStyle DEF S OpacityMapVolumeStyle { } }");
+    check(nearColor(view.look(), white), "before the event");
+    view.get<SoX3DPixelTexture3D>("P")->image.set("[ 4 1 1 1 0x00ff00ff ]");
+    check(nearColor(view.look(), green), "other data");
+    view.get<SoX3DOpacityMapVolumeStyle>("S")->enabled = FALSE;
+    check(nearColor(view.look(), black), "not enabled");
+    view.get<SoX3DOpacityMapVolumeStyle>("S")->enabled = TRUE;
+    check(nearColor(view.look(), green), "enabled");
+    for (int i = 0; i < 2; i++) {
+      // Another context, which is destroyed before the scene.
+      SoOffscreenRenderer other(SbViewportRegion(100, 100));
+      check(other.render(view.user.root) && other.getBuffer()[(50 * 100 + 50) * 3 + 1] > 250, "another context");
+      check(nearColor(view.look(), green), "first context");
+    }
+    check(nearColor(view.look(), green), "after the other context");
+    SoRayPickAction pick(SbViewportRegion(100, 100));
+    pick.setPoint(SbVec2s(50, 50));
+    pick.apply(view.user.root);
+    check(pick.getPickedPoint() && near(pick.getPickedPoint()->getPoint(), SbVec3f(pick.getPickedPoint()->getPoint()[0], pick.getPickedPoint()->getPoint()[1], 1)), "picking");
+    checkBox(view.get<SoX3DVolumeData>("VD"), SbVec3f(-1, -1, -1), SbVec3f(1, 1, 1), "bounding box");
+    check(messages.warnings.empty(), messages.warnings);
+  }
+}
+
+void testVolumeStyles()
+{
+  needShaders();
+  const SbVec3f black(0, 0, 0), white(1, 1, 1), red(1, 0, 0), green(0, 1, 0), blue(0, 0, 1), yellow(1, 1, 0);
+  const auto gray = [](float value) { return SbVec3f(value, value, value); };
+  const auto normals = [](const char * color) { return pixels3("surfaceNormals", std::string("3 1 1 1 ") + color); };
+  const std::string front = normals("0x8080ff"), back = normals("0x808000"), side = normals("0xff8080");
+  const std::string solid = "2 1 1 1 0xffff", half = "2 1 1 1 0xff80", light = " DirectionalLight { direction 0 0 -1 ambientIntensity 1 }";
+
+  // The first component is for the first dimension.
+  const std::string map = "OpacityMapVolumeStyle { transferFunction PixelTexture { image 2 1 4 0xff0000ff 0x00ff0080 } }";
+  expectColor("transfer function, 0", volume("1 1 1 1 0", map), red);
+  expectColor("transfer function, 1", volume("1 1 1 1 0xff", map), SbVec3f(0, 0.502f, 0));
+  expectColor("transfer function, two components", volume("2 1 1 1 0x00ff", "OpacityMapVolumeStyle { transferFunction PixelTexture { image 1 2 3 0xff0000 0x0000ff } }"), blue);
+  expectColor("transfer function, three dimensions", volume("3 1 1 1 0x0000ff", "OpacityMapVolumeStyle { " +
+              pixels3("transferFunction", "3 1 1 2 0xff0000 0x00ff00") + " }"), green);
+
+  // There is no difference between voxels here.
+  expectColor("boundary", volume(solid, "BoundaryEnhancementVolumeStyle { retainedOpacity 0.4 }"), gray(0.4f));
+  expectColor("boundary, difference", volume("2 2 1 1 0x00ff 0xffff", "BoundaryEnhancementVolumeStyle { retainedOpacity 0.1 boundaryOpacity 0.4 opacityFactor 1 }"), gray(0.51f), 75, 50); // 0.3 twice
+
+  expectColor("cartoon, front", volume(half, "CartoonVolumeStyle { orthogonalColor 1 0 0 1 " + front + "}"), SbVec3f(0.502f, 0, 0));
+  expectColor("cartoon, second color", volume(solid, "CartoonVolumeStyle { " + normals("0xc680e9") + "}"), gray(0.625f));
+  expectColor("cartoon, one color", volume(solid, "CartoonVolumeStyle { colorSteps 1 " + normals("0xc680e9") + "}"), white);
+  expectColor("cartoon, hue", volume(solid, "CartoonVolumeStyle { colorSteps 3 orthogonalColor 1 0 0 1 parallelColor 0 1 0 1 " + normals("0xda80da") + "}"), yellow);
+  expectColor("cartoon, back", volume(solid, "CartoonVolumeStyle { " + back + "}"), black);
+
+  expectColor("edge, front", volume(solid, "EdgeEnhancementVolumeStyle { edgeColor 1 0 0 1 " + front + "}"), white);
+  expectColor("edge, side", volume(solid, "EdgeEnhancementVolumeStyle { edgeColor 1 0 0 1 " + side + "}"), red);
+  expectColor("edge, between", volume(solid, "EdgeEnhancementVolumeStyle { edgeColor 1 0 0 1 " + normals("0xda80da") + "}"), SbVec3f(1, 0.707f, 0.707f));
+  expectColor("edge, no normal", volume(solid, "EdgeEnhancementVolumeStyle { edgeColor 1 0 0 1 }"), white);
+
+  const std::string silhouette = "SilhouetteEnhancementVolumeStyle { silhouetteRetainedOpacity 0.2 silhouetteBoundaryOpacity 0.5 silhouetteSharpness 2 ";
+  expectColor("silhouette, front", volume(solid, silhouette + front + "}"), gray(0.2f));
+  expectColor("silhouette, side", volume(solid, silhouette + side + "}"), gray(0.7f));
+
+  const std::string tone = "ToneMappedVolumeStyle { warmColor 1 0 0 0 coolColor 0 0 1 0 ";
+  expectColor("tone, front", volume(half, tone + front + "}") + light, SbVec3f(0.502f, 0, 0));
+  expectColor("tone, back", volume(solid, tone + back + "}") + light, blue);
+  expectColor("tone, side", volume(solid, tone + side + "}") + light, SbVec3f(0.5f, 0, 0.5f));
+
+  const auto shaded = [&](const std::string & fields) { return volume(solid, "ShadedVolumeStyle { " + fields + "}"); };
+  const std::string material = "material Material { diffuseColor 0 0.5 0 ambientIntensity 0 transparency 0.5 } ";
+  expectColor("shaded, no lighting", shaded(material), SbVec3f(0, 0.25f, 0));
+  expectColor("shaded, front", shaded("lighting TRUE " + material + front) + light, SbVec3f(0, 0.25f, 0));
+  expectColor("shaded, back", shaded("lighting TRUE " + material + back) + light, black);
+  expectColor("shaded, voxel color", shaded("lighting TRUE " + front) + " DirectionalLight { direction 0 0 -1 color 1 0 0 intensity 0.5 }", SbVec3f(0.5f, 0, 0));
+  expectColor("shaded, ambient", shaded("lighting TRUE material Material { diffuseColor 0 1 0 ambientIntensity 0.5 } " + back) + light, SbVec3f(0, 0.5f, 0));
+  expectColor("shaded, specular", shaded("lighting TRUE material Material { diffuseColor 0 0 0 specularColor 0 0 1 ambientIntensity 0 } " + front) + light, blue);
+  expectColor("shaded, emissive", shaded("lighting TRUE material Material { diffuseColor 0 0 0 emissiveColor 1 0 0 } "), red);
+  {
+    // The light is from above.
+    const std::string column = "2 1 8 1 0xffc0 0xffc0 0xffc0 0xffc0 0xffc0 0xffc0 0xffc0 0xffc0";
+    const std::string down = " DirectionalLight { direction 0 -1 0 }", up = normals("0x80ff80");
+    const auto scene = [&](const char * shadows) { return volume(column, std::string("ShadedVolumeStyle { lighting TRUE shadows ") + shadows + " " + up + "}") + down; };
+    const float without = getColor(scene("FALSE"), 50, 10)[0], with = getColor(scene("TRUE"), 50, 10)[0], top = getColor(scene("TRUE"), 50, 95)[0];
+    check(without > 0.9f && with < 0.1f && top > 0.9f, "shadows: " + std::to_string(without) + " " + std::to_string(with) + " " + std::to_string(top));
+  }
+
+  // From the viewer: 50, 120, 10, 250.
+  const std::string line = "1 1 1 4 250 10 120 50";
+  expectColor("maximum", volume(line, "ProjectionVolumeStyle { }"), gray(250 / 255.0f));
+  expectColor("local maximum", volume(line, "ProjectionVolumeStyle { intensityThreshold 0.3 }"), gray(120 / 255.0f));
+  expectColor("minimum", volume(line, "ProjectionVolumeStyle { type \"MIN\" }"), gray(10 / 255.0f));
+  expectColor("average", volume(line, "ProjectionVolumeStyle { type \"AVERAGE\" }"), gray(107.5f / 255.0f));
+  expectColor("projection with alpha", volume("4 1 1 2 0xff000080 0x00000080", "ProjectionVolumeStyle { }"), gray(0.167f));
+
+  // One after the other.
+  expectColor("composed", volume(solid, "ComposedVolumeStyle { renderStyle [ " + silhouette + front + "} EdgeEnhancementVolumeStyle { edgeColor 1 0 0 1 " + side + "} ] }"), SbVec3f(0.2f, 0, 0));
+  expectColor("composed, not enabled", volume(solid, "ComposedVolumeStyle { renderStyle [ " + silhouette + "enabled FALSE " + front + "} EdgeEnhancementVolumeStyle { edgeColor 1 0 0 1 " + side + "} ] }"), red);
+
+  const auto blended = [&](const std::string & fields) { return volume("4 1 1 1 0xff0000ff", "BlendedVolumeStyle { " + pixels3("voxels", "4 1 1 1 0x0000ff80") + fields + " }"); };
+  expectColor("blended", blended("weightConstant1 0.25 weightConstant2 0.5"), SbVec3f(0.25f * 0.501f, 0, 0.5f * 0.501f));
+  expectColor("blended, functions", blended("weightFunction1 \"ONE_MINUS_ALPHA2\" weightFunction2 \"ALPHA1\""), SbVec3f(0.498f, 0, 1));
+  expectColor("blended, table", blended("weightFunction1 \"TABLE\" weightTransferFunction1 PixelTexture { image 2 1 1 0 255 } weightConstant2 0"), red);
+  expectColor("blended, style", blended("weightConstant1 0 weightConstant2 1 renderStyle ToneMappedVolumeStyle { warmColor 0 1 0 0 " + front + "}") + light, SbVec3f(0, 0.502f, 0));
+  expectColor("blended, only one", volume("4 1 1 1 0xff0000ff", "BlendedVolumeStyle { weightConstant1 1 }"), red);
+}
+
+void testVolumeSegments()
+{
+  needShaders();
+  const SbVec3f black(0, 0, 0), white(1, 1, 1), red(1, 0, 0), green(0, 1, 0);
+  const auto gray = [](float value) { return SbVec3f(value, value, value); };
+  const auto map = [](const char * color) { return std::string("OpacityMapVolumeStyle { transferFunction PixelTexture { image 1 1 3 ") + color + " } } "; };
+  const auto segments = [&](const std::string & fields, const std::string & ids = "1 3 1 1 0 1 2") {
+    return orthoView + "SegmentedVolumeData { dimensions 2 2 2 " + pixels3("voxels", "2 3 1 1 0xffff 0xffff 0xffff") + pixels3("segmentIdentifiers", ids, false) + fields + " }";
+  };
+  const std::string styles = "renderStyle [ " + map("0xff0000") + map("0x00ff00") + "] ";
+  expectColor("segment 0", segments(styles), red, 10, 50);
+  expectColor("segment 1", segments(styles), green, 50, 50);
+  expectColor("segment 2", segments(styles), white, 90, 50);
+  expectColor("segment 0, enabled", segments(styles + "segmentEnabled [ TRUE FALSE ]"), red, 10, 50);
+  expectColor("segment 1, not enabled", segments(styles + "segmentEnabled [ TRUE FALSE ]"), black, 50, 50);
+  expectColor("segment 2, not in the list", segments(styles + "segmentEnabled [ TRUE FALSE ]"), white, 90, 50);
+  expectColor("only enabled", segments("segmentEnabled [ TRUE TRUE FALSE ]"), black, 90, 50);
+  expectColor("another size", segments(styles, "1 2 1 1 1 1"), red, 50, 50);
+  expectColor("with a projection", segments("renderStyle [ ProjectionVolumeStyle { } " + map("0x00ff00") + "]"), white, 10, 50);
+
+  // Dark in front of bright, with the surface for 0.5 in the middle.
+  const auto surface = [&](const std::string & fields, const std::string & image = "1 1 1 2 255 0") {
+    return orthoView + "IsoSurfaceVolumeData { dimensions 2 2 2 " + pixels3("voxels", image, false) + fields + " }";
+  };
+  expectColor("surface", surface("surfaceValues 0.5"), gray(0.5f));
+  expectColor("surface, higher", surface("surfaceValues 0.8"), gray(0.8f));
+  expectColor("surface, out of range", surface("surfaceValues 1.5"), black);
+  expectColor("no surface", surface(""), black);
+  expectColor("tolerance", surface("surfaceValues 0.5 surfaceTolerance 0.9"), black);
+  expectColor("surface to the viewer", surface("surfaceValues 0.5 renderStyle CartoonVolumeStyle { orthogonalColor 1 0 0 1 }"), red);
+  expectColor("surface away from the viewer", surface("surfaceValues 0.5 renderStyle CartoonVolumeStyle { orthogonalColor 1 0 0 1 }", "1 1 1 2 0 255"), black);
+  expectColor("gradients", surface("surfaceValues 0.5 renderStyle CartoonVolumeStyle { orthogonalColor 1 0 0 1 } " + pixels3("gradients", "3 1 1 1 0x8080ff"), "1 1 1 2 0 255"), red);
+  // The one with the lowest value is in front.
+  const std::string two = "renderStyle [ " + map("0xff0000") + map("0x00ff00") + "] ";
+  expectColor("first of two", surface("surfaceValues [ 0.3 0.7 ] " + two), red);
+  expectColor("order of the values", surface("surfaceValues [ 0.7 0.3 ] " + two), green);
+  expectColor("from the other side", surface("surfaceValues [ 0.3 0.7 ] " + two, "1 1 1 2 0 255"), green);
+  expectColor("step", surface("surfaceValues 0.7 contourStepSize 0.4 " + two), green);
+  expectColor("step, negative", surface("surfaceValues 0.7 contourStepSize -0.4 " + two), green);
+  expectColor("no step", surface("surfaceValues 0.7 " + two), red);
+  {
+    // Half of the light goes through each of them: 0.2, 0.4, 0.6 and 0.8.
+    const std::string open = "renderStyle ShadedVolumeStyle { material Material { diffuseColor 1 1 1 transparency 0.5 } }";
+    expectColor("one transparent surface", surface("surfaceValues 0.4 " + open), gray(0.5f));
+    expectColor("four transparent surfaces", surface("surfaceValues 0.4 contourStepSize 0.2 " + open), gray(0.9375f));
+  }
+  check(SoX3DBrowser::isProfileSupported("MedInterchange") && !SoX3DBrowser::isProfileSupported("Full"), "profile");
+}
+
 void testConvert()
 {
   const std::string header = "#Inventor V2.1 ascii\n";
@@ -7788,6 +8024,7 @@ int main(int argc, char ** argv)
     { "interpolators", testInterpolators },
     { "faceset", testFaceSet }, { "trianglesets", testTriangleSets }, { "quadsets", testQuadSets }, { "cad", testCAD }, { "shaders", testShaders }, { "shaderfields", testShaderFields }, { "vertexattributes", testVertexAttributes },
     { "texture3d", testTexture3D }, { "volumefiles", testVolumeFiles }, { "clipplanes", testClipPlanes }, { "fillproperties", testFillProperties }, { "orthoviewpoint", testOrthoViewpoint }, { "viewpointgroups", testViewpointGroups }, { "curves2d", testCurves2D },
+    { "volumes", testVolumes }, { "volumestyles", testVolumeStyles }, { "volumesegments", testVolumeSegments },
     { "lines", testLines }, { "shapenode", testShapeNode },
     { "rendershapes", testRenderShapes },
     { "textures", testTextures }, { "texcoords", testTexCoords },

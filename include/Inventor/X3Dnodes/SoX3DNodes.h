@@ -42,16 +42,19 @@
 #include <Inventor/X3Dnodes/SoX3DBackgroundNode.h>
 #include <Inventor/X3Dnodes/SoX3DBillboard.h>
 #include <Inventor/X3Dnodes/SoX3DBindableNode.h>
+#include <Inventor/X3Dnodes/SoX3DBlendedVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DBooleanFilter.h>
 #include <Inventor/X3Dnodes/SoX3DBooleanSequencer.h>
 #include <Inventor/X3Dnodes/SoX3DBooleanToggle.h>
 #include <Inventor/X3Dnodes/SoX3DBooleanTrigger.h>
+#include <Inventor/X3Dnodes/SoX3DBoundaryEnhancementVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DBox.h>
 #include <Inventor/X3Dnodes/SoX3DCADAssembly.h>
 #include <Inventor/X3Dnodes/SoX3DCADFace.h>
 #include <Inventor/X3Dnodes/SoX3DCADLayer.h>
 #include <Inventor/X3Dnodes/SoX3DCADPart.h>
 #include <Inventor/X3Dnodes/SoX3DCamera.h>
+#include <Inventor/X3Dnodes/SoX3DCartoonVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DChildrenNode.h>
 #include <Inventor/X3Dnodes/SoX3DCircle2D.h>
 #include <Inventor/X3Dnodes/SoX3DClipPlane.h>
@@ -59,9 +62,11 @@
 #include <Inventor/X3Dnodes/SoX3DColor.h>
 #include <Inventor/X3Dnodes/SoX3DColorInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DColorRGBA.h>
+#include <Inventor/X3Dnodes/SoX3DComposableVolumeRenderStyleNode.h>
 #include <Inventor/X3Dnodes/SoX3DComposedGeometryNode.h>
 #include <Inventor/X3Dnodes/SoX3DComposedShader.h>
 #include <Inventor/X3Dnodes/SoX3DComposedTexture3D.h>
+#include <Inventor/X3Dnodes/SoX3DComposedVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DCone.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinateDouble.h>
@@ -71,6 +76,7 @@
 #include <Inventor/X3Dnodes/SoX3DDirectionalLight.h>
 #include <Inventor/X3Dnodes/SoX3DDisk2D.h>
 #include <Inventor/X3Dnodes/SoX3DDragSensorNode.h>
+#include <Inventor/X3Dnodes/SoX3DEdgeEnhancementVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DElevationGrid.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentalSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DExtrusion.h>
@@ -93,6 +99,7 @@
 #include <Inventor/X3Dnodes/SoX3DIntegerSequencer.h>
 #include <Inventor/X3Dnodes/SoX3DIntegerTrigger.h>
 #include <Inventor/X3Dnodes/SoX3DInterpolatorNode.h>
+#include <Inventor/X3Dnodes/SoX3DIsoSurfaceVolumeData.h>
 #include <Inventor/X3Dnodes/SoX3DKeyDeviceSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DKeySensor.h>
 #include <Inventor/X3Dnodes/SoX3DLOD.h>
@@ -118,6 +125,7 @@
 #include <Inventor/X3Dnodes/SoX3DNavigationInfo.h>
 #include <Inventor/X3Dnodes/SoX3DNormal.h>
 #include <Inventor/X3Dnodes/SoX3DNormalInterpolator.h>
+#include <Inventor/X3Dnodes/SoX3DOpacityMapVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DOrientationInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DOrthoViewpoint.h>
 #include <Inventor/X3Dnodes/SoX3DPackagedShader.h>
@@ -131,6 +139,7 @@
 #include <Inventor/X3Dnodes/SoX3DPolypoint2D.h>
 #include <Inventor/X3Dnodes/SoX3DPositionInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DProgramShader.h>
+#include <Inventor/X3Dnodes/SoX3DProjectionVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DProximitySensor.h>
 #include <Inventor/X3Dnodes/SoX3DQuadSet.h>
 #include <Inventor/X3Dnodes/SoX3DRectangle2D.h>
@@ -138,12 +147,15 @@
 #include <Inventor/X3Dnodes/SoX3DScene.h>
 #include <Inventor/X3Dnodes/SoX3DScript.h>
 #include <Inventor/X3Dnodes/SoX3DScriptNode.h>
+#include <Inventor/X3Dnodes/SoX3DSegmentedVolumeData.h>
 #include <Inventor/X3Dnodes/SoX3DSelectorNode.h>
 #include <Inventor/X3Dnodes/SoX3DSequencerNode.h>
+#include <Inventor/X3Dnodes/SoX3DShadedVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DShaderNode.h>
 #include <Inventor/X3Dnodes/SoX3DShaderPart.h>
 #include <Inventor/X3Dnodes/SoX3DShaderProgram.h>
 #include <Inventor/X3Dnodes/SoX3DShape.h>
+#include <Inventor/X3Dnodes/SoX3DSilhouetteEnhancementVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DSound.h>
 #include <Inventor/X3Dnodes/SoX3DSoundSourceNode.h>
 #include <Inventor/X3Dnodes/SoX3DSphere.h>
@@ -166,6 +178,7 @@
 #include <Inventor/X3Dnodes/SoX3DTimeDependentNode.h>
 #include <Inventor/X3Dnodes/SoX3DTimeSensor.h>
 #include <Inventor/X3Dnodes/SoX3DTimeTrigger.h>
+#include <Inventor/X3Dnodes/SoX3DToneMappedVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DTouchSensor.h>
 #include <Inventor/X3Dnodes/SoX3DTransform.h>
 #include <Inventor/X3Dnodes/SoX3DTransformationNode.h>
@@ -179,6 +192,9 @@
 #include <Inventor/X3Dnodes/SoX3DViewpointGroup.h>
 #include <Inventor/X3Dnodes/SoX3DViewpointNode.h>
 #include <Inventor/X3Dnodes/SoX3DVisibilitySensor.h>
+#include <Inventor/X3Dnodes/SoX3DVolumeData.h>
+#include <Inventor/X3Dnodes/SoX3DVolumeDataNode.h>
+#include <Inventor/X3Dnodes/SoX3DVolumeRenderStyleNode.h>
 #include <Inventor/X3Dnodes/SoX3DWorldInfo.h>
 
 #endif // !COIN_SOX3DNODES_H

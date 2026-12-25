@@ -21,7 +21,8 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   extrusion geometry2d text lod billboard collision
                   fog lineproperties loadsensor audio movie script browser
                   writescene shaders shaderfields vertexattributes texture3d volumefiles clipplanes fillproperties
-                  orthoviewpoint viewpointgroups curves2d binary convert convertvrml
+                  orthoviewpoint viewpointgroups curves2d
+                  volumes volumestyles volumesegments binary convert convertvrml
                   ${_x3d_scripting})
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})
   set_tests_properties(X3D_${_x3d_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
