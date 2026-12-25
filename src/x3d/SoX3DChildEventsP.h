@@ -38,9 +38,9 @@
 #endif // !COIN_INTERNAL
 
 #include <Inventor/X3Dnodes/SoX3DChildrenNode.h>
-#include <Inventor/sensors/SoFieldSensor.h>
 
 #include "coindefs.h"
+#include "x3d/SoX3DEventsP.h"
 
 // The addChildren and removeChildren events of the nodes which have them.
 class SoX3DChildEvents {
@@ -83,8 +83,8 @@ private:
   SoX3DChildrenNode * master;
   SoMFNode * add;
   SoMFNode * remove;
-  SoFieldSensor addsensor;
-  SoFieldSensor removesensor;
+  SoX3DFieldSensor addsensor; // a change of the nodes is not an event
+  SoX3DFieldSensor removesensor;
 };
 
 #endif // !COIN_SOX3DCHILDEVENTSP_H

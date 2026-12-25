@@ -49,6 +49,8 @@ set(COIN_X3D_FILES
 	X3DComposedVolumeStyle.cpp
 	X3DCone.cpp
 	X3DContext.cpp
+	X3DContour2D.cpp
+	X3DContourPolyline2D.cpp
 	X3DCoordinate.cpp
 	X3DCoordinateChaser.cpp
 	X3DCoordinateDamper.cpp
@@ -157,6 +159,21 @@ set(COIN_X3D_FILES
 	X3DNodeRef.cpp
 	X3DNormal.cpp
 	X3DNormalInterpolator.cpp
+	X3DNurbs.cpp
+	X3DNurbsControlCurveNode.cpp
+	X3DNurbsCurve.cpp
+	X3DNurbsCurve2D.cpp
+	X3DNurbsOrientationInterpolator.cpp
+	X3DNurbsPatchSurface.cpp
+	X3DNurbsPositionInterpolator.cpp
+	X3DNurbsSet.cpp
+	X3DNurbsSurfaceGeometryNode.cpp
+	X3DNurbsSurfaceInterpolator.cpp
+	X3DNurbsSweptSurface.cpp
+	X3DNurbsSwungSurface.cpp
+	X3DNurbsTextureCoordinate.cpp
+	X3DNurbsTrimmedSurface.cpp
+	X3DNurbsTrimming.cpp
 	X3DOpacityMapVolumeStyle.cpp
 	X3DOrientationChaser.cpp
 	X3DOrientationDamper.cpp

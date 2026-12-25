@@ -49,6 +49,7 @@
 #include <Inventor/X3Dnodes/SoX3DGeoCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DGeoElevationGrid.h>
 #include <Inventor/X3Dnodes/SoX3DGeoOrigin.h>
+#include <Inventor/X3Dnodes/SoX3DNurbsSweptSurface.h>
 #include <Inventor/actions/SoAudioRenderAction.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
@@ -453,8 +454,13 @@ SoX3DGeo::getOffset(SoNode * geometry, SbDPMatrix & matrix)
     offset = static_cast<SoX3DGeoElevationGrid *>(geometry)->getOffset();
   }
   else {
-    static const SbName name("coord");
+    if (geometry->isOfType(SoX3DNurbsSweptSurface::getClassTypeId())) {
+      geometry = static_cast<SoX3DNurbsSweptSurface *>(geometry)->trajectoryCurve.getValue();
+      if (!geometry) return FALSE;
+    }
+    static const SbName name("coord"), nurbsname("controlPoint");
     const SoField * field = geometry->getField(name);
+    if (!field) field = geometry->getField(nurbsname);
     if (!field || !field->isOfType(SoSFNode::getClassTypeId())) return FALSE;
     SoNode * coord = static_cast<const SoSFNode *>(field)->getValue();
     if (!coord || !coord->isOfType(SoX3DGeoCoordinate::getClassTypeId())) return FALSE;

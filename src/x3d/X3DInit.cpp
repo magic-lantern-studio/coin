@@ -119,6 +119,8 @@ so_x3d_init(void)
   SoX3DVolumeRenderStyleNode::initClass();
   SoX3DComposableVolumeRenderStyleNode::initClass();
   SoX3DVolumeDataNode::initClass();
+  SoX3DNurbsControlCurveNode::initClass();
+  SoX3DNurbsSurfaceGeometryNode::initClass();
 
   SoX3DEnvironmentTextureNode::initClass();
   SoX3DAnchor::initClass();
@@ -154,6 +156,8 @@ so_x3d_init(void)
   SoX3DComposedTexture3D::initClass();
   SoX3DComposedVolumeStyle::initClass();
   SoX3DCone::initClass();
+  SoX3DContour2D::initClass();
+  SoX3DContourPolyline2D::initClass();
   SoX3DCoordinate::initClass();
   SoX3DCoordinateChaser::initClass();
   SoX3DCoordinateDamper::initClass();
@@ -227,6 +231,17 @@ so_x3d_init(void)
   SoX3DNavigationInfo::initClass();
   SoX3DNormal::initClass();
   SoX3DNormalInterpolator::initClass();
+  SoX3DNurbsCurve::initClass();
+  SoX3DNurbsCurve2D::initClass();
+  SoX3DNurbsOrientationInterpolator::initClass();
+  SoX3DNurbsPatchSurface::initClass();
+  SoX3DNurbsPositionInterpolator::initClass();
+  SoX3DNurbsSet::initClass();
+  SoX3DNurbsSurfaceInterpolator::initClass();
+  SoX3DNurbsSweptSurface::initClass();
+  SoX3DNurbsSwungSurface::initClass();
+  SoX3DNurbsTextureCoordinate::initClass();
+  SoX3DNurbsTrimmedSurface::initClass();
   SoX3DOpacityMapVolumeStyle::initClass();
   SoX3DOrientationChaser::initClass();
   SoX3DOrientationDamper::initClass();

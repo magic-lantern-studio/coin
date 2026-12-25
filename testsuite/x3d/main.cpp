@@ -1,6 +1,7 @@
 // Tests for the X3D nodes, fields and type information. Usage: CoinX3DTest <case>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <stdexcept>
 #include <functional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -290,6 +292,11 @@ void testGroup()
   check(group->getNumChildren() == 2 && group->findChild(a) == 1, "addChildren");
   group->removeChildren.setValue(c);
   check(group->getNumChildren() == 1 && group->getChild(0) == a, "removeChildren");
+  // A change of a node which is still in the event is not another event.
+  group->addChild(c);
+  c->metadata = new SoX3DMetadataFloat;
+  check(group->getNumChildren() == 2, "still there after a change");
+  group->removeChild(c);
 
   // NULL is allowed in the field.
   group->children.set1Value(1, static_cast<SoNode *>(NULL));
@@ -3481,7 +3488,7 @@ void testReadFields()
     { "SFString", "\"a # b, c\"" }, { "MFString", "[\"first # one\", \"say \\\"hi\\\"\", \"\"]" },
     { "SFVec2f", "1 -2" }, { "MFVec2f", "[1 2, 3 4.5]" }, { "SFVec3f", "1 2 3" }, { "MFVec3f", "[1 2 3, 4 5 6]" },
     { "SFVec4f", "1 2 3 4" }, { "MFVec4f", "[1 2 3 4, 5 6 7 8]" }, { "SFMatrix4f", "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16" },
-    { "SFVec3d", "1 2 3" }, { "MFVec3d", "[1 2 3, 4 5 6]" },
+    { "MFVec2d", "[1 2, 3 4.5]" }, { "SFVec3d", "1 2 3" }, { "MFVec3d", "[1 2 3, 4 5 6]" },
     { "SFColor", "0.25 0.5 1" }, { "MFColor", "[0 0.5 1, 1 0 0]" }, { "SFColorRGBA", "1 0.5 0 0.25" }, { "MFColorRGBA", "[0 0.5 1 0.25, 1 0 0 1]" },
     { "SFRotation", "0 0 1 0.5" }, { "MFRotation", "[0 0 1 0.5, 1 0 0 -2]" },
     { "SFImage", "2 2 3 0xff0000 0x00ff00 0x0000FF 0x102030" },
@@ -3547,7 +3554,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 185, "number of node types: " + std::to_string(tested));
+  check(tested == 198, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3745,7 +3752,7 @@ void testReadErrors()
   expectError(c + "Script { inputOutput SFFoo x 1 }", "not a type");
   expectError(c + "Unknown { { }", "no \"}\"");
 
-  expectWarning(c + "Group { } NurbsSet { tessellationScale 2 } NurbsSet { }", "NurbsSet (component NURBS, level 2) is not supported yet", 1);
+  expectWarning(c + "Group { } RigidBodyCollection { iterations 2 } RigidBodyCollection { }", "RigidBodyCollection (component RigidBodyPhysics, level 2) is not supported yet", 1);
   expectWarning(c + "Group { } Foo { a [ { \"}\" } ] b 1 }", "There is no node type \"Foo\"");
   expectWarning(c + "Group { children [ Box { } ] }", "Box can not be in the field \"children\" of Group");
   expectWarning(c + "Box { } Group { }", "Box can not be a root node");
@@ -3779,7 +3786,7 @@ void testReadErrors()
   expectWarning(c + "PROTO P [ inputOnly SFBool a ] { Group { } } DEF X P { } DEF T TimeSensor { } ROUTE X.a TO T.loop", "can not send events", 2);
   expectWarning(c + "EXTERNPROTO P [ inputOutput SFFloat a ] \"p.x3dv\" P { a 1 } P { } Group { }", "prototype P could not be found");
   expectWarning(c + "Group { children [ EXTERNPROTO P [ ] [ \"p.x3dv\" ] P { } Group { } ] }", "prototype P could not be found");
-  expectWarning(c + "PROTO P [ ] { NurbsSet { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "NurbsSet (component", 2);
+  expectWarning(c + "PROTO P [ ] { RigidBodyCollection { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "RigidBodyCollection (component", 2);
   {
     // What is wrong in a prototype is only reported once.
     Messages once;
@@ -3799,7 +3806,13 @@ void testReadErrors()
   expectWarning("#X3D V4.0 utf8\nPROFILE Core Group { }", "only 3.0 to 3.3");
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nGroup { }", "no PROFILE statement");
-  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 Group { }", "component NURBS is not supported yet");
+  {
+    Messages messages;
+    SoX3DScene * scene = readText("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 COMPONENT Geospatial:2 Group { }");
+    if (scene) scene->unref();
+    check(messages.warnings.empty(), "supported components: " + messages.warnings);
+  }
+  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT RigidBodyPhysics:2 Group { }", "component RigidBodyPhysics is not supported yet");
   {
     Messages messages;
     User user("COMPONENT EnvironmentalEffects:4 COMPONENT CubeMapTexturing:3 Group { }");
@@ -10660,6 +10673,727 @@ void testGeoLOD()
   scene->unref();
 }
 // ---- end geo
+// ---- begin nurbs
+// The definition of the basis functions, to compare with.
+double nurbsBasis(const std::vector<double> & knots, int i, int order, double u)
+{
+  if (order == 1) {
+    const bool last = u == knots.back() && knots[i + 1] == u && knots[i] < u;
+    return (knots[i] <= u && u < knots[i + 1]) || last ? 1 : 0;
+  }
+  double sum = 0;
+  if (knots[i + order - 1] > knots[i]) sum += (u - knots[i]) / (knots[i + order - 1] - knots[i]) * nurbsBasis(knots, i, order - 1, u);
+  if (knots[i + order] > knots[i + 1]) sum += (knots[i + order] - u) / (knots[i + order] - knots[i + 1]) * nurbsBasis(knots, i + 1, order - 1, u);
+  return sum;
+}
+struct NurbsData {
+  std::vector<double> uknots, vknots, weights;
+  std::vector<SbVec3d> points;
+  int uorder, vorder, columns;
+  SbVec3f get(double u, double v) const {
+    SbVec3d sum(0, 0, 0);
+    double weight = 0;
+    for (size_t i = 0; i < points.size(); i++) {
+      const double factor = nurbsBasis(uknots, int(i) % columns, uorder, u) * nurbsBasis(vknots, int(i) / columns, vorder, v) * (weights.empty() ? 1 : weights[i]);
+      sum += points[i] * factor;
+      weight += factor;
+    }
+    return SbVec3f(sum / weight);
+  }
+};
+template <class Value> std::string listOf(const std::vector<Value> & values)
+{
+  std::ostringstream out;
+  out.precision(17);
+  out << "[ ";
+  for (const Value & value : values) out << value << ' ';
+  out << "]";
+  return out.str();
+}
+std::string pointList(const std::vector<SbVec3d> & points)
+{
+  std::vector<double> values;
+  for (const SbVec3d & point : points) values.insert(values.end(), point.getValue(), point.getValue() + 3);
+  return listOf(values);
+}
+// The points of a line, in their order.
+std::vector<SbVec3f> linePoints(SoNode * node)
+{
+  const Triangles t = getTriangles(node);
+  std::vector<SbVec3f> result;
+  for (size_t i = 0; i < t.points.size(); i += 2) {
+    if (i == 0) result.push_back(t.points[0]);
+    check(result.back() == t.points[i], "one line");
+    result.push_back(t.points[i + 1]);
+  }
+  return result;
+}
+double areaOf(const Triangles & t)
+{
+  double area = 0;
+  for (size_t i = 0; i < t.points.size(); i += 3) area += (t.points[i + 1] - t.points[i]).cross(t.points[i + 2] - t.points[i]).length() / 2;
+  return area;
+}
+// How long the border is, which are the sides with only one triangle. No side can have more than two, which must be in opposite directions.
+double borderOf(const Triangles & t)
+{
+  typedef std::array<float, 3> Point;
+  std::map<std::pair<Point, Point>, int> sides;
+  const auto point = [&](size_t i) { return Point{ { t.points[i][0] + 0.0f, t.points[i][1] + 0.0f, t.points[i][2] + 0.0f } }; };
+  for (size_t i = 0; i < t.points.size(); i++) sides[std::make_pair(point(i), point(i % 3 == 2 ? i - 2 : i + 1))]++;
+  double length = 0;
+  for (const auto & side : sides) {
+    const auto other = sides.find(std::make_pair(side.first.second, side.first.first));
+    if (other == sides.end()) {
+      const Point & a = side.first.first, & b = side.first.second;
+      length += (SbVec3f(a[0], a[1], a[2]) - SbVec3f(b[0], b[1], b[2])).length();
+    }
+    check(side.second == 1, "side of two triangles");
+  }
+  return length;
+}
+template <class Type> Type * geometryOf(User & user, const char * name = "G") { return user.get<Type>(name); }
+
+const std::string circleKnots = "[ 0 0 0 1 1 2 2 3 3 4 4 4 ]", circleWeights = "[ 1 0.70710678118654752 1 0.70710678118654752 1 0.70710678118654752 1 0.70710678118654752 1 ]";
+const std::string circle2 = "[ 1 0 1 1 0 1 -1 1 -1 0 -1 -1 0 -1 1 -1 1 0 ]", clockwise2 = "[ 1 0 1 -1 0 -1 -1 -1 -1 0 -1 1 0 1 1 1 1 0 ]";
+std::string scaled(const std::string & list, double x, double y, double dx = 0, double dy = 0)
+{
+  std::istringstream in(list.substr(1));
+  std::vector<double> values;
+  for (double value; in >> value;) values.push_back(values.size() % 2 ? value * y + dy : value * x + dx);
+  return listOf(values);
+}
+std::string circleCurve(const std::string & points, const std::string & more = "") { return "NurbsCurve2D { controlPoint " + points + " knot " + circleKnots + " weight " + circleWeights + " " + more + " }"; }
+
+void testNurbsCurve()
+{
+  Messages messages;
+  {
+    // A circle is exact.
+    User user("Shape { geometry DEF G NurbsCurve { knot " + circleKnots + " weight " + circleWeights + " controlPoint Coordinate { point [ 1 0 0 1 1 0 0 1 0 -1 1 0 -1 0 0 -1 -1 0 0 -1 0 1 -1 0 1 0 0 ] } } }", true);
+    SoX3DNurbsCurve * curve = geometryOf<SoX3DNurbsCurve>(user);
+    const std::vector<SbVec3f> points = linePoints(curve);
+    check(points.size() == 97, "points: " + std::to_string(points.size()));
+    for (const SbVec3f & point : points) check(std::fabs(point.length() - 1) < 1e-6 && point[2] == 0, "on the circle");
+    check(points.front() == SbVec3f(1, 0, 0) && points.back() == SbVec3f(1, 0, 0) && near(points[24], SbVec3f(0, 1, 0)), "ends");
+    const auto count = [&](int tessellation) {
+      curve->tessellation = tessellation;
+      return linePoints(curve).size() - 1;
+    };
+    // Every knot is a vertex, so it is rounded up to a multiple of four.
+    check(count(40) == 40 && count(41) == 44 && count(1) == 4 && count(-1) == 12 && count(-4) == 36 && count(0) == 96, "tessellation");
+    check(count(2147483647) == 4000 && count(-2147483647 - 1) == 4000, "limit");
+    curve->tessellation = 0;
+    // Weights which are missing are one.
+    curve->weight.setNum(8);
+    check(linePoints(curve)[12].length() > 1.05f && messages.warnings.find("weights") != std::string::npos, "few weights: " + messages.warnings);
+    messages.warnings.clear();
+    curve->weight.setNum(9);
+    curve->weight.set1Value(8, 0.0);
+    check(linePoints(curve)[12].length() > 1.05f && messages.warnings.find("weights") != std::string::npos, "zero weight: " + messages.warnings);
+    messages.warnings.clear();
+    checkBox(curve, SbVec3f(-1, -1, 0), SbVec3f(1, 1, 0), "box");
+  }
+  {
+    // Any knots, compared to the definition.
+    NurbsData data;
+    data.uorder = 4;
+    data.vorder = 1;
+    data.vknots = { 0, 1 };
+    data.uknots = { -2, -2, -1.5, -1, 0, 0, 0.25, 2, 2, 3, 7 };
+    data.weights = { 1, 2, 0.5, 1, 3, 1, 1 };
+    data.points = { SbVec3d(0, 0, 0), SbVec3d(1, 2, 0), SbVec3d(3, 2, 1), SbVec3d(4, 0, 2), SbVec3d(5, -2, 0), SbVec3d(7, 1, 1), SbVec3d(8, 0, 0) };
+    data.columns = 7;
+    User user("Shape { geometry DEF G NurbsCurve { order 4 tessellation 40 knot " + listOf(data.uknots) + " weight " + listOf(data.weights) + " controlPoint CoordinateDouble { point " + pointList(data.points) + " } } }", true);
+    const std::vector<SbVec3f> points = linePoints(user.get<SoX3DNurbsCurve>("G"));
+    const double spans[] = { -1, 0, 0.25, 2 };
+    check(points.size() == 43, "three spans");
+    for (size_t i = 0; i < points.size(); i++) {
+      const size_t span = std::min<size_t>(i / 14, 2);
+      const double u = spans[span] + (spans[span + 1] - spans[span]) * (i - span * 14) / 14;
+      check((points[i] - data.get(u, 0)).length() < 1e-5, "point " + std::to_string(i));
+    }
+  }
+  {
+    // Without knots, the curve goes through the ends.
+    User user("Shape { geometry DEF G NurbsCurve { order 4 controlPoint DEF C Coordinate { point [ 0 0 0 1 2 0 3 2 0 4 0 0 ] } } }", true);
+    SoX3DNurbsCurve * curve = user.get<SoX3DNurbsCurve>("G");
+    std::vector<SbVec3f> points = linePoints(curve);
+    check(points.front() == SbVec3f(0, 0, 0) && points.back() == SbVec3f(4, 0, 0) && near(points[points.size() / 2], SbVec3f(2, 1.5f, 0)), "Bezier curve");
+    // A closed curve is smooth at the seam.
+    user.get<SoX3DCoordinate>("C")->point.setNum(5);
+    static const float square[][3] = { { 1, 1, 0 }, { -1, 1, 0 }, { -1, -1, 0 }, { 1, -1, 0 }, { 1, 1, 0 } };
+    user.get<SoX3DCoordinate>("C")->point.setValues(0, 5, square);
+    points = linePoints(curve);
+    check(points.front() == SbVec3f(1, 1, 0), "not closed");
+    curve->closed = TRUE;
+    points = linePoints(curve);
+    check(near(points.front(), points.back()), "closed");
+    float least = 10, greatest = 0;
+    for (const SbVec3f & point : points) {
+      least = std::min(least, point.length());
+      greatest = std::max(greatest, point.length());
+    }
+    // The uniform cubic curve of a square: the points at the knots and between them.
+    check(std::fabs(greatest - std::sqrt(2.0) * 2 / 3) < 1e-4 && std::fabs(least - 44.0 / 48) < 1e-4, "round: " + std::to_string(least) + " " + std::to_string(greatest));
+    SbVec3f a = points[1] - points[0], b = points.back() - points[points.size() - 2];
+    a.normalize();
+    b.normalize();
+    check(a.dot(b) > 0.995f, "smooth seam");
+    // With other weights at the seam, or other knots, it is not.
+    static const double weights[] = { 1, 1, 1, 1, 2 };
+    curve->weight.setValues(0, 5, weights);
+    check(linePoints(curve).front() == SbVec3f(1, 1, 0), "weight at the seam");
+    curve->weight.setNum(0);
+    static const double periodic[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8 }, pinned[] = { 0, 0, 0, 0, 1, 2, 2, 2, 2 };
+    curve->knot.setValues(0, 9, periodic);
+    check(linePoints(curve).size() == points.size() && near(linePoints(curve)[7], points[7]), "periodic knots");
+    curve->knot.setValues(0, 9, pinned);
+    check(linePoints(curve).front() == SbVec3f(1, 1, 0), "pinned knots");
+    check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+    // What can not be used.
+    const auto warned = [&](const char * wanted, bool drawn) {
+      messages.warnings.clear();
+      check(linePoints(curve).empty() != drawn, std::string("drawn: ") + wanted);
+      check(messages.warnings.find(wanted) != std::string::npos, std::string(wanted) + ": " + messages.warnings);
+    };
+    curve->knot.set1Value(4, 3.0);
+    warned("knots are not valid", true);
+    curve->knot.setNum(7);
+    warned("knots are not valid", true);
+    static const double equal[] = { 0, 1, 1, 1, 1, 2, 2, 2, 2 };
+    curve->knot.setValues(0, 9, equal);
+    warned("knots are not valid", true);
+    curve->knot.setNum(0);
+    curve->order = 6;
+    warned("only 5 control points", false);
+    for (const int order : { 1, 0, -2147483647 - 1, 33, 2147483647 }) {
+      curve->order = order;
+      warned("is not supported", false);
+    }
+    messages.warnings.clear();
+    curve->order = 2;
+    check(linePoints(curve).size() == 5, "straight lines");
+    curve->controlPoint = NULL;
+    check(linePoints(curve).empty() && messages.warnings.empty(), "nothing: " + messages.warnings);
+    checkFresh(user.scene, "curve");
+  }
+  {
+    CameraView view("Viewpoint { position 0 0 5 } Shape { appearance Appearance { material Material { emissiveColor 0 1 0 } lineProperties LineProperties { linewidthScaleFactor 5 } }\n"
+                    "geometry NurbsCurve { order 3 controlPoint Coordinate { point [ -2 1 0 0 -1 0 2 1 0 ] } } }");
+    check(nearColor(view.look(), SbVec3f(0, 1, 0)) && nearColor(view.look(50, 60), SbVec3f(0, 0, 0)), "drawn");
+  }
+}
+
+void testNurbsSurface()
+{
+  Messages messages;
+  // A sphere with a circle for each parallel.
+  std::vector<SbVec3d> points;
+  std::vector<double> weights;
+  const double half = std::sqrt(0.5);
+  const double profile[5][2] = { { 0, -1 }, { 1, -1 }, { 1, 0 }, { 1, 1 }, { 0, 1 } }, ring[9][2] = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 }, { 1, 0 } };
+  for (int j = 0; j < 5; j++) {
+    for (int i = 0; i < 9; i++) {
+      points.push_back(SbVec3d(ring[i][0] * profile[j][0], profile[j][1], -ring[i][1] * profile[j][0]));
+      weights.push_back((i % 2 ? half : 1) * (j % 2 ? half : 1));
+    }
+  }
+  const std::string sphere = "NurbsPatchSurface { uDimension 9 vDimension 5 uKnot " + circleKnots + " vKnot [ 0 0 0 1 1 2 2 2 ] weight " + listOf(weights) + " controlPoint Coordinate { point " + pointList(points) + " }";
+  {
+    User user("Shape { geometry DEF G " + sphere + " } }", true);
+    SoX3DNurbsPatchSurface * surface = user.get<SoX3DNurbsPatchSurface>("G");
+    const Triangles t = getTriangles(surface);
+    check(t.points.size() == 3 * (2 * 48 * 24 - 2 * 48), "triangles: " + std::to_string(t.points.size() / 3)); // half of them at the poles have no area
+    for (size_t i = 0; i < t.points.size(); i++) {
+      check(std::fabs(t.points[i].length() - 1) < 1e-6 && (t.normals[i] - t.points[i]).length() < 2e-3, "sphere " + eventText(t.points[i]) + " " + eventText(t.normals[i]));
+      check(triangleNormal(t, i / 3).dot(t.points[i]) > 0.98f, "front");
+      check(t.texcoords[i][0] >= 0 && t.texcoords[i][0] <= 1 && std::fabs(t.texcoords[i][1] - (t.points[i][1] == 0 ? 0.5f : t.texcoords[i][1])) < 1e-6, "texture coordinates");
+    }
+    check(borderOf(t) < 1e-6, "no gaps");
+    checkBox(surface, SbVec3f(-1, -1, -1), SbVec3f(1, 1, 1), "box");
+    surface->uTessellation = 10;
+    surface->vTessellation = -1;
+    check(getTriangles(surface).points.size() == 3 * (2 * 12 * 6 - 2 * 12), "tessellation");
+    surface->uTessellation = surface->vTessellation = 2147483647;
+    const size_t num = getTriangles(surface).points.size() / 3;
+    check(num > 500000 && num < 2100000, "limit: " + std::to_string(num));
+    checkFresh(user.scene, "surface");
+  }
+  {
+    // The visible side.
+    const auto look = [&](const std::string & view, const std::string & more) {
+      return getColor("Viewpoint { position 0 0 " + view + " } NavigationInfo { headlight FALSE } Shape { appearance Appearance { material Material { emissiveColor 0 0 1 diffuseColor 0 0 0 } } geometry NurbsPatchSurface {\n"
+                      "uDimension 2 vDimension 2 uOrder 2 vOrder 2 controlPoint Coordinate { point [ -1 -1 0 1 -1 0 -1 1 0 1 1 0 ] } " + more + " } }");
+    };
+    check(nearColor(look("5", ""), SbVec3f(0, 0, 1)) && nearColor(look("-5 orientation 0 1 0 3.14159265", ""), SbVec3f(0, 0, 0)) &&
+          nearColor(look("-5 orientation 0 1 0 3.14159265", "solid FALSE"), SbVec3f(0, 0, 1)), "solid");
+  }
+  {
+    // Compared to the definition, with an edge along u = 1.
+    NurbsData data;
+    data.uorder = 3;
+    data.vorder = 4;
+    data.columns = 5;
+    data.uknots = { 0, 0, 0, 1, 1, 3, 3, 3 };
+    data.vknots = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+    for (int i = 0; i < 25; i++) {
+      data.points.push_back(SbVec3d(i % 5, i / 5, (i * 7) % 4 - 1.5));
+      data.weights.push_back(1 + (i * 5) % 3);
+    }
+    User user("Shape { geometry DEF G NurbsPatchSurface { uDimension 5 vDimension 5 uOrder 3 vOrder 4 uTessellation 8 vTessellation 6 uKnot " + listOf(data.uknots) + " vKnot " + listOf(data.vknots) +
+              " weight " + listOf(data.weights) + " controlPoint CoordinateDouble { point " + pointList(data.points) + " } } }", true);
+    const Triangles t = getTriangles(user.get<SoX3DNurbsPatchSurface>("G"));
+    check(t.points.size() == 6 * 8 * 6, "number of triangles");
+    int edges = 0;
+    for (size_t i = 0; i < t.points.size(); i++) {
+      const double u = t.texcoords[i][0] * 3.0, v = 3 + t.texcoords[i][1] * 2.0;
+      check((t.points[i] - data.get(u, v)).length() < 1e-5, "vertex " + std::to_string(i));
+      // The slopes on the side of the triangle.
+      const double middle = (t.texcoords[i / 3 * 3][0] + t.texcoords[i / 3 * 3 + 1][0] + t.texcoords[i / 3 * 3 + 2][0]) / 3.0 * 3.0;
+      const double du = u < middle ? 1e-3 : -1e-3, dv = v < 4 ? 1e-3 : -1e-3;
+      SbVec3f normal = ((data.get(u + du, v) - data.get(u, v)) / float(du)).cross((data.get(u, v + dv) - data.get(u, v)) / float(dv));
+      normal.normalize();
+      check((normal - t.normals[i]).length() < 0.02f, "normal " + eventText(normal) + " " + eventText(t.normals[i]));
+      for (size_t j = 0; j < i; j++) if (t.points[i] == t.points[j] && (t.normals[i] - t.normals[j]).length() > 0.1f) edges++;
+    }
+    check(edges > 0, "edge");
+    check(std::fabs(borderOf(t) - 0) > 1, "border");
+  }
+  {
+    // Closed in both directions.
+    std::vector<SbVec3d> torus;
+    for (int j = 0; j < 5; j++) for (int i = 0; i < 6; i++) {
+      const double a = i % 5 * 2 * M_PI / 5, b = j % 4 * M_PI / 2, r = 3 + std::cos(b);
+      torus.push_back(SbVec3d(std::cos(a) * r, std::sin(b), -std::sin(a) * r));
+    }
+    User user("Shape { geometry DEF G NurbsPatchSurface { uDimension 6 vDimension 5 uClosed TRUE vClosed TRUE vOrder 4 controlPoint Coordinate { point " + pointList(torus) + " } } }", true);
+    SoX3DNurbsPatchSurface * surface = user.get<SoX3DNurbsPatchSurface>("G");
+    Triangles t = getTriangles(surface);
+    check(borderOf(t) < 1e-5, "closed: " + std::to_string(borderOf(t)));
+    std::map<std::array<int, 3>, SbVec3f> normals;
+    for (size_t i = 0; i < t.points.size(); i++) {
+      const std::array<int, 3> key = { { int(std::floor(t.points[i][0] * 1e4 + 0.5)), int(std::floor(t.points[i][1] * 1e4 + 0.5)), int(std::floor(t.points[i][2] * 1e4 + 0.5)) } };
+      if (!normals.insert(std::make_pair(key, t.normals[i])).second) check((normals[key] - t.normals[i]).length() < 1e-3f, "smooth");
+    }
+    surface->vClosed = FALSE;
+    check(borderOf(getTriangles(surface)) < 1e-5, "it still meets itself");
+  }
+  {
+    // Changes, and what can not be used.
+    User user("Shape { geometry DEF G NurbsPatchSurface { uDimension 3 vDimension 3 controlPoint DEF C Coordinate { point [ 0 0 0 1 0 0 2 0 0 0 1 0 1 1 0 2 1 0 0 2 0 1 2 0 2 2 0 ] } } }", true);
+    SoX3DNurbsPatchSurface * surface = user.get<SoX3DNurbsPatchSurface>("G");
+    check(std::fabs(areaOf(getTriangles(surface)) - 4) < 1e-4, "flat");
+    user.get<SoX3DCoordinate>("C")->point.set1Value(8, SbVec3f(2, 2, 3));
+    checkBox(surface, SbVec3f(0, 0, 0), SbVec3f(2, 2, 3), "changed");
+    check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+    Messages messages; // the last ones have replaced the handler
+    const auto none = [&](const char * wanted) {
+      messages.warnings.clear();
+      check(getTriangles(surface).points.empty(), std::string("not drawn: ") + wanted);
+      check(messages.warnings.find(wanted) != std::string::npos || !*wanted, std::string(wanted) + ": " + messages.warnings);
+    };
+    surface->uDimension = 4;
+    none("only 9 control points");
+    surface->uDimension = surface->vDimension = 2147483647;
+    none("only 9 control points");
+    surface->uDimension = -3;
+    surface->vDimension = -3;
+    none("");
+    surface->uDimension = surface->vDimension = 3;
+    surface->vOrder = 4;
+    none("only 3 control points");
+    surface->vOrder = 1;
+    none("is not supported");
+    surface->vOrder = -2147483647 - 1;
+    surface->vClosed = TRUE;
+    none("is not supported");
+    surface->vOrder = 3;
+    surface->controlPoint = NULL;
+    none("");
+  }
+  {
+    // Geographic control points.
+    GeoView view("Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 0 0 } } geometry NurbsPatchSurface { solid FALSE uDimension 2 vDimension 2 uOrder 2 vOrder 2\n"
+                 "controlPoint GeoCoordinate { point [ 37.4506 -122.18345 5 37.4506 -122.18335 5 37.4507 -122.18345 5 37.4507 -122.18335 5 ] } } }", "37.45065 -122.1834 30");
+    view.user.get<SoX3DGeoViewpoint>("V")->orientation.setValue(SbVec3f(1, 0, 0), -float(M_PI) / 2);
+    check(nearColor(view.look(), SbVec3f(1, 0, 0)) && nearColor(view.look(1, 1), SbVec3f(0, 0, 0)), "geographic");
+  }
+}
+
+void testNurbsTexCoords()
+{
+  Messages messages;
+  const std::string start = "Shape { geometry DEF G NurbsPatchSurface { uDimension 3 vDimension 2 vOrder 2 uKnot [ 0 0 0 5 5 5 ] weight [ 1 2 1 1 2 1 ] controlPoint Coordinate { point [ 0 0 0 1 0 0 2 0 0 0 1 0 1 1 0 2 1 0 ] } texCoord ";
+  const auto get = [&](const std::string & node) {
+    User user(start + node + " } }", true);
+    checkFresh(user.scene, "texture coordinates");
+    return getTriangles(user.get<SoX3DNurbsPatchSurface>("G"));
+  };
+  // With the same weights, a value for each control point is the same as the position.
+  Triangles t = get("TextureCoordinate { point [ 0 0 1 0 2 0 0 1 1 1 2 1 ] }");
+  for (size_t i = 0; i < t.points.size(); i++) check(std::fabs(t.texcoords[i][0] - t.points[i][0]) < 1e-5 && std::fabs(t.texcoords[i][1] - t.points[i][1]) < 1e-5, "values for the control points");
+  // This one has its own weights and knots, which are not in the same range here.
+  t = get("NurbsTextureCoordinate { uDimension 2 vDimension 2 uOrder 2 vOrder 2 controlPoint [ 0 0 5 0 0 1 5 1 ] uKnot [ 0 0 2.5 2.5 ] }");
+  const Triangles u = get("NULL");
+  bool ends = false;
+  for (size_t i = 0; i < t.points.size(); i++) {
+    check(std::fabs(t.texcoords[i][0] - std::min(5.0f, u.texcoords[i][0] * 10)) < 1e-5 && std::fabs(t.texcoords[i][1] - u.texcoords[i][1]) < 1e-6, "NurbsTextureCoordinate");
+    ends = ends || (u.texcoords[i][0] == 1 && t.points[i][0] == 2);
+  }
+  check(ends, "unit square");
+  t = get("NurbsTextureCoordinate { uDimension 2 vDimension 2 uOrder 2 vOrder 2 controlPoint [ 0 0 5 0 0 1 5 1 ] }");
+  for (size_t i = 0; i < t.points.size(); i++) check(std::fabs(t.texcoords[i][0] - u.texcoords[i][0] * 5) < 1e-5, "range of the surface");
+  // Other nodes.
+  t = get("MultiTextureCoordinate { texCoord [ TextureCoordinate { point [ 0 0 1 0 2 0 0 1 1 1 2 1 ] } TextureCoordinateGenerator { } ] }");
+  check(!t.points.empty() && std::fabs(t.texcoords[1][0] - t.points[1][0]) < 1e-5, "MultiTextureCoordinate");
+  check(!get("TextureCoordinateGenerator { mode \"COORD\" }").points.empty(), "TextureCoordinateGenerator");
+  t = get("TextureCoordinate3D { point [ 0 0 0 1 0 0 2 0 0 0 1 0 1 1 0 2 1 0 ] }");
+  check(!t.points.empty(), "TextureCoordinate3D");
+  t = get("TextureCoordinate4D { point [ 0 0 0 1 1 0 0 1 2 0 0 1 0 1 0 1 1 1 0 1 2 1 0 1 ] }");
+  check(!t.points.empty(), "TextureCoordinate4D");
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+  const auto warned = [&](const std::string & node, const char * wanted) {
+    User user(start + node + " } }", true);
+    Messages expected;
+    t = getTriangles(user.get<SoX3DNurbsPatchSurface>("G"));
+    check(expected.warnings.find(wanted) != std::string::npos && t.texcoords[2][0] == u.texcoords[2][0], "not enough: " + expected.warnings);
+  };
+  warned("TextureCoordinate { point [ 0 0 1 0 2 0 0 1 1 1 ] }", "texCoord");
+  warned("NurbsTextureCoordinate { uDimension 2 vDimension 3 uOrder 2 vOrder 2 controlPoint [ 0 0 5 0 0 1 5 1 ] }", "only 4 control points");
+  // An image on a surface: red on the left and green on the right.
+  const auto look = [&](const std::string & more, int x) {
+    return getColor("Viewpoint { position 1 0.5 3 } Shape { appearance Appearance { texture PixelTexture { image 2 1 3 0xff0000 0x00ff00 repeatS FALSE repeatT FALSE } }\n"
+                    "geometry NurbsPatchSurface { uDimension 2 vDimension 2 uOrder 2 vOrder 2 controlPoint Coordinate { point [ 0 0 0 2 0 0 0 1 0 2 1 0 ] } " + more + " } }", x);
+  };
+  check(look("", 30)[0] > 0.9f && look("", 70)[1] > 0.9f, "image");
+  check(look("texCoord TextureCoordinate { point [ 1 0 0 0 1 1 0 1 ] }", 30)[1] > 0.9f, "the other way");
+}
+
+const std::string flatSurface = "uDimension 2 vDimension 2 uOrder 2 vOrder 2 controlPoint Coordinate { point [ -4 -4 0 4 -4 0 -4 4 0 4 4 0 ] } uKnot [ -4 -4 4 4 ] vKnot [ -4 -4 4 4 ] ";
+
+void testNurbsTrimming()
+{
+  Messages messages;
+  const std::string square = "ContourPolyline2D { controlPoint [ -3 -3 3 -3 3 3 -3 3 -3 -3 ] }";
+  const auto get = [&](const std::string & contours, const std::string & more = "") {
+    User user("Shape { geometry DEF G NurbsTrimmedSurface { " + flatSurface + more + " trimmingContour [ " + contours + " ] } }", true);
+    checkFresh(user.scene, "trimmed surface");
+    const Triangles t = getTriangles(user.get<SoX3DNurbsTrimmedSurface>("G"));
+    for (size_t i = 0; i < t.points.size() / 3; i++) check(triangleNormal(t, i)[2] > 0.99f || (t.points[i * 3 + 1] - t.points[i * 3]).cross(t.points[i * 3 + 2] - t.points[i * 3]).length() < 1e-4f, "front");
+    for (size_t i = 0; i < t.points.size(); i++) {
+      check(near(t.normals[i], SbVec3f(0, 0, 1)), "normal");
+      check(std::fabs(t.texcoords[i][0] * 8 - 4 - t.points[i][0]) < 1e-5, "texture coordinates");
+    }
+    return t;
+  };
+  const auto measure = [&](const std::string & what, const std::string & contours, double area, double border, const std::string & more = "", double tolerance = 0.01) {
+    const Triangles t = get(contours, more);
+    check(std::fabs(areaOf(t) - area) < tolerance && std::fabs(borderOf(t) - border) < tolerance * 2, what + ": " + std::to_string(areaOf(t)) + " " + std::to_string(borderOf(t)));
+  };
+  const auto contour = [](const std::string & children) { return "Contour2D { children [ " + children + " ] } "; };
+  const std::string fine = "tessellation 200", hole = circleCurve(clockwise2, fine), ring = circleCurve(circle2, fine);
+  measure("no contours", "", 64, 32);
+  measure("empty contour", contour(""), 64, 32);
+  measure("square", contour(square), 36, 24);
+  measure("circle", contour(ring), M_PI, 2 * M_PI);
+  measure("hole", contour(square) + contour(hole), 36 - M_PI, 24 + 2 * M_PI);
+  measure("hole first, with many steps", contour(hole) + contour(square), 36 - M_PI, 24 + 2 * M_PI, " uTessellation 37 vTessellation 23");
+  measure("island in the hole", contour(square) + contour(circleCurve(scaled(clockwise2, 2, 2), fine)) + contour(ring), 36 - 3 * M_PI, 24 + 6 * M_PI);
+  measure("two parts", contour(circleCurve(scaled(circle2, 1, 1, -2, 0), fine)) + contour(circleCurve(scaled(circle2, 1, 1, 2, 1), fine)), 2 * M_PI, 4 * M_PI);
+  measure("only a hole", contour(hole), 64 - M_PI, 32 + 2 * M_PI);
+  measure("over the border", contour(circleCurve(scaled(circle2, 2, 2, 4, 0), fine)), 2 * M_PI, 4 + 2 * M_PI);
+  measure("larger than the surface", contour("ContourPolyline2D { controlPoint [ -9 -9 9 -9 9 9 -9 9 -9 -9 ] }"), 64, 32);
+  measure("several curves", contour("ContourPolyline2D { controlPoint [ 0 -2 2 -2 2 2 0 2 ] } NurbsCurve2D { " + fine + " knot [ 0 0 0 1 1 1 ] controlPoint [ 0 2 -2 0 0 -2 ] }"), 8 + 8.0 / 3, 0, "", 100);
+  check(std::fabs(areaOf(get(contour("ContourPolyline2D { controlPoint [ 0 -2 2 -2 2 2 0 2 ] } NurbsCurve2D { " + fine + " knot [ 0 0 0 1 1 1 ] controlPoint [ 0 2 -2 0 0 -2 ] }"))) - 8 - 8.0 / 3) < 0.01, "several curves");
+  measure("triangle", contour("ContourPolyline2D { controlPoint [ -3 -3 3 0 -2 3.1 -3 -3 ] }"), 0.5 * std::fabs(6 * 6.1 - 1 * 3), std::sqrt(45.0) + std::sqrt(25 + 3.1 * 3.1) + std::sqrt(1 + 6.1 * 6.1), " uTessellation 9 vTessellation 14");
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+  {
+    User user("Shape { geometry DEF G NurbsTrimmedSurface { " + flatSurface + " trimmingContour " + contour("ContourPolyline2D { controlPoint [ -3 -3 3 -3 3 3 -3 3 ] }") + " } }", true);
+    Messages expected;
+    check(std::fabs(areaOf(getTriangles(user.scene)) - 36) < 1e-4 && expected.warnings.find("not closed") != std::string::npos, "open contour: " + expected.warnings);
+  }
+  // Contours which are not allowed must not do any harm.
+  (void) areaOf(get(contour("ContourPolyline2D { controlPoint [ -3 -3 3 3 3 -3 -3 3 -3 -3 ] }")));
+  (void) areaOf(get(contour(square) + contour(square) + contour(ring) + contour(circleCurve(scaled(circle2, 1, 1, 0.5, 0)))));
+  check(get(contour("ContourPolyline2D { controlPoint [ 5 5 6 5 6 6 5 5 ] }")).points.empty(), "beside the surface");
+  {
+    // A curved surface has no gaps either.
+    User user("Shape { geometry DEF G NurbsTrimmedSurface { uDimension 3 vDimension 3 controlPoint Coordinate { point [ -1 -1 0 0 -1 2 1 -1 0 -1 0 2 0 0 4 1 0 2 -1 1 0 0 1 2 1 1 0 ] }\n"
+              "trimmingContour DEF C Contour2D { children " + circleCurve(scaled(circle2, 0.3, 0.3, 0.5, 0.5)) + " } } }", true);
+    SoX3DNurbsTrimmedSurface * surface = user.get<SoX3DNurbsTrimmedSurface>("G");
+    Triangles t = getTriangles(surface);
+    const double border = borderOf(t);
+    check(std::fabs(border - 2 * M_PI * 0.6) < 0.01, "border: " + std::to_string(border));
+    for (size_t i = 0; i < t.points.size(); i++) check(t.normals[i][2] > 0.1f && std::hypot(t.texcoords[i][0] - 0.5, t.texcoords[i][1] - 0.5) < 0.3001, "inside");
+    // The events.
+    SoX3DContour2D * contourNode = user.get<SoX3DContour2D>("C");
+    surface->removeTrimmingContour.setValue(contourNode);
+    check(surface->trimmingContour.getNum() == 0 && std::fabs(borderOf(getTriangles(surface)) - border) > 1, "removed");
+    surface->addTrimmingContour.setValue(contourNode);
+    surface->addTrimmingContour.setValue(contourNode);
+    check(surface->trimmingContour.getNum() == 1 && std::fabs(borderOf(getTriangles(surface)) - border) < 1e-6, "added once");
+    SoNode * curve = contourNode->children[0];
+    curve->ref();
+    contourNode->removeChildren.setValue(curve);
+    check(contourNode->children.getNum() == 0 && std::fabs(borderOf(getTriangles(surface)) - border) > 1, "no curve");
+    contourNode->addChildren.setValue(curve);
+    curve->unref();
+    check(contourNode->children.getNum() == 1 && std::fabs(borderOf(getTriangles(surface)) - border) < 1e-6, "curve added: " + std::to_string(contourNode->children.getNum()) + " " + std::to_string(borderOf(getTriangles(surface))) + " " + std::to_string(border));
+    static_cast<SoX3DNurbsCurve2D *>(contourNode->children[0])->tessellation = 200;
+    check(getTriangles(surface).points.size() != t.points.size(), "a change of the curve");
+  }
+  const auto look = [&](int x) {
+    return getColor("Viewpoint { position 0 0 10 } Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 0 0 1 } } geometry NurbsTrimmedSurface { " + flatSurface +
+                    " trimmingContour [ " + contour(square) + contour(hole) + " ] } }", x);
+  };
+  check(nearColor(look(50), SbVec3f(0, 0, 0)) && nearColor(look(70), SbVec3f(0, 0, 1)) && nearColor(look(95), SbVec3f(0, 0, 0)), "drawn");
+}
+
+void testNurbsSweeps()
+{
+  Messages messages;
+  // Seen from above, z goes down, so this path is counterclockwise.
+  const std::string circle3 = "NurbsCurve { knot " + circleKnots + " weight " + circleWeights + " controlPoint Coordinate { point [ 3 0 0 3 0 -3 0 0 -3 -3 0 -3 -3 0 0 -3 0 3 0 0 3 3 0 3 3 0 0 ] } }";
+  const auto get = [&](const std::string & node) {
+    User user("Shape { geometry DEF G " + node + " }", true);
+    checkFresh(user.scene, "sweep");
+    return getTriangles(user.scene);
+  };
+  // The part of the normals and triangles which is on the side of a point.
+  const auto torus = [&](const Triangles & t, const std::string & what, bool outside, bool closed = true) {
+    check(!t.points.empty(), what + ": empty");
+    for (size_t i = 0; i < t.points.size(); i++) {
+      SbVec3f center(t.points[i][0], 0, t.points[i][2]);
+      center.normalize();
+      SbVec3f out = t.points[i] - center * 3;
+      check(std::fabs(out.length() - 1) < 1e-4, what + ": radius " + std::to_string(out.length()));
+      if (!outside) out = -out;
+      check((out - t.normals[i]).length() < 0.01f, what + ": normal " + eventText(out) + " " + eventText(t.normals[i]));
+      check(triangleNormal(t, i / 3).dot(out) * (outside == t.normals[i].dot(triangleNormal(t, i / 3)) > 0 ? 1 : -1) != 0, what);
+    }
+    if (closed) check(borderOf(t) < 1e-4, what + ": gaps " + std::to_string(borderOf(t)));
+  };
+  // A torus. The outside of a closed cross section is the front in both directions.
+  for (const std::string & section : { circle2, clockwise2 }) {
+    torus(get("NurbsSweptSurface { crossSectionCurve " + circleCurve(section) + " trajectoryCurve " + circle3 + " }"), "swept torus", true);
+    torus(get("NurbsSweptSurface { ccw FALSE crossSectionCurve " + circleCurve(section) + " trajectoryCurve " + circle3 + " }"), "ccw FALSE", false);
+    for (const bool reverse : { false, true }) {
+      const std::string path = circleCurve(scaled(reverse ? circle2 : clockwise2, 3, 3)); // the second coordinate is z
+      torus(get("NurbsSwungSurface { profileCurve " + circleCurve(section) + " trajectoryCurve " + path + " }"), "swung torus", true);
+      torus(get("NurbsSwungSurface { ccw FALSE profileCurve " + circleCurve(section) + " trajectoryCurve " + path + " }"), "swung, ccw FALSE", false);
+    }
+  }
+  // What is seen from the outside: the front of a cylinder, and only its inside with a clockwise path.
+  const auto look = [&](const std::string & geometry) {
+    return getColor("Viewpoint { position 0 0 10 } NavigationInfo { headlight FALSE } DirectionalLight { direction 0 0 -1 } Shape { appearance Appearance { material Material { diffuseColor 0 1 0 } } geometry " + geometry + " }")[1];
+  };
+  const std::string up = "ContourPolyline2D { controlPoint [ 0 -1 0 1 ] }", down = "ContourPolyline2D { controlPoint [ 0 1 0 -1 ] }";
+  for (const std::string & profile : { up, down }) {
+    const std::string start = "NurbsSwungSurface { profileCurve " + profile + " trajectoryCurve ";
+    check(look(start + circleCurve(clockwise2) + " }") > 0.95f, "outside of a cylinder"); // z is down, so it is counterclockwise from above
+    // The side which is far from the viewer has its front to the inside.
+    check(look(start + circleCurve(circle2) + " }") > 0.95f, "inside of a cylinder");
+    User user("Shape { geometry DEF G " + start + circleCurve(clockwise2) + " } }", true), other("Shape { geometry DEF G " + start + circleCurve(circle2) + " } }", true);
+    const Triangles a = getTriangles(user.get<SoX3DNurbsSwungSurface>("G")), b = getTriangles(other.get<SoX3DNurbsSwungSurface>("G"));
+    for (size_t i = 0; i < a.points.size(); i++) check(a.normals[i].dot(SbVec3f(a.points[i][0], 0, a.points[i][2])) > 0.99f, "facing away from the axis");
+    for (size_t i = 0; i < b.points.size(); i++) check(b.normals[i].dot(SbVec3f(b.points[i][0], 0, b.points[i][2])) < -0.99f, "facing the axis");
+    checkBox(user.get<SoX3DNurbsSwungSurface>("G"), SbVec3f(-1, -1, -1), SbVec3f(1, 1, 1), "cylinder");
+  }
+  {
+    // A hemisphere, whose pole is on the axis: the profile is at the distance -1 from the path there.
+    const Triangles t = get("NurbsSwungSurface { trajectoryCurve " + circleCurve(clockwise2) + " profileCurve NurbsCurve2D { knot [ 0 0 0 1 1 1 ] weight [ 1 0.70710678118654752 1 ] controlPoint [ 0 0 0 1 -1 1 ] } }");
+    for (size_t i = 0; i < t.points.size(); i++) check(std::fabs(t.points[i].length() - 1) < 1e-5 && (t.points[i] - t.normals[i]).length() < 0.03f, "hemisphere " + eventText(t.points[i]) + " " + eventText(t.normals[i]));
+  }
+  {
+    // A straight path, and one with an edge, as for an Extrusion.
+    const std::string section = "ContourPolyline2D { controlPoint [ 1 1 1 -1 -1 -1 -1 1 1 1 ] }";
+    const Triangles t = get("NurbsSweptSurface { crossSectionCurve " + section + " trajectoryCurve NurbsCurve { order 2 controlPoint Coordinate { point [ 0 0 0 0 5 0 ] } } }");
+    check(std::fabs(areaOf(t) - 40) < 1e-4 && std::fabs(borderOf(t) - 16) < 1e-4, "box");
+    for (size_t i = 0; i < t.points.size(); i++) check(t.normals[i].dot(SbVec3f(t.points[i][0], 0, t.points[i][2])) > 0.99f, "outside of the box");
+    User user("Shape { geometry DEF G NurbsSweptSurface { crossSectionCurve " + section + " trajectoryCurve NurbsCurve { order 2 tessellation 1 controlPoint Coordinate { point [ 0 0 0 0 5 0 5 5 0 5 9 3 ] } } } }\n"
+              "Shape { geometry DEF E Extrusion { spine [ 0 0 0 0 5 0 5 5 0 5 9 3 ] beginCap FALSE endCap FALSE } }", true);
+    std::vector<SbVec3f> a = getTriangles(user.get<SoX3DNurbsSweptSurface>("G")).points, b = getTriangles(user.get<SoX3DExtrusion>("E")).points;
+    const auto unique = [](std::vector<SbVec3f> & points) {
+      std::vector<SbVec3f> result;
+      for (const SbVec3f & point : points) {
+        if (std::none_of(result.begin(), result.end(), [&](const SbVec3f & other) { return (point - other).length() < 1e-4f; })) result.push_back(point);
+      }
+      points = result;
+    };
+    unique(a);
+    unique(b);
+    check(a.size() == 16 && b.size() == 16, "number of points: " + std::to_string(a.size()) + " " + std::to_string(b.size()));
+    for (const SbVec3f & point : a) check(std::any_of(b.begin(), b.end(), [&](const SbVec3f & other) { return (point - other).length() < 1e-3f; }), "as an Extrusion: " + eventText(point));
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+  {
+    // Changes.
+    User user("Shape { geometry DEF G NurbsSweptSurface { crossSectionCurve DEF S " + circleCurve(circle2) + " trajectoryCurve DEF T " + circle3 + " } }", true);
+    SoX3DNurbsSweptSurface * surface = user.get<SoX3DNurbsSweptSurface>("G");
+    const size_t num = getTriangles(surface).points.size();
+    user.get<SoX3DNurbsCurve2D>("S")->tessellation = 8;
+    user.get<SoX3DNurbsCurve>("T")->tessellation = 12;
+    check(num > 6 * 96 && getTriangles(surface).points.size() == 6 * 96, "tessellation of the curves");
+    user.get<SoX3DNurbsCurve2D>("S")->tessellation = user.get<SoX3DNurbsCurve>("T")->tessellation = 2147483647;
+    Messages expected;
+    check(getTriangles(surface).points.empty() && expected.warnings.find("too many points") != std::string::npos, "limit: " + expected.warnings);
+    surface->trajectoryCurve = NULL;
+    check(getTriangles(surface).points.empty(), "no path");
+  }
+  {
+    CameraView view("Viewpoint { position 0 0 10 } Shape { appearance Appearance { texture PixelTexture { image 1 1 3 0x00ff00 } } geometry NurbsSweptSurface { solid FALSE crossSectionCurve " + up + "\n"
+                    "trajectoryCurve NurbsCurve { order 2 controlPoint Coordinate { point [ -3 0 0 3 0 0 ] } } } }");
+    (void) view.look(); // it can be seen from the side, this is only for the texture coordinates
+    const Triangles t = getTriangles(view.user.scene);
+    for (size_t i = 0; i < t.points.size(); i++) check(std::fabs(t.texcoords[i][1] - (t.points[i][0] + 3) / 6) < 1e-5, "texture coordinates");
+  }
+}
+
+void testNurbsSet()
+{
+  Messages messages;
+  // Two surfaces with a common border, which is along u of the first and against v of the second.
+  const std::string scene =
+    "Shape { geometry DEF A NurbsPatchSurface { solid FALSE uDimension 3 vDimension 2 vOrder 2 uTessellation 5 vTessellation 3 controlPoint DEF CA Coordinate { point [ 0 0 0 1 2 0 2 0 0 0 0 1 1 2 1 2 0 1 ] } } }\n"
+    "Shape { geometry DEF B NurbsPatchSurface { solid FALSE uDimension 2 vDimension 3 uOrder 2 uTessellation 4 vTessellation 9 controlPoint Coordinate { point [ 2 0 -1 2 0 0 1 2 -1 1 2 0 0 0 -1 0 0 0 ] } } }\n";
+  const auto border = [](User & user) { return borderOf(getTriangles(user.scene)); };
+  User without(scene, true);
+  check(border(without) > 9, "gap without the set: " + std::to_string(border(without)));
+  User user(scene + "DEF S NurbsSet { geometry [ USE A USE B ] }", true);
+  SoX3DNurbsSet * set = user.get<SoX3DNurbsSet>("S");
+  SoX3DNurbsPatchSurface * a = user.get<SoX3DNurbsPatchSurface>("A"), * b = user.get<SoX3DNurbsPatchSurface>("B");
+  const auto count = [](SoNode * node) { return getTriangles(node).points.size() / 3; };
+  // The outer border is what remains: two curves and four sides of the length one.
+  const auto together = [&](size_t acount, size_t bcount, const std::string & what) {
+    checkFresh(user.scene, "set");
+    const double length = linePoints(User("Shape { geometry DEF G NurbsCurve { tessellation 200 controlPoint Coordinate { point [ 0 0 0 1 2 0 2 0 0 ] } } }", true).get<SoX3DNurbsCurve>("G")).empty() ? 0 : 2.9579;
+    check(count(a) == acount && count(b) == bcount, what + ": " + std::to_string(count(a)) + " " + std::to_string(count(b)));
+    check(std::fabs(border(user) - 4 - 2 * length) < 0.05, what + ": border " + std::to_string(border(user)));
+  };
+  check(getTriangles(set).points.empty(), "it draws nothing");
+  together(2 * 9 * 3, 2 * 9 * 4, "the larger one");
+  a->uTessellation = 20;
+  together(2 * 20 * 3, 2 * 20 * 4, "after a change");
+  set->tessellationScale = 0.5f;
+  together(2 * 10 * 2, 2 * 10 * 2, "scale");
+  set->tessellationScale = -1.0f;
+  together(2 * 20 * 3, 2 * 20 * 4, "invalid scale");
+  // Those which are not next to each other are left as they are.
+  user.get<SoX3DCoordinate>("CA")->point.set1Value(1, SbVec3f(1, 2.5f, 0));
+  check(count(a) == 2 * 20 * 3 && count(b) == 2 * 9 * 4, "another border");
+  user.get<SoX3DCoordinate>("CA")->point.set1Value(1, SbVec3f(1, 2, 0));
+  together(2 * 20 * 3, 2 * 20 * 4, "the same again");
+  // The other surfaces are drawn again when one changes.
+  processSensors();
+  int touched = 0;
+  SoNodeSensor sensor([](void * data, SoSensor *) { ++*static_cast<int *>(data); }, &touched);
+  sensor.setPriority(0);
+  sensor.attach(b);
+  a->uTessellation = 30;
+  processSensors();
+  check(touched == 1, "notified: " + std::to_string(touched));
+  a->solid = TRUE;
+  processSensors();
+  check(touched == 1, "not without a change");
+  set->removeGeometry.setValue(b);
+  processSensors();
+  check(touched == 2 && set->geometry.getNum() == 1 && count(b) == 2 * 9 * 4 && count(a) == 2 * 30 * 3, "removed");
+  set->addGeometry.setValue(b);
+  processSensors();
+  check(touched == 3 && set->geometry.getNum() == 2 && count(b) == 2 * 30 * 4, "added");
+  sensor.detach();
+  {
+    // In a second set, and one which is destroyed.
+    SoX3DNurbsSet * other = new SoX3DNurbsSet;
+    other->ref();
+    other->geometry.setValue(b);
+    other->tessellationScale = 5.0f;
+    check(count(b) == 2 * 45 * 20, "the larger one of two sets: " + std::to_string(count(b)));
+    SoX3DNurbsSet * copy = static_cast<SoX3DNurbsSet *>(other->copy());
+    copy->ref();
+    check(copy->geometry[0] != b && count(copy->geometry[0]) == 2 * 45 * 20, "copy");
+    copy->unref();
+    other->unref();
+    check(count(b) == 2 * 30 * 4, "without the second set");
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+void testNurbsInterpolators()
+{
+  Messages messages;
+  const std::string circle3 = "knot " + circleKnots + " weight " + circleWeights + " controlPoint DEF C Coordinate { point [ 1 0 0 1 1 0 0 1 0 -1 1 0 -1 0 0 -1 -1 0 0 -1 0 1 -1 0 1 0 0 ] }";
+  {
+    User user("DEF P NurbsPositionInterpolator { " + circle3 + " } DEF O NurbsOrientationInterpolator { knot " + circleKnots + " weight " + circleWeights + " controlPoint USE C }", true);
+    SoX3DNurbsPositionInterpolator * position = user.get<SoX3DNurbsPositionInterpolator>("P");
+    SoX3DNurbsOrientationInterpolator * orientation = user.get<SoX3DNurbsOrientationInterpolator>("O");
+    Events events;
+    Recorder<SoSFVec3f> recorder(events, position->value_changed, "position");
+    // The fraction is compared to the knots, as the standard says.
+    for (int i = -4; i <= 40; i++) {
+      const float fraction = i / 8.0f, clamped = std::min(std::max(fraction, 0.0f), 4.0f);
+      events.text.clear();
+      position->set_fraction = fraction;
+      orientation->set_fraction = fraction;
+      const SbVec3f place = position->value_changed.getValue();
+      check(events.text.find("position") != std::string::npos && events.text.find("position") == events.text.rfind("position") && std::fabs(place.length() - 1) < 1e-6, "one event on the circle");
+      if (i % 8 == 0) check(near(place, SbVec3f(float(std::cos(clamped * M_PI / 2)), float(std::sin(clamped * M_PI / 2)), 0)), "quarter " + eventText(place));
+      SbVec3f direction;
+      orientation->value_changed.getValue().multVec(SbVec3f(0, 0, 1), direction);
+      check(near(direction, SbVec3f(-place[1], place[0], 0)), "direction " + eventText(direction));
+    }
+    user.get<SoX3DCoordinate>("C")->point.set1Value(0, SbVec3f(5, 0, 0));
+    position->set_fraction = 0.0f;
+    check(near(position->value_changed.getValue(), SbVec3f(5, 0, 0)), "after a change of the points");
+    position->order = 2;
+    position->knot.setNum(0);
+    position->weight.setNum(0);
+    position->set_fraction = 1.0f;
+    check(near(position->value_changed.getValue(), SbVec3f(1, 0, 0)), "uniform knots are from 0 to 1");
+    checkFresh(user.scene, "interpolators");
+    check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+    Messages messages;
+    events.text.clear();
+    position->order = 1;
+    position->set_fraction = 0.5f;
+    check(events.text.empty() && messages.warnings.find("is not supported") != std::string::npos, "no event: " + messages.warnings);
+    messages.warnings.clear();
+    position->controlPoint = NULL;
+    position->set_fraction = 0.25f;
+    check(events.text.empty() && messages.warnings.empty(), "no control points");
+  }
+  {
+    // Points at the same place at the end, and only one place.
+    User user("DEF O NurbsOrientationInterpolator { order 3 controlPoint DEF C Coordinate { point [ 0 0 0 0 0 0 1 0 0 ] } }", true);
+    SoX3DNurbsOrientationInterpolator * orientation = user.get<SoX3DNurbsOrientationInterpolator>("O");
+    orientation->set_fraction = 0.0f;
+    SbVec3f direction;
+    orientation->value_changed.getValue().multVec(SbVec3f(0, 0, 1), direction);
+    check(near(direction, SbVec3f(1, 0, 0)), "at the start");
+    user.get<SoX3DCoordinate>("C")->point.set1Value(2, SbVec3f(0, 0, 0));
+    orientation->set_fraction = 0.5f;
+    orientation->value_changed.getValue().multVec(SbVec3f(0, 0, 1), direction);
+    check(near(direction, SbVec3f(1, 0, 0)), "no direction");
+  }
+  {
+    User user("DEF N NurbsSurfaceInterpolator { uDimension 3 vDimension 2 vOrder 2 uKnot [ 0 0 0 2 2 2 ] controlPoint DEF C Coordinate { point [ 0 0 0 1 0 2 2 0 0 0 1 0 1 1 2 2 1 0 ] } }\n"
+              "Shape { geometry DEF G NurbsPatchSurface { uDimension 3 vDimension 2 vOrder 2 uKnot [ 0 0 0 2 2 2 ] controlPoint USE C uTessellation 8 vTessellation 4 } }\n"
+              "DEF T Transform { } ROUTE N.position_changed TO T.translation", true);
+    SoX3DNurbsSurfaceInterpolator * interpolator = user.get<SoX3DNurbsSurfaceInterpolator>("N");
+    const Triangles t = getTriangles(user.get<SoX3DNurbsPatchSurface>("G"));
+    for (size_t i = 0; i < t.points.size(); i++) {
+      interpolator->set_fraction.setValue(t.texcoords[i][0] * 2, t.texcoords[i][1]);
+      check(near(interpolator->position_changed.getValue(), t.points[i]) && near(interpolator->normal_changed.getValue(), t.normals[i]), "as the surface");
+      check(near(user.get<SoX3DTransform>("T")->translation.getValue(), t.points[i]), "route");
+    }
+    interpolator->set_fraction.setValue(9, -9);
+    check(near(interpolator->position_changed.getValue(), SbVec3f(2, 0, 0)), "outside of the range");
+    checkFresh(user.scene, "surface interpolator");
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+// ---- end nurbs
 } // namespace
 
 int main(int argc, char ** argv)
@@ -10698,6 +11432,9 @@ int main(int argc, char ** argv)
     { "layout", testLayout }, { "screengroup", testScreenGroup }, { "screentext", testScreenText },
     { "geosystem", testGeoSystem }, { "geolocation", testGeoLocation }, { "geoorigin", testGeoOrigin },
     { "geogeometry", testGeoGeometry }, { "geosensors", testGeoSensors }, { "geolod", testGeoLOD },
+    { "nurbscurve", testNurbsCurve }, { "nurbssurface", testNurbsSurface }, { "nurbstexcoords", testNurbsTexCoords },
+    { "nurbstrimming", testNurbsTrimming }, { "nurbssweeps", testNurbsSweeps }, { "nurbsset", testNurbsSet },
+    { "nurbsinterpolators", testNurbsInterpolators },
 #ifdef HAVE_X3D_SCRIPTING
   { "ecmascript", testEcmaScript },
 #endif // HAVE_X3D_SCRIPTING

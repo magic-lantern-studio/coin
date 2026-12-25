@@ -1858,11 +1858,13 @@ SoX3DSceneP::traverse(SoAction * action, const int ordinal)
 int
 SoX3DSceneP::getPathLayer(SoAction * action) const
 {
+  if (!this->layerset) return 0;
   const SoPath * path = NULL;
   if (action->getWhatAppliedTo() == SoAction::PATH) path = action->getPathAppliedTo();
   else if (action->getWhatAppliedTo() == SoAction::PATH_LIST) path = (*action->getPathListAppliedTo())[0];
+  if (!path) return 0;
   const SoFullPath * full = static_cast<const SoFullPath *>(path);
-  for (int i = 0; this->layerset && full && i < full->getLength(); i++) {
+  for (int i = 0; i < full->getLength(); i++) {
     if (full->getNode(i) != PUBLIC(this)) continue;
     const int ordinal = PUBLIC(this)->getPickedLayer(path, i);
     return ordinal < int(this->layers.size()) ? ordinal : 0;

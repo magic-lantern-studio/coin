@@ -50,6 +50,7 @@
 #include <Inventor/X3Dnodes/SoX3DGeoCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTextureCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DNormal.h>
+#include <Inventor/X3Dnodes/SoX3DNurbsTextureCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DTextureCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DTextureCoordinate3D.h>
 #include <Inventor/X3Dnodes/SoX3DTextureCoordinate4D.h>
@@ -97,6 +98,7 @@ count_texcoords(SoNode * node)
     }
     return num;
   }
+  if (node->isOfType(SoX3DNurbsTextureCoordinate::getClassTypeId())) return 0; // only for NURBS surfaces
   // Other nodes generate the coordinates, so any index can be used.
   return INT_MAX;
 }
