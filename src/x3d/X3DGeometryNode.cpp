@@ -54,12 +54,14 @@
 #include <Inventor/SbVec4f.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/elements/SoGLMultiTextureCoordinateElement.h>
+#include <Inventor/elements/SoLazyElement.h>
 #include <Inventor/elements/SoOverrideElement.h>
 #include <Inventor/elements/SoShapeHintsElement.h>
 #include <Inventor/system/gl.h>
 
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DPerThreadP.h"
+#include "x3d/SoX3DSidesP.h"
 #include "x3d/SoX3DTextureUnitsP.h"
 
 // Texture coordinates for textures with three dimensions, from the box around a shape.
@@ -142,6 +144,25 @@ SoX3DGeometryNode::setupShapeHints(SoState * state, const SbBool ccw, const SbBo
                            solid ? SoShapeHintsElement::SOLID :
                            SoShapeHintsElement::UNKNOWN_SHAPE_TYPE,
                            SoShapeHintsElement::FACE_TYPE_AS_IS);
+  // SoX3DShape has set which faces are culled.
+  const SoX3DSides::Side side = SoX3DSides::get();
+  if (side == SoX3DSides::BOTH) return;
+  if (!solid) SoLazyElement::setBackfaceCulling(state, TRUE);
+  else if (side == SoX3DSides::BACK) glCullFace(GL_FRONT_AND_BACK);
+}
+
+/*!
+  Like the method in SoShape, but also \c FALSE for the front of a shape whose back was not
+  drawn. Such a shape is drawn later, with both sides.
+*/
+SbBool
+SoX3DGeometryNode::shouldGLRender(SoGLRenderAction * action)
+{
+  const SoX3DSides::Side side = SoX3DSides::get();
+  if (side == SoX3DSides::FRONT && SoX3DSides::isSkipped()) return FALSE;
+  const SbBool result = inherited::shouldGLRender(action);
+  if (side == SoX3DSides::BACK && !result) SoX3DSides::setSkipped();
+  return result;
 }
 
 /*!
@@ -162,7 +183,7 @@ SoX3DGeometryNode::setupTextures3(SoGLRenderAction * action)
 /*!
   Sets up the texture coordinates for a texture with three dimensions. They are computed
   from the bounding box of the shape, by OpenGL if \a useopengl is \c TRUE, and by a
-  function in the state if not.
+  function in the state if not. For a cube map, they are the points themselves.
 */
 void
 SoX3DGeometryNode::setupTexture3(SoAction * action, const int unit, const SbBool useopengl)
@@ -172,12 +193,17 @@ SoX3DGeometryNode::setupTexture3(SoAction * action, const int unit, const SbBool
   this->computeBBox(action, box, center);
   if (box.isEmpty()) return;
   SoX3DGeometryNodeP::Setup * setup = PRIVATE(this)->setup.get();
+  const SbBool cubemap = SoX3DTextureUnits::isCubeMap(action->getState(), unit);
   const SbVec3f & lowest = box.getMin(), & highest = box.getMax();
   for (int i = 0; i < 3; i++) {
     const float size = highest[i] - lowest[i];
     const SbBool reverse = i == 2; // from the front to the back
     setup->factor[i] = size > 0.0f ? (reverse ? -1.0f : 1.0f) / size : 0.0f;
     setup->offset[i] = -(reverse ? highest : lowest)[i] * setup->factor[i];
+    if (cubemap) {
+      setup->factor[i] = 1.0f;
+      setup->offset[i] = 0.0f;
+    }
   }
   if (action->isOfType(SoGLRenderAction::getClassTypeId())) {
     SoGLMultiTextureCoordinateElement::setTexGen(action->getState(), this, unit, useopengl ? SoX3DGeometryNodeP::texgen : NULL,

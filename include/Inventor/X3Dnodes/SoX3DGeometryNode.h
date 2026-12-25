@@ -52,6 +52,7 @@ protected:
   virtual ~SoX3DGeometryNode();
 
   void setupShapeHints(SoState * state, const SbBool ccw, const SbBool solid);
+  SbBool shouldGLRender(SoGLRenderAction * action) override;
   void setupTextures3(SoGLRenderAction * action);
   void setupTexture3(SoAction * action, const int unit, const SbBool useopengl);
 

@@ -81,9 +81,11 @@
 #include <Inventor/X3Dnodes/SoX3DAppearance.h>
 #include <Inventor/X3Dnodes/SoX3DFillProperties.h>
 #include <Inventor/X3Dnodes/SoX3DLineGeometryNode.h>
+#include <Inventor/X3Dnodes/SoX3DTwoSidedMaterial.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
+#include <Inventor/elements/SoCacheElement.h>
 #include <Inventor/elements/SoGLLazyElement.h>
 #include <Inventor/elements/SoLazyElement.h>
 #include <Inventor/elements/SoMultiTextureEnabledElement.h>
@@ -91,8 +93,10 @@
 #include <Inventor/misc/SoState.h>
 #include <Inventor/system/gl.h>
 
+#include "x3d/SoX3DCubeMapsP.h"
 #include "x3d/SoX3DChildListP.h"
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DSidesP.h"
 
 class SoX3DShapeP : public SoX3DChildList {
 public:
@@ -163,6 +167,52 @@ SoX3DShape::getFillProperties(void) const
   return node && node->isOfType(SoX3DFillProperties::getClassTypeId()) ? static_cast<SoX3DFillProperties *>(node) : NULL;
 }
 
+// Whether the back has another material. Lines and points do not have one.
+SbBool
+SoX3DShape::hasBackMaterial(void) const
+{
+  SoNode * node = this->appearance.getValue();
+  SoNode * shape = this->geometry.getValue();
+  if (!node || !node->isOfType(SoX3DAppearance::getClassTypeId()) || !shape ||
+      shape->isOfType(SoX3DLineGeometryNode::getClassTypeId())) return FALSE;
+  node = static_cast<SoX3DAppearance *>(node)->material.getValue();
+  return node && node->isOfType(SoX3DTwoSidedMaterial::getClassTypeId()) &&
+    static_cast<SoX3DTwoSidedMaterial *>(node)->separateBackColor.getValue();
+}
+
+// Whether the images of its texture are being drawn, which must not have this shape.
+SbBool
+SoX3DShape::isLeftOut(void) const
+{
+  if (!SoX3DCubeMaps::isRendering()) return FALSE;
+  SoNode * node = this->appearance.getValue();
+  return node && node->isOfType(SoX3DAppearance::getClassTypeId()) &&
+    SoX3DCubeMaps::isFor(static_cast<SoX3DAppearance *>(node)->texture.getValue());
+}
+
+// Draws the appearance and the geometry.
+void
+SoX3DShape::renderChildren(SoGLRenderAction * action, const SbBool inpath)
+{
+  if (!this->hasBackMaterial()) {
+    if (inpath) inherited::GLRenderInPath(action);
+    else inherited::GLRenderBelowPath(action);
+    return;
+  }
+  SoState * state = action->getState();
+  GLint oldface = GL_BACK;
+  glGetIntegerv(GL_CULL_FACE_MODE, &oldface);
+  for (int i = 0; i < 2; i++) {
+    const SoX3DSides::Scope scope(i ? SoX3DSides::FRONT : SoX3DSides::BACK);
+    state->push();
+    glCullFace(i ? GL_BACK : GL_FRONT);
+    if (inpath) inherited::GLRenderInPath(action);
+    else inherited::GLRenderBelowPath(action);
+    state->pop();
+  }
+  glCullFace(GLenum(oldface));
+}
+
 // Draws the lines over the shape.
 void
 SoX3DShape::renderHatch(SoGLRenderAction * action, const SoX3DFillProperties * properties)
@@ -230,12 +280,18 @@ SoX3DShape::callback(SoCallbackAction * action)
 void
 SoX3DShape::GLRenderBelowPath(SoGLRenderAction * action)
 {
+  if (this->isLeftOut()) {
+    // A render cache of what is around it must not be used for other frames.
+    SoCacheElement::setInvalid(TRUE);
+    if (action->getState()->isCacheOpen()) SoCacheElement::invalidate(action->getState());
+    return;
+  }
   SoState * state = action->getState();
   state->push();
   this->setupUnlit(state);
   (void) this->getChildren();
   const SoX3DFillProperties * fill = this->getFillProperties();
-  if (!fill || fill->filled.getValue()) inherited::GLRenderBelowPath(action);
+  if (!fill || fill->filled.getValue()) this->renderChildren(action, FALSE);
   state->pop();
   if (fill && fill->hatched.getValue()) this->renderHatch(action, fill);
 }
@@ -244,12 +300,18 @@ SoX3DShape::GLRenderBelowPath(SoGLRenderAction * action)
 void
 SoX3DShape::GLRenderInPath(SoGLRenderAction * action)
 {
+  if (this->isLeftOut()) {
+    // A render cache of what is around it must not be used for other frames.
+    SoCacheElement::setInvalid(TRUE);
+    if (action->getState()->isCacheOpen()) SoCacheElement::invalidate(action->getState());
+    return;
+  }
   SoState * state = action->getState();
   state->push();
   this->setupUnlit(state);
   (void) this->getChildren();
   const SoX3DFillProperties * fill = this->getFillProperties();
-  if (!fill || fill->filled.getValue()) inherited::GLRenderInPath(action);
+  if (!fill || fill->filled.getValue()) this->renderChildren(action, TRUE);
   state->pop();
   if (fill && fill->hatched.getValue()) this->renderHatch(action, fill);
 }

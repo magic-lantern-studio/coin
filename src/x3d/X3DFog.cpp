@@ -66,9 +66,7 @@
 
 #include <Inventor/X3Dnodes/SoX3DFog.h>
 
-#include <Inventor/elements/SoEnvironmentElement.h>
-#include <Inventor/misc/SoState.h>
-
+#include "x3d/SoX3DFogStateP.h"
 #include "x3d/SoX3DMacrosP.h"
 
 SO_NODE_SOURCE(SoX3DFog);
@@ -105,15 +103,7 @@ SoX3DFog::~SoX3DFog()
 void
 SoX3DFog::apply(SoState * state, const float scale)
 {
-  const float visibility = this->visibilityRange.getValue() * scale;
-  if (!(visibility > 0.0f)) return;
-  float intensity, oldvisibility, start;
-  SbColor ambient, oldcolor;
-  SbVec3f attenuation;
-  int32_t type;
-  SoEnvironmentElement::get(state, intensity, ambient, attenuation, type, oldcolor, oldvisibility, start);
-  type = this->fogType.getValue() == "EXPONENTIAL" ? SoEnvironmentElement::FOG : SoEnvironmentElement::HAZE;
-  SoEnvironmentElement::set(state, this, intensity, ambient, attenuation, type, this->color.getValue(), visibility, 0.0f);
+  so_x3d_set_fog(state, this, this->color, this->fogType, this->visibilityRange.getValue() * scale);
 }
 
 #endif // HAVE_X3D

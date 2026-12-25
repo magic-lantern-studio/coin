@@ -39,6 +39,7 @@ set(COIN_X3D_FILES
 	X3DColorInterpolator.cpp
 	X3DColorRGBA.cpp
 	X3DComposableVolumeRenderStyleNode.cpp
+	X3DComposedCubeMapTexture.cpp
 	X3DComposedGeometryNode.cpp
 	X3DComposedShader.cpp
 	X3DComposedTexture3D.cpp
@@ -48,12 +49,16 @@ set(COIN_X3D_FILES
 	X3DCoordinate.cpp
 	X3DCoordinateDouble.cpp
 	X3DCoordinateInterpolator.cpp
+	X3DCoordinateInterpolator2D.cpp
+	X3DCubeMapImage.cpp
+	X3DCubeMaps.cpp
 	X3DCylinder.cpp
 	X3DCylinderSensor.cpp
 	X3DDB.cpp
 	X3DDirectionalLight.cpp
 	X3DDisk2D.cpp
 	X3DDragSensorNode.cpp
+	X3DEaseInEaseOut.cpp
 	X3DEcmaScript.cpp
 	X3DEdgeEnhancementVolumeStyle.cpp
 	X3DElementEncoder.cpp
@@ -61,6 +66,7 @@ set(COIN_X3D_FILES
 	X3DElevationGrid.cpp
 	X3DEncoder.cpp
 	X3DEnvironmentalSensorNode.cpp
+	X3DEnvironmentTextureNode.cpp
 	X3DEvents.cpp
 	X3DExecutionContext.cpp
 	X3DExtrusion.cpp
@@ -71,11 +77,14 @@ set(COIN_X3D_FILES
 	X3DFillProperties.cpp
 	X3DFloatVertexAttribute.cpp
 	X3DFog.cpp
+	X3DFogCoordinate.cpp
 	X3DFontStyle.cpp
+	X3DGeneratedCubeMapTexture.cpp
 	X3DGeometryNode.cpp
 	X3DGLSLProgram.cpp
 	X3DGroup.cpp
 	X3DGroupingNode.cpp
+	X3DImageCubeMapTexture.cpp
 	X3DImageTexture.cpp
 	X3DImageTexture3D.cpp
 	X3DIndexedFaceSet.cpp
@@ -92,6 +101,7 @@ set(COIN_X3D_FILES
 	X3DIsoSurfaceVolumeData.cpp
 	X3DKeyDeviceSensorNode.cpp
 	X3DKeySensor.cpp
+	X3DLocalFog.cpp
 	X3DLOD.cpp
 	X3DLights.cpp
 	X3DLineGeometryNode.cpp
@@ -99,6 +109,7 @@ set(COIN_X3D_FILES
 	X3DLineSet.cpp
 	X3DLoadSensor.cpp
 	X3DMaterial.cpp
+	X3DMaterialState.cpp
 	X3DMatrix3VertexAttribute.cpp
 	X3DMatrix4VertexAttribute.cpp
 	X3DMesh.cpp
@@ -134,6 +145,7 @@ set(COIN_X3D_FILES
 	X3DPolyline2D.cpp
 	X3DPolypoint2D.cpp
 	X3DPositionInterpolator.cpp
+	X3DPositionInterpolator2D.cpp
 	X3DProgramShader.cpp
 	X3DProjectionVolumeStyle.cpp
 	X3DProtoDeclaration.cpp
@@ -163,13 +175,18 @@ set(COIN_X3D_FILES
 	X3DSoundSourceNode.cpp
 	X3DSphere.cpp
 	X3DSphereSensor.cpp
+	X3DSplinePositionInterpolator.cpp
+	X3DSplinePositionInterpolator2D.cpp
+	X3DSplineScalarInterpolator.cpp
 	X3DSpotLight.cpp
+	X3DSquadOrientationInterpolator.cpp
 	X3DStaticGroup.cpp
 	X3DStringSensor.cpp
 	X3DSwitch.cpp
 	X3DText.cpp
 	X3DTexture2DNode.cpp
 	X3DTexture3DNode.cpp
+	X3DTextureBackground.cpp
 	X3DTextureCoordinate.cpp
 	X3DTextureCoordinate3D.cpp
 	X3DTextureCoordinate4D.cpp
@@ -186,10 +203,12 @@ set(COIN_X3D_FILES
 	X3DTouchSensor.cpp
 	X3DTransform.cpp
 	X3DTransformationNode.cpp
+	X3DTransformSensor.cpp
 	X3DTriangleFanSet.cpp
 	X3DTriangleSet.cpp
 	X3DTriangleSet2D.cpp
 	X3DTriangleStripSet.cpp
+	X3DTwoSidedMaterial.cpp
 	X3DTypeInfo.cpp
 	X3DUnlitGeometryNode.cpp
 	X3DUpdates.cpp

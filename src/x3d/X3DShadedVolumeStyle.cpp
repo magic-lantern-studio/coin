@@ -79,6 +79,7 @@
 
 #include <Inventor/SbColor4f.h>
 #include <Inventor/X3Dnodes/SoX3DMaterial.h>
+#include <Inventor/X3Dnodes/SoX3DTwoSidedMaterial.h>
 
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DVolumeShaderP.h"
@@ -117,14 +118,17 @@ SoX3DShadedVolumeStyle::addShaderCode(SoX3DVolumeShader & shader) const
   SbColor4f diffuse(1.0f, 1.0f, 1.0f, 1.0f), specular(0.0f, 0.0f, 0.0f, 1.0f), emissive(0.0f, 0.0f, 0.0f, 1.0f);
   float ambient = 0.0f, shininess = 0.0f;
   SoNode * node = this->material.getValue();
-  const SbBool hasmaterial = node && node->isOfType(SoX3DMaterial::getClassTypeId());
+  const SbBool simple = node && node->isOfType(SoX3DMaterial::getClassTypeId());
+  const SbBool hasmaterial = simple || (node && node->isOfType(SoX3DTwoSidedMaterial::getClassTypeId()));
   if (hasmaterial) {
-    const SoX3DMaterial * source = static_cast<SoX3DMaterial *>(node);
-    diffuse = SbColor4f(source->diffuseColor.getValue(), 1.0f - source->transparency.getValue());
-    specular = SbColor4f(source->specularColor.getValue(), 1.0f);
-    emissive = SbColor4f(source->emissiveColor.getValue(), 1.0f);
-    ambient = source->ambientIntensity.getValue();
-    shininess = source->shininess.getValue();
+    // A volume has no back, so only the values for the front are used.
+    const SoX3DMaterial * one = simple ? static_cast<SoX3DMaterial *>(node) : NULL;
+    const SoX3DTwoSidedMaterial * two = simple ? NULL : static_cast<SoX3DTwoSidedMaterial *>(node);
+    diffuse = SbColor4f((one ? one->diffuseColor : two->diffuseColor).getValue(), 1.0f - (one ? one->transparency : two->transparency).getValue());
+    specular = SbColor4f((one ? one->specularColor : two->specularColor).getValue(), 1.0f);
+    emissive = SbColor4f((one ? one->emissiveColor : two->emissiveColor).getValue(), 1.0f);
+    ambient = (one ? one->ambientIntensity : two->ambientIntensity).getValue();
+    shininess = (one ? one->shininess : two->shininess).getValue();
     shader.add("  c = vec4(" + shader.addColor(diffuse) + ".rgb, c.a * " + shader.addNumber(diffuse[3]) + ");\n");
   }
   if (!this->lighting.getValue()) return;

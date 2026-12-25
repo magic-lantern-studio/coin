@@ -39,12 +39,14 @@
 #include "x3d/SoX3DScopedP.h"
 
 #include <Inventor/X3Dnodes/SoX3DClipPlane.h>
+#include <Inventor/X3Dnodes/SoX3DLocalFog.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 
 SbBool
 SoX3DScoped::isScoped(const SoNode * node)
 {
   return node->isOfType(SoX3DClipPlane::getClassTypeId()) ||
+    node->isOfType(SoX3DLocalFog::getClassTypeId()) ||
     SoX3DTypeInfo::conformsTo(node->getTypeId(), "X3DLightNode");
 }
 

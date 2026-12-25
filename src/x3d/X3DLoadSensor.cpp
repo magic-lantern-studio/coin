@@ -96,6 +96,7 @@
 #include <vector>
 
 #include <Inventor/SbImage.h>
+#include <Inventor/X3Dnodes/SoX3DEnvironmentTextureNode.h>
 #include <Inventor/X3Dnodes/SoX3DInline.h>
 #include <Inventor/X3Dnodes/SoX3DPackagedShader.h>
 #include <Inventor/X3Dnodes/SoX3DShaderPart.h>
@@ -154,6 +155,9 @@ SoX3DLoadSensorP::getStatus(SoNode * node)
   }
   if (node->isOfType(SoX3DTexture3DNode::getClassTypeId())) {
     return static_cast<SoX3DTexture3DNode *>(node)->getImage().hasData() ? LOADED : FAILED;
+  }
+  if (node->isOfType(SoX3DEnvironmentTextureNode::getClassTypeId())) {
+    return static_cast<SoX3DEnvironmentTextureNode *>(node)->hasImages() ? LOADED : FAILED;
   }
   if (node->isOfType(SoX3DSoundSourceNode::getClassTypeId())) {
     return static_cast<SoX3DSoundSourceNode *>(node)->getDuration() > 0.0 ? LOADED : FAILED;

@@ -458,8 +458,10 @@ decode_block(const unsigned char * block, const int kind, unsigned char pixels[1
   }
 }
 
+// The image starts at the offset, for files with several. The size is set to its number
+// of bytes.
 SbBool
-read_dds(const Bytes & file, Volume & volume, std::string & problem)
+read_dds(const Bytes & file, Volume & volume, std::string & problem, const size_t offset = 0, size_t * size = NULL)
 {
   if (file.size() < 128) {
     problem = "it is too short";
@@ -480,8 +482,12 @@ read_dds(const Bytes & file, Volume & volume, std::string & problem)
   volume.size[2] = long(depth);
   const uint32_t format = get_little(header + 76, 4);
   const uint32_t bits = get_little(header + 84, 4);
-  const unsigned char * data = &file[0] + 128;
-  const size_t available = file.size() - 128;
+  if (offset > file.size() - 128) {
+    problem = "it has less data than its size needs";
+    return FALSE;
+  }
+  const unsigned char * data = &file[0] + 128 + offset;
+  const size_t available = file.size() - 128 - offset;
 
   if (format & 0x4) { // compressed
     const std::string code(reinterpret_cast<const char *>(header + 80), 4);
@@ -500,6 +506,7 @@ read_dds(const Bytes & file, Volume & volume, std::string & problem)
       problem = "it has less data than its size needs";
       return FALSE;
     }
+    if (size) *size = columns * rows * depth * length;
     volume.pixels.resize(volume.getNum());
     for (size_t z = 0; z < depth; z++) {
       for (size_t y = 0; y < rows; y++) {
@@ -538,6 +545,7 @@ read_dds(const Bytes & file, Volume & volume, std::string & problem)
       problem = "it has less data than its size needs";
       return FALSE;
     }
+    if (size) *size = num * size_t(pixelsize);
     volume.pixels.resize(volume.getNum());
     for (size_t i = 0; i < num; i++) {
       const uint32_t pixel = get_little(data + i * size_t(pixelsize), pixelsize);
@@ -861,6 +869,46 @@ SoX3DVolumeFile::read(const char * filename, SbImage & image, std::string & prob
   if (!ok) return FALSE;
   image.setValue(SbVec3s(short(volume.size[0]), short(volume.size[1]), short(volume.size[2])), volume.numcomponents,
                  &volume.pixels[0]);
+  return TRUE;
+}
+
+SbBool
+SoX3DVolumeFile::readCube(const char * filename, SbImage images[6], std::string & problem)
+{
+  problem.clear();
+  Bytes file;
+  if (!read_file(filename, file)) return FALSE;
+  if (file.size() < 128 || memcmp(&file[0], "DDS ", 4) != 0) {
+    problem = "it is not a DDS file";
+    return FALSE;
+  }
+  const unsigned char * header = &file[4];
+  const uint32_t kind = get_little(header + 108, 4);
+  if (!(kind & 0x200) || (kind & 0xfc00) != 0xfc00) {
+    problem = "it does not have the six sides of a cube";
+    return FALSE;
+  }
+  const SbBool mipmaps = (get_little(header + 4, 4) & 0x20000) != 0;
+  const uint32_t numlevels = mipmaps ? SbMax(get_little(header + 24, 4), uint32_t(1)) : 1;
+  const uint32_t height = get_little(header + 8, 4), width = get_little(header + 12, 4);
+  const SbBool compressed = (get_little(header + 76, 4) & 0x4) != 0;
+
+  size_t offset = 0;
+  for (int i = 0; i < 6; i++) {
+    Volume volume;
+    size_t size = 0;
+    if (!read_dds(file, volume, problem, offset, &size)) return FALSE;
+    images[i].setValue(SbVec2s(short(volume.size[0]), short(volume.size[1])), volume.numcomponents, &volume.pixels[0]);
+    offset += size;
+    // The smaller images are not used. The size of a pixel, or of a block with 4 x 4, is
+    // the same for all of them.
+    const size_t block = compressed ? 4 : 1;
+    const size_t bytes = size / (((width + block - 1) / block) * ((height + block - 1) / block));
+    for (uint32_t level = 1; level < numlevels && level < 16; level++) {
+      const size_t w = SbMax(width >> level, uint32_t(1)), h = SbMax(height >> level, uint32_t(1));
+      offset += ((w + block - 1) / block) * ((h + block - 1) / block) * bytes;
+    }
+  }
   return TRUE;
 }
 

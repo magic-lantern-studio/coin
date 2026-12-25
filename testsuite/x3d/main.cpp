@@ -49,6 +49,7 @@
 #include <Inventor/errors/SoReadError.h>
 #include <Inventor/details/SoTextDetail.h>
 #include <Inventor/sensors/SoSensorManager.h>
+#include <Inventor/system/gl.h>
 #include <Inventor/SbTime.h>
 #include <Inventor/fields/SoFieldData.h>
 #include <Inventor/misc/SoAudioDevice.h>
@@ -3545,7 +3546,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 132, "number of node types: " + std::to_string(tested));
+  check(tested == 147, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3798,7 +3799,11 @@ void testReadErrors()
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nGroup { }", "no PROFILE statement");
   expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 Group { }", "component NURBS is not supported yet");
-  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT EnvironmentalEffects:4 Group { }", "only supported at level");
+  {
+    Messages messages;
+    User user("COMPONENT EnvironmentalEffects:4 COMPONENT CubeMapTexturing:3 Group { }");
+    check(messages.warnings.empty(), "all levels: " + messages.warnings);
+  }
   expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT Foo:1 Group { }", "no component \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nPROFILE Core UNIT foo f 1 Group { }", "no category \"foo\"");
   expectWarning("#X3D V3.3 utf8\r\nPROFILE Core\r\nGroup { }\r\n", "");
@@ -7789,6 +7794,577 @@ void testVolumeSegments()
   check(SoX3DBrowser::isProfileSupported("MedInterchange") && !SoX3DBrowser::isProfileSupported("Full"), "profile");
 }
 
+// ---- the nodes of package 7a
+
+void testSplines()
+{
+  // Sets the fraction and returns the value of a node which is described in the Classic encoding.
+  const auto scalar = [](const std::string & text, float fraction) {
+    User user("DEF N " + text);
+    SoNode * node = user.get<SoNode>("N");
+    static_cast<SoSFFloat *>(node->getField("set_fraction"))->setValue(fraction);
+    SoField * out = node->getField("value_changed") ? node->getField("value_changed") : node->getField("modifiedFraction_changed");
+    return static_cast<SoSFFloat *>(out)->getValue();
+  };
+  const auto expect = [&](const std::string & what, const std::string & text, float fraction, float value) {
+    const float found = scalar(text, fraction);
+    check(std::fabs(found - value) < 1e-5f, what + ": " + std::to_string(found) + " instead of " + std::to_string(value));
+  };
+  const std::string spline = "SplineScalarInterpolator { ", three = spline + "key [ 0 1 2 ] keyValue [ 0 1 4 ] ";
+  expect("at a key", three + "}", 1, 1);
+  expect("before", three + "}", -1, 0);
+  expect("after", three + "}", 3, 4);
+  expect("first part", three + "}", 0.5f, 0.25f);
+  expect("second part", three + "}", 1.5f, 2.75f);
+  expect("other distance, first part", spline + "key [ 0 1 4 ] keyValue [ 0 1 4 ] }", 0.5f, 0.125f);
+  expect("other distance, second part", spline + "key [ 0 1 4 ] keyValue [ 0 1 4 ] }", 2.5f, 2.625f);
+  const std::string two = spline + "key [ 0 1 ] keyValue [ 0 1 ] keyVelocity [ 2 0 ] ";
+  expect("velocity", two + "}", 0.5f, 0.75f);
+  expect("normalized velocity", two + "normalizeVelocity TRUE }", 0.5f, 0.625f);
+  expect("velocity of the ends", three + "keyVelocity [ 2 0 ] }", 0.5f, 0.5f);
+  expect("velocity of all", three + "keyVelocity [ 0 4 0 ] }", 0.5f, 0);
+  expect("wrong number of velocities", three + "keyVelocity [ 1 2 3 4 ] }", 0.5f, 0.25f);
+  const std::string loop = spline + "key [ 0 1 2 3 ] keyValue [ 0 1 3 0 ] ";
+  expect("not closed", loop + "}", 0.5f, 0.3125f);
+  expect("closed", loop + "closed TRUE }", 0.5f, 0.1875f);
+  expect("closed, with velocities", loop + "closed TRUE keyVelocity [ 0 0 ] }", 0.5f, 0.3125f);
+  expect("closed, other values", three + "closed TRUE }", 0.5f, 0.25f);
+  expect("one key", spline + "key 0 keyValue 5 }", 0.5f, 5);
+  expect("no keys", spline + "}", 0.5f, 0);
+  expect("same keys", spline + "key [ 0 1 1 1 2 ] keyValue [ 0 1 1 5 6 ] }", 1, 5);
+
+  {
+    User user("DEF A SplinePositionInterpolator { key [ 0 1 2 ] keyValue [ 0 0 0 1 1 1 4 1 0 ] }"
+              "DEF B SplinePositionInterpolator2D { key [ 0 1 2 ] keyValue [ 0 0 1 1 4 1 ] }"
+              "DEF C PositionInterpolator2D { key [ 0 1 ] keyValue [ 0 0 1 3 ] }"
+              "DEF D CoordinateInterpolator2D { key [ 0 1 ] keyValue [ 0 0 1 1 2 2 5 7 ] }"
+              "DEF E SplinePositionInterpolator { key [ 0 1 ] keyValue [ 0 0 0 3 4 0 ] keyVelocity [ 0 0 8 0 0 0 ] normalizeVelocity TRUE }");
+    for (const char * name : { "A", "B", "C", "D", "E" }) user.get<SoX3DInterpolatorNode>(name)->set_fraction = 0.5f;
+    check(near(user.get<SoX3DSplinePositionInterpolator>("A")->value_changed.getValue(), SbVec3f(0.25f, 0.4375f, 0.5f)), "SplinePositionInterpolator");
+    check((user.get<SoX3DSplinePositionInterpolator2D>("B")->value_changed.getValue() - SbVec2f(0.25f, 0.4375f)).length() < 1e-5f, "SplinePositionInterpolator2D");
+    check((user.get<SoX3DPositionInterpolator2D>("C")->value_changed.getValue() - SbVec2f(0.5f, 1.5f)).length() < 1e-5f, "PositionInterpolator2D");
+    const SoMFVec2f & points = user.get<SoX3DCoordinateInterpolator2D>("D")->value_changed;
+    check(points.getNum() == 2 && points[0] == SbVec2f(1, 1) && points[1] == SbVec2f(3, 4), "CoordinateInterpolator2D");
+    check(near(user.get<SoX3DSplinePositionInterpolator>("E")->value_changed.getValue(), SbVec3f(1.5f, 2, 0.625f)), "normalized vector");
+  }
+
+  const auto rotation = [&](const std::string & angles, float fraction, float angle, const std::string & what) {
+    User user("DEF N SquadOrientationInterpolator { key [ 0 1 2 ] keyValue [ " + angles + " ] }");
+    user.get<SoX3DInterpolatorNode>("N")->set_fraction = fraction;
+    const SbRotation found = user.get<SoX3DSquadOrientationInterpolator>("N")->value_changed.getValue();
+    const SbRotation expected(SbVec3f(0, 0, 1), angle);
+    // The same rotation can have the other sign.
+    float dot = 0;
+    for (int i = 0; i < 4; i++) dot += found.getValue()[i] * expected.getValue()[i];
+    check(std::fabs(dot) > 0.99999f, "SquadOrientationInterpolator, " + what);
+  };
+  rotation("0 0 1 0 0 0 1 1 0 0 1 2", 0.5f, 0.5f, "same speed");
+  rotation("0 0 1 0 0 0 1 1 0 0 1 1", 0.5f, 0.5625f, "first part");
+  rotation("0 0 1 0 0 0 1 1 0 0 1 1", 1.5f, 1.0625f, "second part");
+  rotation("0 0 1 0 0 0 -1 5.2831853 0 0 1 1", 0.5f, 0.5625f, "other sign");
+  rotation("0 0 1 0 0 0 1 1 0 0 1 1", 2, 1, "at the end");
+
+  const std::string ease = "EaseInEaseOut { key [ 0 1 ] easeInEaseOut ";
+  expect("ease out", ease + "[ 0 0.5 0.5 0 ] }", 0.25f, 0.125f);
+  expect("ease in", ease + "[ 0 0.5 0.5 0 ] }", 0.75f, 0.875f);
+  expect("constant part", ease + "[ 0 0.5 0 0 ] }", 0.75f, 2.0f / 3);
+  expect("more than the way", ease + "[ 0 1 1 0 ] }", 0.25f, 0.125f);
+  expect("not changed", ease + "[ 0 0 0 0 ] }", 0.3f, 0.3f);
+  expect("no values", "EaseInEaseOut { key [ 0 1 ] }", 0.3f, 0.3f);
+  const std::string several = "EaseInEaseOut { key [ 0 0.5 1 ] easeInEaseOut [ 0 0 0 0.5 0.5 0 ] }";
+  expect("first of several", several, 0.25f, 0.25f);
+  expect("second of several", several, 0.625f, 0.5625f);
+  expect("last of several", several, 1, 1);
+  {
+    User user("DEF E EaseInEaseOut { key [ 0 1 ] easeInEaseOut [ 0 0.5 0.5 0 ] } DEF I ScalarInterpolator { key [ 0 1 ] keyValue [ 0 8 ] }"
+              "ROUTE E.modifiedFraction_changed TO I.set_fraction");
+    user.get<SoX3DEaseInEaseOut>("E")->set_fraction = 0.25f;
+    check(user.get<SoX3DScalarInterpolator>("I")->value_changed.getValue() == 1, "route");
+  }
+}
+
+void testLocalFog()
+{
+  const SbVec3f white(1, 1, 1), red(1, 0.5f, 0.5f), blue(0.5f, 0.5f, 1);
+  // The front of the box is at a distance of 10.
+  const std::string view = "Viewpoint { position 0 0 11 } ";
+  const std::string box = "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 1 1 } } geometry Box { } } ";
+  const std::string local = "LocalFog { color 1 0 0 visibilityRange 20 } ", global = "Fog { color 0 0 1 visibilityRange 20 } ";
+  const auto group = [](const std::string & children) { return "Group { children [ " + children + "] } "; };
+  expectColor("in the group", view + group(local + box), red);
+  expectColor("after the shape", view + group(box + local), red);
+  expectColor("below", view + group(local + group(box)), red);
+  expectColor("outside", view + group(local) + box, white);
+  expectColor("instead of the bound fog", view + global + group(local + box), red);
+  expectColor("only in the group", view + global + group(local) + box, blue);
+  expectColor("in all of the scene", view + global + box + local, red);
+  expectColor("the closest one", view + group(local + group("LocalFog { color 0 0 1 visibilityRange 20 } " + box)), blue);
+  expectColor("without a range", view + global + group("LocalFog { color 1 0 0 } " + box), blue);
+  expectColor("not enabled", view + global + group(replaceAll(local, "color", "enabled FALSE color") + box), blue);
+  const std::string scaled = replaceAll(replaceAll(local, "20", "10") + box, "Box { }", "Box { size 1 1 1 }");
+  expectColor("scaled", view + "Transform { scale 2 2 2 children [ " + scaled + " ] }", red);
+  const float visible = std::exp(-5.545f / 2);
+  expectColor("exponential", view + group(replaceAll(local, "color", "fogType \"EXPONENTIAL\" color") + box), SbVec3f(1, visible, visible));
+  expectColor("not for the background", view + "Background { skyColor 0 1 0 } " + local + box, SbVec3f(0, 1, 0), 2, 2);
+  {
+    CameraView changed(view + "Group { children [ DEF L " + local + box + "] }");
+    check(nearColor(changed.look(), red), "before");
+    changed.get<SoX3DLocalFog>("L")->enabled = FALSE;
+    check(nearColor(changed.look(), white), "enabled event");
+    changed.get<SoX3DLocalFog>("L")->enabled = TRUE;
+    changed.get<SoX3DLocalFog>("L")->visibilityRange = 5;
+    check(nearColor(changed.look(), SbVec3f(1, 0, 0)), "visibilityRange event");
+  }
+
+  // Explicit values instead of the distance.
+  const auto face = [&](const std::string & depth) {
+    return "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 1 1 } } geometry IndexedFaceSet { coordIndex [ 0 1 2 3 ] "
+      "coord Coordinate { point [ -2 -2 1 2 -2 1 2 2 1 -2 2 1 ] } fogCoord FogCoordinate { depth [ " + depth + " ] } } } ";
+  };
+  const std::string fog = "Fog { color 1 0 0 visibilityRange 100 } ";
+  expectColor("one depth", view + fog + face("0.25"), SbVec3f(1, 0.75f, 0.75f));
+  expectColor("last one is repeated", view + fog + face("0 0.5"), SbVec3f(1, 0.75f, 0.75f), 50, 50);
+  expectColor("too large", view + fog + face("7"), SbVec3f(1, 0, 0));
+  expectColor("no depth", view + "Fog { color 1 0 0 visibilityRange 20 } " + face(""), red);
+  expectColor("no fog", view + face("0.25"), white);
+  expectColor("local fog", view + group(local + face("0.25")), SbVec3f(1, 0.75f, 0.75f));
+  expectColor("exponential depth", view + replaceAll(fog, "color", "fogType \"EXPONENTIAL\" color") + face("0.5"), SbVec3f(1, visible, visible));
+  expectColor("the next shape", view + "Fog { color 1 0 0 visibilityRange 20 } Transform { translation -9 0 0 children " + face("1") + " } " + box, red);
+  expectColor("lines", view + fog + "Shape { appearance Appearance { material Material { emissiveColor 1 1 1 } lineProperties LineProperties { linewidthScaleFactor 5 } } "
+              "geometry LineSet { vertexCount 2 coord Coordinate { point [ -2 0 0 2 0 0 ] } fogCoord FogCoordinate { depth [ 0.5 ] } } }", red);
+}
+
+void testTwoSidedMaterial()
+{
+  const SbVec3f black(0, 0, 0), green(0, 1, 0), red(1, 0, 0), blue(0, 0, 1);
+  const std::string glow = "diffuseColor 0 0 0 emissiveColor 0 1 0 backDiffuseColor 0 0 0 backEmissiveColor 1 0 0 ";
+  const std::string separate = "separateBackColor TRUE ";
+  const auto scene = [](const std::string & material, bool back, const std::string & geometry = "") {
+    return orthoView + "Transform { rotation 0 1 0 " + (back ? "3.14159265" : "0") + " children Shape { appearance Appearance { material TwoSidedMaterial { " + material + "} } geometry " +
+      (geometry.empty() ? std::string("Rectangle2D { size 2 2 solid FALSE }") : geometry) + " } } ";
+  };
+  expectColor("front", scene(glow + separate, false), green);
+  expectColor("back", scene(glow + separate, true), red);
+  expectColor("not separate", scene(glow, true), green);
+  expectColor("solid, front", scene(glow + separate, false, "Rectangle2D { size 2 2 solid TRUE }"), green);
+  expectColor("solid, back", scene(glow + separate, true, "Rectangle2D { size 2 2 solid TRUE }"), black);
+  const std::string faces = "IndexedFaceSet { solid FALSE ccw FALSE coordIndex [ 0 1 2 3 ] coord Coordinate { point [ -1 -1 0 1 -1 0 1 1 0 -1 1 0 ] } }";
+  expectColor("clockwise", scene(glow + separate, false, faces), red);
+  const std::string light = "DirectionalLight { direction 0 0 -1 } ", lit = "ambientIntensity 0 backAmbientIntensity 0 diffuseColor 0 1 0 backDiffuseColor 0 0 1 ";
+  expectColor("lit front", light + scene(lit + separate, false), green);
+  expectColor("lit back", light + scene(lit + separate, true), blue);
+  for (const char * shape : { "Box { size 2 2 2 solid FALSE }", "Sphere { radius 1 solid FALSE }", "Cylinder { solid FALSE }" }) {
+    expectColor(shape, scene(glow + separate, false, shape), green);
+  }
+  // Cut open, so the inside can be seen.
+  expectColor("inside", scene(glow + separate, false, "Box { size 2 2 2 solid FALSE }") + "ClipPlane { plane 0 0 -1 0 }", red);
+  expectColor("the next shape", scene(glow + separate, false, "Rectangle2D { size 0.2 0.2 solid FALSE }") + scene(glow, true), green, 20, 20);
+  expectColor("lines", scene(glow + separate, true, "Polyline2D { lineSegments [ -1 0 1 0 ] }") + scene(glow, false), green);
+
+  const SoGLRenderAction::TransparencyType types[] = { SoGLRenderAction::BLEND, SoGLRenderAction::DELAYED_BLEND, SoGLRenderAction::SORTED_OBJECT_BLEND };
+  for (const SoGLRenderAction::TransparencyType type : types) {
+    const auto expect = [&](const std::string & what, const std::string & text, const SbVec3f & color) {
+      CameraView view(text);
+      view.renderer.getGLRenderAction()->setTransparencyType(type);
+      const SbVec3f found = view.look();
+      check(nearColor(found, color), what + ", type " + std::to_string(int(type)) + ": " + eventText(found));
+    };
+    const std::string box = "Box { size 2 2 2 solid FALSE }";
+    expect("transparent", scene(glow + separate + "transparency 0.5 backTransparency 0.5 ", false, box), SbVec3f(0.25f, 0.5f, 0));
+    expect("only the front", scene(glow + separate + "transparency 0.5 ", false, box), SbVec3f(0.5f, 0.5f, 0));
+    expect("only the back", scene(glow + separate + "backTransparency 0.5 ", true), SbVec3f(0.5f, 0, 0));
+  }
+  CameraView view(replaceAll(scene(glow, true), "TwoSidedMaterial", "DEF M TwoSidedMaterial"));
+  check(nearColor(view.look(), green), "before the event");
+  view.get<SoX3DTwoSidedMaterial>("M")->separateBackColor = TRUE;
+  check(nearColor(view.look(), red), "separateBackColor event");
+  view.get<SoX3DTwoSidedMaterial>("M")->backEmissiveColor.setValue(0, 0, 1);
+  check(nearColor(view.look(), blue), "color event");
+}
+
+void testTextureBackground()
+{
+  const SbVec3f red(1, 0, 0), green(0, 1, 0), blue(0, 0, 1);
+  const auto pixel = [](const char * color, const char * num = "3") { return std::string("PixelTexture { image 1 1 ") + num + " " + color + " } "; };
+  const std::string colors[] = { "0xff0000", "0x00ff00", "0x0000ff", "0xffff00", "0xff00ff", "0x00ffff" };
+  const SbVec3f found[] = { red, green, blue, SbVec3f(1, 1, 0), SbVec3f(1, 0, 1), SbVec3f(0, 1, 1) };
+  const char * names[] = { "front", "back", "left", "right", "top", "bottom" };
+  const char * turns[] = { "0 1 0 0", "0 1 0 3.14159265", "0 1 0 1.5707963", "0 1 0 -1.5707963", "1 0 0 1.5707963", "1 0 0 -1.5707963" };
+  std::string background = "TextureBackground { skyColor 0.5 0.5 0.5 ";
+  for (int i = 0; i < 6; i++) background += std::string(names[i]) + "Texture " + pixel(colors[i].c_str());
+  background += "} ";
+  for (int i = 0; i < 6; i++) expectColor(names[i], std::string("Viewpoint { orientation ") + turns[i] + " } " + background, found[i]);
+  expectColor("rotated", "Viewpoint { } Transform { rotation 0 1 0 -1.5707963 children " + background + "} ", blue);
+  expectColor("sky", "Viewpoint { } TextureBackground { skyColor 0 1 0 backTexture " + pixel("0xff0000") + "}", green);
+  expectColor("half transparent", "Viewpoint { } TextureBackground { skyColor 0 0 1 frontTexture " + pixel("0xff000080", "4") + "}", SbVec3f(0.502f, 0, 0.498f));
+  expectColor("transparency is for the sky", "Viewpoint { } TextureBackground { transparency 1 frontTexture " + pixel("0xff0000") + "}", red);
+  expectColor("several textures", "Viewpoint { } TextureBackground { frontTexture MultiTexture { mode [ \"MODULATE\" \"MODULATE\" ] texture [ " + pixel("0xffff00") + pixel("0xff00ff") + "] } }", red);
+  // The image is not mirrored, and the edge does not have the color of the other side.
+  const std::string half = "Viewpoint { fieldOfView 1.55 } TextureBackground { frontTexture PixelTexture { image 2 1 3 0xff0000 0x00ff00 } }";
+  expectColor("left half", half, red, 1, 50);
+  expectColor("right half", half, green, 98, 50);
+  {
+    CameraView view("Viewpoint { } TextureBackground { frontTexture DEF T " + pixel("0xff0000") + "}");
+    check(nearColor(view.look(), red), "before the event");
+    view.get<SoX3DPixelTexture>("T")->image.setValue(SbVec2s(1, 1), 3, reinterpret_cast<const unsigned char *>("\0\377\0"));
+    check(nearColor(view.look(), green), "another image");
+  }
+}
+
+void testTransformSensor()
+{
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  // The box of the sensor is from 8 to 12.
+  User user("Viewpoint { } Transform { translation 10 0 0 children DEF P Transform { rotation 0 1 0 1.5707963 children DEF S TransformSensor { size 4 4 4 targetObject "
+            "DEF T Transform { children DEF B Shape { geometry Box { } } } } } }"
+            "DEF G Group { children [ USE T ] }", true);
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  if (!renderer.render(user.root)) throw Skip();
+  SoX3DTransformSensor * sensor = user.get<SoX3DTransformSensor>("S");
+  SoX3DTransform * target = user.get<SoX3DTransform>("T");
+  const auto update = [&]() { SoDB::getSensorManager()->processDelayQueue(TRUE); };
+  update();
+  Recorder<SoSFBool> r1(events, sensor->isActive, "active");
+  Recorder<SoSFVec3f> r2(events, sensor->position_changed, "position");
+  int numenter = 0, numexit = 0;
+  SoFieldSensor s1([](void * closure, SoSensor *) { ++*static_cast<int *>(closure); }, &numenter), s2([](void * closure, SoSensor *) { ++*static_cast<int *>(closure); }, &numexit);
+  s1.setPriority(0);
+  s2.setPriority(0);
+  s1.attach(&sensor->enterTime);
+  s2.attach(&sensor->exitTime);
+  target->translation.setValue(5, 0, 0);
+  update();
+  expect("", "outside");
+  target->translation.setValue(7.5f, 0, 0);
+  update();
+  check(sensor->isActive.getValue() && numenter == 1, "the box touches it");
+  check(near(sensor->position_changed.getValue(), SbVec3f(0, 0, -2.5f)), "position: " + eventText(sensor->position_changed.getValue()));
+  check(sensor->orientation_changed.getValue().equals(SbRotation(SbVec3f(0, 1, 0), -float(M_PI) / 2), 1e-4f), "orientation");
+  events.text.clear();
+  update();
+  expect("", "nothing has changed");
+  target->rotation.setValue(SbVec3f(0, 1, 0), float(M_PI) / 2);
+  update();
+  expect("", "turned");
+  check(sensor->orientation_changed.getValue().equals(SbRotation::identity(), 1e-4f), "turned orientation");
+  user.get<SoX3DTransform>("P")->translation.setValue(0, 1, 0);
+  update();
+  check(near(sensor->position_changed.getValue(), SbVec3f(0, -1, -2.5f)), "the sensor is moved");
+  events.text.clear();
+  target->translation.setValue(20, 0, 0);
+  update();
+  check(!sensor->isActive.getValue() && numexit == 1 && near(sensor->position_changed.getValue(), SbVec3f(0, -1, 10)), "exit");
+  target->translation.setValue(10, 0, 0);
+  update();
+  check(sensor->isActive.getValue() && numenter == 2, "entered again");
+  sensor->enabled = FALSE;
+  update();
+  check(!sensor->isActive.getValue() && numexit == 2, "disabled");
+  sensor->enabled = TRUE;
+  update();
+  sensor->size.setValue(0, 4, 4);
+  update();
+  check(!sensor->isActive.getValue(), "a box without a volume");
+  sensor->size.setValue(4, 4, 4);
+  update();
+  check(sensor->isActive.getValue(), "a box again");
+  user.get<SoX3DGroup>("G")->removeChild(target);
+  update();
+  check(!sensor->isActive.getValue(), "the object is removed");
+  user.get<SoX3DGroup>("G")->addChild(target);
+  update();
+  check(sensor->isActive.getValue(), "the object is added");
+  sensor->targetObject = NULL;
+  update();
+  check(!sensor->isActive.getValue(), "no object");
+  sensor->targetObject = user.get<SoX3DShape>("B");
+  update();
+  check(sensor->isActive.getValue(), "a shape");
+}
+
+// The six images of a cube map have 2 x 2 pixels here, and all of these have another color.
+const char * const cubesides[] = { "front", "back", "left", "right", "top", "bottom" };
+
+SbVec3f cubeColor(int side, int pixel)
+{
+  return SbVec3f(float((side + 1) & 1), float(((side + 1) >> 1) & 1), float((side + 1) >> 2)) * (1.0f - 0.2f * float(pixel));
+}
+
+// The direction to a pixel. The first one is at the lower left, as seen from the center.
+SbVec3f cubeDirection(int side, int pixel)
+{
+  static const SbVec3f directions[][3] = { // the center, what is to the right, and what is above
+    { SbVec3f(0, 0, -1), SbVec3f(1, 0, 0), SbVec3f(0, 1, 0) }, { SbVec3f(0, 0, 1), SbVec3f(-1, 0, 0), SbVec3f(0, 1, 0) },
+    { SbVec3f(-1, 0, 0), SbVec3f(0, 0, -1), SbVec3f(0, 1, 0) }, { SbVec3f(1, 0, 0), SbVec3f(0, 0, 1), SbVec3f(0, 1, 0) },
+    { SbVec3f(0, 1, 0), SbVec3f(1, 0, 0), SbVec3f(0, 0, 1) }, { SbVec3f(0, -1, 0), SbVec3f(1, 0, 0), SbVec3f(0, 0, -1) } };
+  return directions[side][0] + directions[side][1] * (pixel % 2 ? 0.5f : -0.5f) + directions[side][2] * (pixel / 2 ? 0.5f : -0.5f);
+}
+
+// A square which has the color of one direction.
+std::string cubeScene(const std::string & texture)
+{
+  return orthoView + "Shape { appearance Appearance { texture " + texture + " } geometry IndexedFaceSet { coordIndex [ 0 1 2 3 ] "
+    "coord Coordinate { point [ -1 -1 0 1 -1 0 1 1 0 -1 1 0 ] } texCoord DEF TC TextureCoordinate3D { point [ 0 0 -1 0 0 -1 0 0 -1 0 0 -1 ] } } }";
+}
+
+SbVec3f lookAlong(CameraView & view, const SbVec3f & direction)
+{
+  const SbVec3f points[] = { direction, direction, direction, direction };
+  view.get<SoX3DTextureCoordinate3D>("TC")->point.setValues(0, 4, points);
+  return view.look();
+}
+
+void checkCube(const std::string & what, const std::string & texture)
+{
+  Messages messages;
+  CameraView view(cubeScene(texture));
+  for (int side = 0; side < 6; side++) {
+    for (int pixel = 0; pixel < 4; pixel++) {
+      const SbVec3f found = lookAlong(view, cubeDirection(side, pixel));
+      check(nearColor(found, cubeColor(side, pixel)), what + ", " + cubesides[side] + " " + std::to_string(pixel) + ": " + eventText(found) + " " + messages.warnings);
+    }
+  }
+  check(messages.warnings.empty(), what + ": " + messages.warnings);
+}
+
+std::string composedCube(const std::string & replaced = "", const std::string & by = "")
+{
+  std::string text = "DEF CUBE ComposedCubeMapTexture { ";
+  for (int side = 0; side < 6; side++) {
+    text += std::string(cubesides[side]) + " ";
+    if (replaced == cubesides[side]) {
+      text += by + " ";
+      continue;
+    }
+    text += "PixelTexture { image 2 2 3";
+    for (int pixel = 0; pixel < 4; pixel++) {
+      char color[16];
+      const SbVec3f c = cubeColor(side, pixel);
+      snprintf(color, sizeof(color), " 0x%02x%02x%02x", int(c[0] * 255 + 0.5f), int(c[1] * 255 + 0.5f), int(c[2] * 255 + 0.5f));
+      text += color;
+    }
+    text += " } ";
+  }
+  return text + "}";
+}
+
+// A DDS file, whose images have their first row at the top.
+std::string ddsCube(bool mipmaps, unsigned int caps = 0xfe00)
+{
+  const auto number = [](unsigned int value) {
+    std::string bytes;
+    for (int i = 0; i < 4; i++) bytes += char((value >> (8 * i)) & 255);
+    return bytes;
+  };
+  std::string text = "DDS " + number(124) + number(0x1007 | (mipmaps ? 0x20000 : 0)) + number(2) + number(2) + number(6) + number(0) + number(mipmaps ? 2 : 0);
+  text += std::string(44, '\0') + number(32) + number(0x40) + number(0) + number(24) + number(0xff) + number(0xff00) + number(0xff0000) + number(0);
+  text += number(0x1008) + number(caps) + number(0) + number(0) + number(0);
+  static const int order[] = { 3, 2, 4, 5, 0, 1 };
+  static const int pixels[] = { 2, 3, 0, 1 };
+  for (int i = 0; i < 6; i++) {
+    for (int j = 0; j < 4; j++) for (int c = 0; c < 3; c++) text += char(int(cubeColor(order[i], pixels[j])[c] * 255 + 0.5f));
+    if (mipmaps) text += "\x11\x22\x33";
+  }
+  return text;
+}
+
+void testCubeMap()
+{
+  (void) getColor(orthoView); // the first context can cause a warning
+  checkCube("composed", composedCube());
+  checkCube("with alpha", composedCube("front", "PixelTexture { image 2 2 4 0xff0000ff 0xcc0000ff 0x990000ff 0x660000ff }"));
+  const SbVec3f white(1, 1, 1);
+  const auto unused = [&](const std::string & what, const std::string & texture, const std::string & warning) {
+    Messages messages;
+    CameraView view(replaceAll(cubeScene(texture), "Appearance {", "Appearance { material Material { emissiveColor 1 1 1 }"));
+    const SbVec3f found = view.look();
+    check(nearColor(found, white), what + ": " + eventText(found));
+    check(warning.empty() ? messages.warnings.empty() : messages.warnings.find(warning) != std::string::npos, what + ": \"" + messages.warnings + "\"");
+  };
+  unused("no images", "ComposedCubeMapTexture { }", "");
+  unused("a side is missing", composedCube("left", "NULL"), "needs six images");
+  unused("other size", composedCube("left", "PixelTexture { image 1 1 3 0 }"), "same size");
+  unused("not square", composedCube("left", "PixelTexture { image 1 2 3 0 0 }"), "square");
+  {
+    CameraView view(cubeScene(composedCube("front", "DEF P PixelTexture { image 2 2 3 0xff0000 0xff0000 0xff0000 0xff0000 }")));
+    check(nearColor(lookAlong(view, SbVec3f(0, 0, -1)), SbVec3f(1, 0, 0)), "before the event");
+    static const unsigned char green[] = { 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0 };
+    view.get<SoX3DPixelTexture>("P")->image.setValue(SbVec2s(2, 2), 3, green);
+    check(nearColor(view.look(), SbVec3f(0, 1, 0)), "the image is changed");
+    view.get<SoX3DComposedCubeMapTexture>("CUBE")->front = NULL;
+    check(!view.get<SoX3DComposedCubeMapTexture>("CUBE")->hasImages(), "the image is removed");
+  }
+
+  // Images with one color for each side.
+  std::string plain = "ComposedCubeMapTexture { ";
+  static const char * const colors[] = { "0xff0000", "0x00ff00", "0x0000ff", "0xffff00", "0xff00ff", "0x00ffff" };
+  for (int i = 0; i < 6; i++) plain += std::string(cubesides[i]) + " PixelTexture { image 1 1 3 " + colors[i] + " } ";
+  plain += "}";
+  const SbVec3f red(1, 0, 0), green(0, 1, 0), blue(0, 0, 1), yellow(1, 1, 0), magenta(1, 0, 1), cyan(0, 1, 1), black(0, 0, 0);
+  const auto shape = [&](const std::string & geometry, const std::string & texture) {
+    return "Shape { appearance Appearance { texture " + texture + " } geometry " + geometry + " } ";
+  };
+  for (const char * geometry : { "Box { size 2 2 2 }", "Sphere { radius 1 }",
+         "IndexedFaceSet { coordIndex [ 0 1 2 3 ] coord Coordinate { point [ -1 -1 1 1 -1 1 1 1 1 -1 1 1 ] } }" }) {
+    expectColor(std::string("the points are used, ") + geometry, orthoView + shape(geometry, plain), green);
+  }
+  expectColor("turned with the shape", orthoView + "Transform { rotation 0 1 0 1.5707963 children " + shape("Box { size 2 2 2 }", plain) + "}", blue);
+  const auto generated = [&](const std::string & mode, const std::string & normal) {
+    return orthoView + shape("IndexedFaceSet { solid FALSE coordIndex [ 0 1 2 3 ] coord Coordinate { point [ -1 -1 0 1 -1 0 1 1 0 -1 1 0 ] } normal Normal { vector [ " +
+                             normal + " " + normal + " " + normal + " " + normal + " ] } texCoord TextureCoordinateGenerator { mode \"" + mode + "\" } }", plain);
+  };
+  expectColor("normal", generated("CAMERASPACENORMAL", "0 0 1"), green);
+  expectColor("normal to the right", generated("CAMERASPACENORMAL", "0.8 0 0.6"), yellow);
+  expectColor("normal to the top", generated("CAMERASPACENORMAL", "0 0.8 0.6"), magenta);
+  expectColor("reflection", generated("CAMERASPACEREFLECTIONVECTOR", "0 0 1"), green);
+  expectColor("reflection of the bottom", generated("CAMERASPACEREFLECTIONVECTOR", "0 -0.70710678 0.70710678"), cyan);
+  expectColor("in a MultiTexture", orthoView + shape("Box { size 2 2 2 }", "MultiTexture { mode [ \"MODULATE\" \"MODULATE\" ] texture [ PixelTexture { image 1 1 3 0xffff00 } " + plain + " ] }"), green);
+  expectColor("the next shape", orthoView + "Transform { translation -9 0 0 children " + shape("Box { }", plain) + "} " + shape("Box { size 2 2 2 }", "PixelTexture { image 1 1 3 0xff00ff }"), magenta);
+
+  // Files.
+  check(system("mkdir -p x3dprototest") == 0, "directory");
+  for (int i = 0; i < 2; i++) {
+    writeFile("x3dtest_cube.dds", ddsCube(i != 0));
+    checkCube(i ? "file with mipmaps" : "file", "ImageCubeMapTexture { url [ \"x3dprototest/x3dtest_none.dds\" \"x3dprototest/x3dtest_cube.dds\" ] }");
+  }
+  checkCube("nearest", "ImageCubeMapTexture { url \"x3dprototest/x3dtest_cube.dds\" textureProperties TextureProperties { magnificationFilter \"NEAREST_PIXEL\" minificationFilter \"NEAREST_PIXEL\" } }");
+  {
+    User user("DEF I ImageCubeMapTexture { url \"x3dprototest/x3dtest_cube.dds\" } DEF L LoadSensor { watchList USE I }");
+    SoDB::getSensorManager()->processDelayQueue(TRUE);
+    check(user.get<SoX3DLoadSensor>("L")->isLoaded.getValue(), "LoadSensor");
+  }
+  writeFile("x3dtest_cube.dds", ddsCube(true).substr(0, 200));
+  unused("short file", "ImageCubeMapTexture { url \"x3dprototest/x3dtest_cube.dds\" }", "less data");
+  writeFile("x3dtest_cube.dds", ddsCube(false, 0x200));
+  unused("no sides", "ImageCubeMapTexture { url \"x3dprototest/x3dtest_cube.dds\" }", "six sides");
+  remove("x3dprototest/x3dtest_cube.dds");
+  unused("no file", "ImageCubeMapTexture { url \"x3dprototest/x3dtest_cube.dds\" }", "Could not read");
+  unused("no url", "ImageCubeMapTexture { }", "");
+
+  needShaders();
+  const std::string shader = "ComposedShader { inputOutput SFNode cube " + plain + " parts [ ShaderPart { type \"FRAGMENT\" url \"data:text/plain,"
+    "uniform samplerCube cube; void main() { gl_FragColor = textureCube(cube, vec3(0.0, 1.0, 0.0)); }\" } ] }";
+  Messages messages;
+  const SbVec3f found = getColor(orthoView + "Shape { appearance Appearance { shaders " + shader + " } geometry Box { size 2 2 2 } }");
+  check(nearColor(found, magenta), "in a shader: " + eventText(found) + " " + messages.warnings);
+}
+
+void testGeneratedCubeMap()
+{
+  const SbVec3f red(1, 0, 0), green(0, 1, 0), blue(0, 0, 1), white(1, 1, 1), black(0, 0, 0);
+  const auto box = [](const std::string & position, const std::string & color, const std::string & size, const std::string & name) {
+    return "DEF " + name + " Transform { translation " + position + " children Shape { appearance Appearance { material DEF M" + name + " Material { diffuseColor 0 0 0 emissiveColor " + color +
+      " } } geometry Box { size " + size + " } } } ";
+  };
+  // The shape is at 100 0 0. It is not seen in its own texture, and neither is what is behind the viewer.
+  const std::string surroundings = box("100 0 -20", "1 0 0", "9 9 9", "FRONT") + box("120 0 0", "0 1 0", "9 9 9", "RIGHT") + box("100 20 0", "0 0 1", "9 9 9", "TOP") +
+    box("112 12 -20", "1 1 1", "9 9 9", "CORNER");
+  const auto scene = [&](const std::string & mode, const std::string & transform) {
+    const std::string cube = cubeScene("DEF CUBE GeneratedCubeMapTexture { size 64 update \"" + mode + "\" }");
+    const size_t start = cube.find("Shape {");
+    return "OrthoViewpoint { position 100 0 5 } " + surroundings + "Transform { translation 100 0 0 children DEF T Transform { " + transform + " children " + cube.substr(start) + " } } ";
+  };
+  {
+    CameraView view(scene("ALWAYS", ""));
+    (void) view.look();
+    processSensors();
+    if (!view.get<SoX3DGeneratedCubeMapTexture>("CUBE")->hasImages()) throw Skip();
+    const auto expect = [&](const SbVec3f & direction, const SbVec3f & color, const std::string & what) {
+      (void) lookAlong(view, direction);
+      const SbVec3f found = view.look();
+      check(nearColor(found, color), what + ": " + eventText(found));
+    };
+    expect(SbVec3f(0, 0, -1), red, "front");
+    expect(SbVec3f(1, 0, 0), green, "right");
+    expect(SbVec3f(0, 1, 0), blue, "top");
+    expect(SbVec3f(-1, 0, 0), black, "left");
+    expect(SbVec3f(0, -1, 0), black, "bottom");
+    expect(SbVec3f(0, 0, 1), black, "back");
+    expect(SbVec3f(12, 12, -20), white, "upper right");
+    expect(SbVec3f(-12, 12, -20), black, "upper left");
+    expect(SbVec3f(12, -12, -20), black, "lower right");
+    // Coin starts to use caches when nothing changes, and these must not be mixed up.
+    (void) lookAlong(view, SbVec3f(0, 0, -1));
+    for (int i = 0; i < 12; i++) {
+      const SbVec3f found = view.look();
+      check(nearColor(found, red), "frame " + std::to_string(i) + ": " + eventText(found));
+    }
+    view.get<SoX3DMaterial>("MFRONT")->emissiveColor.setValue(1, 1, 0);
+    expect(SbVec3f(0, 0, -1), SbVec3f(1, 1, 0), "the color is changed");
+    view.get<SoX3DTransform>("T")->rotation.setValue(SbVec3f(0, 0, 1), float(M_PI));
+    expect(SbVec3f(1, 0, 0), black, "the shape is turned");
+    expect(SbVec3f(-1, 0, 0), green, "the shape is turned, other side");
+    view.get<SoX3DGeneratedCubeMapTexture>("CUBE")->update = "NONE";
+    view.get<SoX3DMaterial>("MFRONT")->emissiveColor.setValue(1, 1, 1);
+    expect(SbVec3f(0, 0, -1), SbVec3f(1, 1, 0), "no more updates");
+    check(view.get<SoX3DGeneratedCubeMapTexture>("CUBE")->update.getValue() == "NONE", "NONE is kept");
+  }
+  {
+    CameraView view(scene("NEXT_FRAME_ONLY", ""));
+    SoX3DGeneratedCubeMapTexture * texture = view.get<SoX3DGeneratedCubeMapTexture>("CUBE");
+    Events events;
+    Recorder<SoSFString> recorder(events, texture->update, "update");
+    (void) lookAlong(view, SbVec3f(0, 0, -1));
+    processSensors();
+    check(texture->update.getValue() == "NONE", "update is changed");
+    check(!events.text.empty(), "event for update");
+    check(nearColor(view.look(), red), "one frame");
+    view.get<SoX3DMaterial>("MFRONT")->emissiveColor.setValue(1, 1, 0);
+    (void) view.look();
+    check(nearColor(view.look(), red), "only one frame");
+    texture->update = "NEXT_FRAME_ONLY";
+    (void) view.look();
+    check(nearColor(view.look(), SbVec3f(1, 1, 0)), "one more frame");
+  }
+  {
+    // It must not change how the rest is drawn, or what sensors see.
+    const std::string sensor = "DEF P ProximitySensor { center 100 0 0 size 12 12 12 } DEF V VisibilitySensor { center 100 0 40 size 1 1 1 } Background { skyColor 0 1 1 } ";
+    CameraView view(sensor + scene("ALWAYS", ""));
+    Events events;
+    Recorder<SoSFVec3f> recorder(events, view.get<SoX3DProximitySensor>("P")->position_changed, "position");
+    for (int i = 0; i < 3; i++) (void) lookAlong(view, SbVec3f(0, 0, 1));
+    const SbVec3f found = view.look();
+    check(nearColor(found, SbVec3f(0, 1, 1)), "the background: " + eventText(found));
+    check(near(view.get<SoX3DProximitySensor>("P")->position_changed.getValue(), SbVec3f(100, 0, 5)), "position: " + events.text);
+    check(events.text.find("position", 1) == std::string::npos, "one event: " + events.text);
+    check(!view.get<SoX3DVisibilitySensor>("V")->isActive.getValue(), "behind the viewer");
+    check(glGetError() == GL_NO_ERROR, "no errors");
+  }
+  {
+    // The light of the viewer is used, and a scene can be drawn with transparent shapes.
+    CameraView view("NavigationInfo { } " + replaceAll(replaceAll(scene("ALWAYS", ""), "diffuseColor 0 0 0 emissiveColor 1 0 0", "ambientIntensity 0 diffuseColor 1 0 0"),
+                                                     "diffuseColor 0 0 0 emissiveColor 0 1 0", "transparency 0.5 diffuseColor 0 0 0 emissiveColor 0 1 0"));
+    SoDirectionalLight * light = new SoDirectionalLight;
+    light->direction.setValue(0, 0, -1);
+    view.user.root->insertChild(light, 1);
+    (void) lookAlong(view, SbVec3f(0, 0, -1));
+    check(nearColor(view.look(), red), "lit: " + eventText(view.look()));
+    (void) lookAlong(view, SbVec3f(1, 0, 0));
+    check(nearColor(view.look(), SbVec3f(0, 0.5f, 0)), "transparent: " + eventText(view.look()));
+  }
+  {
+    // Two of them see each other, and are not drawn for ever.
+    const std::string one = "Transform { translation -3 0 0 children Shape { appearance Appearance { texture DEF A GeneratedCubeMapTexture { size 16 update \"ALWAYS\" } } geometry Sphere { } } } ";
+    CameraView view("Viewpoint { } Background { skyColor 0.2 0.4 0.6 } " + one + replaceAll(replaceAll(one, "-3", "3"), "DEF A", "DEF B"));
+    int changes = 0;
+    SoNodeSensor nodesensor([](void * closure, SoSensor *) { ++*static_cast<int *>(closure); }, &changes);
+    nodesensor.setPriority(0);
+    nodesensor.attach(view.user.root);
+    for (int i = 0; i < 12; i++) {
+      (void) view.look();
+      processSensors();
+    }
+    changes = 0;
+    (void) view.look();
+    processSensors();
+    check(changes == 0, "it ends");
+  }
+}
+
 void testConvert()
 {
   const std::string header = "#Inventor V2.1 ascii\n";
@@ -8025,6 +8601,8 @@ int main(int argc, char ** argv)
     { "faceset", testFaceSet }, { "trianglesets", testTriangleSets }, { "quadsets", testQuadSets }, { "cad", testCAD }, { "shaders", testShaders }, { "shaderfields", testShaderFields }, { "vertexattributes", testVertexAttributes },
     { "texture3d", testTexture3D }, { "volumefiles", testVolumeFiles }, { "clipplanes", testClipPlanes }, { "fillproperties", testFillProperties }, { "orthoviewpoint", testOrthoViewpoint }, { "viewpointgroups", testViewpointGroups }, { "curves2d", testCurves2D },
     { "volumes", testVolumes }, { "volumestyles", testVolumeStyles }, { "volumesegments", testVolumeSegments },
+    { "splines", testSplines }, { "localfog", testLocalFog }, { "twosidedmaterial", testTwoSidedMaterial },
+    { "texturebackground", testTextureBackground }, { "transformsensor", testTransformSensor }, { "cubemap", testCubeMap }, { "generatedcubemap", testGeneratedCubeMap },
     { "lines", testLines }, { "shapenode", testShapeNode },
     { "rendershapes", testRenderShapes },
     { "textures", testTextures }, { "texcoords", testTexCoords },

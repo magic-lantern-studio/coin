@@ -74,6 +74,7 @@
 #include <Inventor/SbName.h>
 #include <Inventor/SbString.h>
 #include <Inventor/SbViewportRegion.h>
+#include <Inventor/SbXfBox3f.h>
 #include <Inventor/SoPath.h>
 #include <Inventor/X3Dnodes/SoX3DAnchor.h>
 #include <Inventor/X3Dnodes/SoX3DBackgroundNode.h>
@@ -87,16 +88,19 @@
 #include <Inventor/X3Dnodes/SoX3DInline.h>
 #include <Inventor/X3Dnodes/SoX3DKeyDeviceSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DLineGeometryNode.h>
+#include <Inventor/X3Dnodes/SoX3DLocalFog.h>
 #include <Inventor/X3Dnodes/SoX3DNavigationInfo.h>
 #include <Inventor/X3Dnodes/SoX3DPointingDeviceSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DScript.h>
 #include <Inventor/X3Dnodes/SoX3DSelectorNode.h>
 #include <Inventor/X3Dnodes/SoX3DSound.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
+#include <Inventor/X3Dnodes/SoX3DTransformSensor.h>
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>
 #include <Inventor/SoPickedPoint.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
+#include <Inventor/actions/SoGetBoundingBoxAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
 #include <Inventor/actions/SoHandleEventAction.h>
 #include <Inventor/actions/SoRayPickAction.h>
@@ -114,6 +118,7 @@
 #include <Inventor/sensors/SoOneShotSensor.h>
 
 #include "coindefs.h"
+#include "x3d/SoX3DCubeMapsP.h"
 #include "x3d/SoX3DBindingStackP.h"
 #include "x3d/SoX3DChildListP.h"
 #include "x3d/SoX3DCollisionActionP.h"
@@ -156,6 +161,8 @@ public:
   void collectKept(SoX3DSceneP & destination) const;
   void updateCamera(void);
   SbMatrix getMatrix(const Chain & chain) const;
+  SbBool findNode(const SoNode * node, const SoNode * wanted, Chain & chain, std::set<const SoNode *> & visited) const;
+  void setTarget(SoX3DTransformSensor * sensor);
   SbBool isUsed(const Chain & chain) const;
   template <class Action> void addScoped(Action * action, void (SoNode::*method)(Action *));
   void renderBackground(SoGLRenderAction * action);
@@ -194,8 +201,9 @@ public:
   // destroyed without a notification.
   std::vector<SoX3DBindableNode *> bindables[NUM_KINDS];
   std::map<const SoNode *, Chain> chains; // to the first instance of those
+  std::map<const SoNode *, Chain> targets; // to the first instance of those of SoX3DTransformSensor, empty if there is none
   std::vector<std::pair<SoNode *, Chain> > lights;
-  std::vector<SoNode *> clipplanes; // the root nodes, which are for all of the scene
+  std::vector<SoNode *> scoped; // clip planes and fog which are root nodes, and so for all of the scene
   std::set<const SoNode *> single; // groups which only have to be searched once
   std::vector<SoX3DKeyDeviceSensorNode *> keysensors;
   Chain current;
@@ -250,8 +258,8 @@ SoX3DSceneP::collect(SoNode * node)
     }
     return FALSE;
   }
-  if (node->isOfType(SoX3DClipPlane::getClassTypeId())) {
-    if (this->current.size() == 1) this->clipplanes.push_back(node);
+  if (node->isOfType(SoX3DClipPlane::getClassTypeId()) || node->isOfType(SoX3DLocalFog::getClassTypeId())) {
+    if (this->current.size() == 1) this->scoped.push_back(node);
     return FALSE;
   }
   if (SoX3DTypeInfo::conformsTo(node->getTypeId(), "X3DLightNode")) {
@@ -309,8 +317,9 @@ SoX3DSceneP::collect(void)
 {
   for (int i = 0; i < NUM_KINDS; i++) this->bindables[i].clear();
   this->chains.clear();
+  this->targets.clear();
   this->lights.clear();
-  this->clipplanes.clear();
+  this->scoped.clear();
   this->keysensors.clear();
   this->environmental.clear();
   this->collisions.clear();
@@ -431,7 +440,7 @@ template <class Action> void
 SoX3DSceneP::addScoped(Action * action, void (SoNode::*method)(Action *))
 {
   SoState * state = action->getState();
-  for (size_t i = 0; i < this->clipplanes.size(); i++) (this->clipplanes[i]->*method)(action);
+  for (size_t i = 0; i < this->scoped.size(); i++) (this->scoped[i]->*method)(action);
   for (size_t i = 0; i < this->lights.size(); i++) {
     SoNode * light = this->lights[i].first;
     const Chain & chain = this->lights[i].second;
@@ -584,6 +593,52 @@ SoX3DSceneP::setView(SoState * state)
   this->sensor.schedule();
 }
 
+// Finds the way to the first instance of a node.
+SbBool
+SoX3DSceneP::findNode(const SoNode * node, const SoNode * wanted, Chain & chain, std::set<const SoNode *> & visited) const
+{
+  if (node == wanted) return TRUE;
+  if (!node->isOfType(SoGroup::getClassTypeId()) || !visited.insert(node).second) return FALSE;
+  const SoChildList * children = node->getChildren();
+  for (int i = 0; children && i < children->getLength(); i++) {
+    chain.push_back(i);
+    if (this->findNode((*children)[i], wanted, chain, visited)) return TRUE;
+    chain.pop_back();
+  }
+  return FALSE;
+}
+
+void
+SoX3DSceneP::setTarget(SoX3DTransformSensor * transformsensor)
+{
+  const SoNode * target = transformsensor->targetObject.getValue();
+  if (target && !this->targets.count(target)) {
+    Chain & chain = this->targets[target];
+    std::set<const SoNode *> visited;
+    if (!this->findNode(PUBLIC(this), target, chain, visited)) chain.clear();
+  }
+  if (!target || this->targets[target].empty()) {
+    transformsensor->setTarget(NULL, SbMatrix::identity());
+    return;
+  }
+  const Chain & chain = this->targets[target];
+  const SbMatrix matrix = this->getMatrix(chain);
+  SoPath * path = new SoPath(PUBLIC(this));
+  path->ref();
+  for (size_t i = 0; i < chain.size(); i++) path->append(chain[i]);
+  SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+  action.apply(path);
+  path->unref();
+  SbXfBox3f box = action.getXfBoundingBox();
+  if (box.isEmpty()) {
+    // An object without a shape still has a position.
+    SbVec3f origin;
+    matrix.multVecMatrix(SbVec3f(0.0f, 0.0f, 0.0f), origin);
+    box = SbXfBox3f(origin, origin);
+  }
+  transformsensor->setTarget(&box, matrix);
+}
+
 void
 SoX3DSceneP::updateSensors(void)
 {
@@ -615,6 +670,7 @@ SoX3DSceneP::updateSensors(void)
       if (matrix.det4() != 0.0f) matrices.push_back(matrix);
     }
     updates.push_back(std::make_pair(it->first, matrices));
+    if (it->first->isOfType(SoX3DTransformSensor::getClassTypeId())) this->setTarget(static_cast<SoX3DTransformSensor *>(it->first));
     if (this->updated.insert(it->first).second) it->first->ref();
   }
   // Those which have been removed.
@@ -1196,7 +1252,9 @@ void
 SoX3DScene::GLRenderBelowPath(SoGLRenderAction * action)
 {
   PRIVATE(this)->sync();
-  PRIVATE(this)->setView(action->getState());
+  const SbBool delayed = action->isRenderingDelayedPaths() || action->isRenderingTranspPaths();
+  SoX3DCubeMaps::Scope maps;
+  if (!SoX3DCubeMaps::isRendering()) PRIVATE(this)->setView(action->getState());
   PRIVATE(this)->renderBackground(action);
   SoState * state = action->getState();
   state->push();
@@ -1204,6 +1262,7 @@ SoX3DScene::GLRenderBelowPath(SoGLRenderAction * action)
   PRIVATE(this)->addScoped(action, &SoNode::GLRender);
   inherited::GLRenderBelowPath(action);
   state->pop();
+  if (!delayed) maps.finish(action, this);
 }
 
 // Doc in parent
@@ -1211,7 +1270,9 @@ void
 SoX3DScene::GLRenderInPath(SoGLRenderAction * action)
 {
   PRIVATE(this)->sync();
-  PRIVATE(this)->setView(action->getState());
+  const SbBool delayed = action->isRenderingDelayedPaths() || action->isRenderingTranspPaths();
+  SoX3DCubeMaps::Scope maps;
+  if (!SoX3DCubeMaps::isRendering()) PRIVATE(this)->setView(action->getState());
   PRIVATE(this)->renderBackground(action);
   SoState * state = action->getState();
   state->push();
@@ -1219,6 +1280,7 @@ SoX3DScene::GLRenderInPath(SoGLRenderAction * action)
   PRIVATE(this)->addScoped(action, &SoNode::GLRender);
   inherited::GLRenderInPath(action);
   state->pop();
+  if (!delayed) maps.finish(action, this);
 }
 
 // Doc in parent

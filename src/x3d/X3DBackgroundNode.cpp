@@ -83,6 +83,7 @@
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/elements/SoDepthBufferElement.h>
 #include <Inventor/elements/SoDrawStyleElement.h>
+#include <Inventor/elements/SoGLCacheContextElement.h>
 #include <Inventor/elements/SoGLLazyElement.h>
 #include <Inventor/elements/SoModelMatrixElement.h>
 #include <Inventor/elements/SoMultiTextureEnabledElement.h>
@@ -93,7 +94,9 @@
 #include <Inventor/system/gl.h>
 
 #include "coindefs.h"
+#include "glue/glp.h"
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DTextureUnitsP.h"
 
 static SbMatrix
 get_rotation(const SbMatrix & matrix)
@@ -193,6 +196,75 @@ SoX3DBackgroundNode::~SoX3DBackgroundNode()
 void
 SoX3DBackgroundNode::renderImages(SoGLRenderAction * COIN_UNUSED_ARG(action))
 {
+}
+
+/*!
+  Draws a texture on one of the sides of the cube. This is for renderImages().
+*/
+void
+SoX3DBackgroundNode::renderSide(SoGLRenderAction * action, const Side side, SoNode * texture)
+{
+  // The direction to the side, and what is right and up in its image.
+  struct Direction {
+    SbVec3f direction, right, up;
+  };
+  static const Direction directions[] = {
+    { SbVec3f(0, 0, -1), SbVec3f(1, 0, 0), SbVec3f(0, 1, 0) },
+    { SbVec3f(0, 0, 1), SbVec3f(-1, 0, 0), SbVec3f(0, 1, 0) },
+    { SbVec3f(-1, 0, 0), SbVec3f(0, 0, -1), SbVec3f(0, 1, 0) },
+    { SbVec3f(1, 0, 0), SbVec3f(0, 0, 1), SbVec3f(0, 1, 0) },
+    { SbVec3f(0, 1, 0), SbVec3f(1, 0, 0), SbVec3f(0, 0, 1) },
+    { SbVec3f(0, -1, 0), SbVec3f(1, 0, 0), SbVec3f(0, 0, -1) }
+  };
+  SoState * state = action->getState();
+  state->push();
+  texture->GLRender(action);
+  const int last = SoX3DTextureUnits::getLast(state);
+  int numtextures = 0, numcomponents = 0;
+  for (int unit = 0; unit <= last; unit++) {
+    const int num = SoX3DTextureUnits::getNumComponents(action, unit);
+    if (num > 0) numtextures++;
+    numcomponents = SbMax(numcomponents, num == 2 ? 4 : num);
+  }
+  if (numtextures > 0) {
+    if (numcomponents == 4) SoLazyElement::enableBlending(state, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    else SoLazyElement::disableBlending(state);
+    SoGLLazyElement::getInstance(state)->send(state, SoLazyElement::ALL_MASK);
+
+    // A texture which is repeated has the colors of its other side at the edges.
+    const cc_glglue * glue = cc_glglue_instance(SoGLCacheContextElement::get(state));
+    std::vector<GLint> wrap((last + 1) * 2, GL_REPEAT);
+    for (int unit = 0; unit <= last; unit++) {
+      if (SoMultiTextureEnabledElement::getMode(state, unit) != SoMultiTextureEnabledElement::TEXTURE2D) continue;
+      if (last > 0) cc_glglue_glActiveTexture(glue, GLenum(GL_TEXTURE0 + unit));
+      glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &wrap[unit * 2]);
+      glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &wrap[unit * 2 + 1]);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+
+    const Direction & to = directions[side];
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    glBegin(GL_QUADS);
+    static const float corners[][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+    for (int j = 0; j < 4; j++) {
+      const float s = corners[j][0], t = corners[j][1];
+      glTexCoord2f(s, t);
+      for (int unit = 1; unit <= last; unit++) cc_glglue_glMultiTexCoord2f(glue, GLenum(GL_TEXTURE0 + unit), s, t);
+      const SbVec3f v = to.direction + to.right * (s * 2.0f - 1.0f) + to.up * (t * 2.0f - 1.0f);
+      glVertex3fv(v.getValue());
+    }
+    glEnd();
+
+    for (int unit = last; unit >= 0; unit--) {
+      if (SoMultiTextureEnabledElement::getMode(state, unit) != SoMultiTextureEnabledElement::TEXTURE2D) continue;
+      if (last > 0) cc_glglue_glActiveTexture(glue, GLenum(GL_TEXTURE0 + unit));
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap[unit * 2]);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap[unit * 2 + 1]);
+    }
+    if (last > 0) cc_glglue_glActiveTexture(glue, GL_TEXTURE0);
+  }
+  state->pop();
 }
 
 // Doc in parent

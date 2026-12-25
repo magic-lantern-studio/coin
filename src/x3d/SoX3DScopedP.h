@@ -41,7 +41,7 @@
 
 class SoNode;
 
-// Lights and clip planes affect all of the group they are in, so groups traverse
+// Lights, clip planes and local fog affect all of the group they are in, so groups traverse
 // them before their children. They do nothing when they are traversed again.
 class SoX3DScoped {
 public:

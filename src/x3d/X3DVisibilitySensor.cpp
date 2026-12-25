@@ -63,19 +63,21 @@
 // Whether some of the box can be in view. The distances to the near and far planes
 // are not used, as those often depend on what else there is in the scene.
 static SbBool
-is_visible(const SbMatrix & boxtoclip, const SbVec3f & center, const SbVec3f & size)
+is_visible(const SbMatrix & boxtoclip, const SbMatrix & boxtoeye, const SbVec3f & center, const SbVec3f & size)
 {
   int outside[5] = { 0, 0, 0, 0, 0 };
   for (int i = 0; i < 8; i++) {
-    const SbVec4f corner(center[0] + ((i & 1) ? 0.5f : -0.5f) * size[0], center[1] + ((i & 2) ? 0.5f : -0.5f) * size[1],
-                         center[2] + ((i & 4) ? 0.5f : -0.5f) * size[2], 1.0f);
+    const SbVec3f corner(center[0] + ((i & 1) ? 0.5f : -0.5f) * size[0], center[1] + ((i & 2) ? 0.5f : -0.5f) * size[1],
+                         center[2] + ((i & 4) ? 0.5f : -0.5f) * size[2]);
     SbVec4f p;
-    boxtoclip.multVecMatrix(corner, p);
+    boxtoclip.multVecMatrix(SbVec4f(corner[0], corner[1], corner[2], 1.0f), p);
+    SbVec3f eye;
+    boxtoeye.multVecMatrix(corner, eye);
     if (p[0] < -p[3]) outside[0]++;
     if (p[0] > p[3]) outside[1]++;
     if (p[1] < -p[3]) outside[2]++;
     if (p[1] > p[3]) outside[3]++;
-    if (p[3] <= 0.0f) outside[4]++; // behind the viewer
+    if (eye[2] >= 0.0f) outside[4]++; // behind the viewer
   }
   for (int i = 0; i < 5; i++) {
     if (outside[i] == 8) return FALSE;
@@ -115,8 +117,9 @@ void
 SoX3DVisibilitySensor::update(const SoX3DView & view, const SbMatrix * instances, const int numinstances)
 {
   SbBool visible = FALSE;
+  const SbMatrix scenetoeye = view.cameratoscene.inverse();
   for (int i = 0; i < numinstances && !visible && this->enabled.getValue(); i++) {
-    visible = is_visible(instances[i] * view.scenetoclip, this->center.getValue(), this->size.getValue());
+    visible = is_visible(instances[i] * view.scenetoclip, instances[i] * scenetoeye, this->center.getValue(), this->size.getValue());
   }
   this->setActive(visible, view.time);
 }

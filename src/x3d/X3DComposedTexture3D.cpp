@@ -62,6 +62,7 @@
 #include <Inventor/errors/SoDebugError.h>
 
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DPixelsP.h"
 
 #ifdef COIN_THREADSAFE
 #include <Inventor/threads/SbMutex.h>
@@ -87,7 +88,6 @@ SoX3DComposedTexture3DP::setImage(const SoMFNode & field)
   std::vector<const SbImage *> images;
   SbVec2s size(0, 0);
   int numcomponents = 0;
-  SbBool hasalpha = FALSE;
   for (int i = 0; i < num; i++) {
     SoNode * node = field[i];
     if (!node || !node->isOfType(SoX3DTexture2DNode::getClassTypeId())) continue;
@@ -101,11 +101,9 @@ SoX3DComposedTexture3DP::setImage(const SoMFNode & field)
                                 "and another %d x %d.", size[0], size[1], slicesize[0], slicesize[1]);
       return;
     }
-    numcomponents = SbMax(numcomponents, components);
-    if (components % 2 == 0) hasalpha = TRUE;
+    numcomponents = SoX3DPixels::combine(numcomponents, components);
     images.push_back(&slice);
   }
-  if (numcomponents == 3 && hasalpha) numcomponents = 4;
   const double total = double(size[0]) * double(size[1]) * double(images.size()) * numcomponents;
   if (images.empty() || total < 1.0) return;
   if (images.size() > size_t(SHRT_MAX) || total > double(INT_MAX)) {
@@ -120,13 +118,9 @@ SoX3DComposedTexture3DP::setImage(const SoMFNode & field)
     SbVec2s slicesize;
     int components;
     const unsigned char * from = images[i]->getValue(slicesize, components);
-    for (size_t j = 0; j < numpixels; j++, from += components, to += numcomponents) {
-      // All of them get as many components as the one with the most.
-      const SbBool gray = components < 3, alpha = components % 2 == 0;
-      const int numcolors = numcomponents < 3 ? 1 : 3;
-      for (int c = 0; c < numcolors; c++) to[c] = from[gray ? 0 : c];
-      if (numcomponents % 2 == 0) to[numcomponents - 1] = alpha ? from[components - 1] : 255;
-    }
+    // All of them get as many components as the one with the most.
+    SoX3DPixels::convert(from, components, to, numcomponents, numpixels);
+    to += numpixels * size_t(numcomponents);
   }
   this->image.setValue(SbVec3s(size[0], size[1], short(images.size())), numcomponents, &bytes[0]);
 }

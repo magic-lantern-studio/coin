@@ -46,10 +46,12 @@ class SoState;
 struct cc_glglue;
 
 // Sends the vertices of a geometry node, and the values of the nodes in its "attrib"
-// field if a shader uses them.
+// field if a shader uses them, and of the node in its "fogCoord" field if there is fog.
 class SoX3DVertexAttributes {
 public:
   SoX3DVertexAttributes(SoState * state, const SoNode * geometry);
+
+  ~SoX3DVertexAttributes();
 
   // The index is the one of the coordinate. This is called after everything else
   // about the vertex has been sent.
@@ -64,11 +66,21 @@ private:
     int stride;
     int num;
   };
+  SoX3DVertexAttributes(const SoX3DVertexAttributes &); // not implemented
+  SoX3DVertexAttributes & operator=(const SoX3DVertexAttributes &);
+
+  void setupAttributes(SoState * state, const SoNode * geometry);
+  void setupFog(SoState * state, const SoNode * geometry);
   void sendValue(const Attribute & attribute, const int index) const;
 
   const cc_glglue * glue;
   std::vector<Attribute> attributes;
   SbBool replaced; // the first one is sent instead of the coordinates
+
+  const float * depths; // NULL if there are none
+  int numdepths;
+  float visibility;
+  void * sendfog;
 };
 
 #endif // !COIN_SOX3DVERTEXATTRIBUTESP_H

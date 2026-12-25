@@ -75,6 +75,9 @@ protected:
 private:
   void setupUnlit(SoState * state);
   SoX3DFillProperties * getFillProperties(void) const;
+  SbBool hasBackMaterial(void) const;
+  SbBool isLeftOut(void) const;
+  void renderChildren(SoGLRenderAction * action, const SbBool inpath);
   void renderHatch(SoGLRenderAction * action, const SoX3DFillProperties * properties);
 
   SoX3DShapeP * pimpl;

@@ -86,19 +86,13 @@
 
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
-#include <Inventor/elements/SoLazyElement.h>
-#include <Inventor/elements/SoOverrideElement.h>
 
-#include "x3d/SoX3DColorPackerP.h"
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DMaterialStateP.h"
 
-// SoLazyElement keeps a pointer to the transparency, so it must live as long
-// as the node.
 class SoX3DMaterialP {
 public:
-  SoX3DMaterialP(void) : transparency(0.0f) { }
-  float transparency;
-  SoX3DColorPacker packer;
+  SoX3DMaterialState state;
 };
 
 #define PRIVATE(obj) ((obj)->pimpl)
@@ -137,41 +131,10 @@ SoX3DMaterial::~SoX3DMaterial()
 void
 SoX3DMaterial::doAction(SoAction * action)
 {
-  SoState * state = action->getState();
-  const uint32_t overridden = SoOverrideElement::getFlags(state);
-  const SbBool override = this->isOverride();
-  uint32_t mask = 0;
-
-  // The flags for diffuse color and transparency are the same bit, so test
-  // all of them before setting any.
-#define USE_MATERIAL_PART(_field_, _flag_, _mask_, _setoverride_) \
-  if (!this->_field_.isIgnored() && !(overridden & SoOverrideElement::_flag_)) { \
-    mask |= SoLazyElement::_mask_; \
-    if (override) SoOverrideElement::_setoverride_(state, this, TRUE); \
-  }
-  USE_MATERIAL_PART(diffuseColor, AMBIENT_COLOR, AMBIENT_MASK, setAmbientColorOverride)
-  USE_MATERIAL_PART(diffuseColor, DIFFUSE_COLOR, DIFFUSE_MASK, setDiffuseColorOverride)
-  USE_MATERIAL_PART(emissiveColor, EMISSIVE_COLOR, EMISSIVE_MASK, setEmissiveColorOverride)
-  USE_MATERIAL_PART(specularColor, SPECULAR_COLOR, SPECULAR_MASK, setSpecularColorOverride)
-  USE_MATERIAL_PART(shininess, SHININESS, SHININESS_MASK, setShininessOverride)
-  USE_MATERIAL_PART(transparency, TRANSPARENCY, TRANSPARENCY_MASK, setTransparencyOverride)
-#undef USE_MATERIAL_PART
-
-  if (!mask) return;
-
-  PRIVATE(this)->transparency = SbClamp(this->transparency.getValue(), 0.0f, 1.0f);
-  SbColor ambient = this->diffuseColor.getValue();
-  if (!this->ambientIntensity.isIgnored()) ambient *= this->ambientIntensity.getValue();
-
-  SoLazyElement::setMaterials(state, this, mask,
-                              PRIVATE(this)->packer.get(),
-                              &this->diffuseColor.getValue(), 1,
-                              &PRIVATE(this)->transparency, 1,
-                              ambient,
-                              this->emissiveColor.getValue(),
-                              this->specularColor.getValue(),
-                              SbClamp(this->shininess.getValue(), 0.0f, 1.0f),
-                              PRIVATE(this)->transparency > 0.0f);
+  const SoX3DMaterialState::Fields fields = {
+    this->ambientIntensity, this->diffuseColor, this->emissiveColor, this->shininess, this->specularColor, this->transparency
+  };
+  PRIVATE(this)->state.set(action->getState(), this, fields);
 }
 
 // Doc in parent

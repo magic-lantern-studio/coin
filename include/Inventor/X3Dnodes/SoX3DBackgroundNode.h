@@ -58,7 +58,10 @@ protected:
   SoX3DBackgroundNode(void);
   virtual ~SoX3DBackgroundNode();
 
+  enum Side { FRONT, BACK, LEFT, RIGHT, TOP, BOTTOM };
+
   virtual void renderImages(SoGLRenderAction * action);
+  void renderSide(SoGLRenderAction * action, const Side side, SoNode * texture);
 };
 
 #endif // !COIN_SOX3DBACKGROUNDNODE_H

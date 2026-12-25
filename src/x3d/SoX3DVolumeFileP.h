@@ -52,6 +52,10 @@ public:
   // Returns FALSE and sets the problem if the file can not be read. The problem is
   // empty if the file has another format.
   static SbBool read(const char * filename, SbImage & image, std::string & problem);
+
+  // Reads the sides of a cube from a DDS file. The order is right, left, top, bottom,
+  // front and back.
+  static SbBool readCube(const char * filename, SbImage images[6], std::string & problem);
 };
 
 #endif // !COIN_SOX3DVOLUMEFILEP_H

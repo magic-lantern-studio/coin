@@ -39,19 +39,67 @@
 #include "x3d/SoX3DVertexAttributesP.h"
 
 #include <Inventor/X3Dnodes/SoX3DFloatVertexAttribute.h>
+#include <Inventor/X3Dnodes/SoX3DFogCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DMatrix3VertexAttribute.h>
 #include <Inventor/X3Dnodes/SoX3DMatrix4VertexAttribute.h>
+#include <Inventor/C/glue/gl.h>
+#include <Inventor/elements/SoEnvironmentElement.h>
 #include <Inventor/elements/SoGLCacheContextElement.h>
 #include <Inventor/elements/SoGLShaderProgramElement.h>
 #include <Inventor/fields/SoMFNode.h>
+#include <Inventor/fields/SoSFNode.h>
 #include <Inventor/misc/SoState.h>
 #include <Inventor/nodes/SoNode.h>
 
 #include "glue/glp.h"
 #include "shaders/SoGLShaderProgram.h"
 
+// These are part of OpenGL 1.4.
+#ifndef GL_FOG_COORDINATE_SOURCE
+#define GL_FOG_COORDINATE_SOURCE 0x8450
+#endif // !GL_FOG_COORDINATE_SOURCE
+#ifndef GL_FOG_COORDINATE
+#define GL_FOG_COORDINATE 0x8451
+#endif // !GL_FOG_COORDINATE
+#ifndef GL_FRAGMENT_DEPTH
+#define GL_FRAGMENT_DEPTH 0x8452
+#endif // !GL_FRAGMENT_DEPTH
+
+typedef void (APIENTRY FogCoordFunc)(GLfloat);
+
 SoX3DVertexAttributes::SoX3DVertexAttributes(SoState * state, const SoNode * geometry)
-  : glue(NULL), replaced(FALSE)
+  : glue(NULL), replaced(FALSE), depths(NULL), numdepths(0), visibility(0.0f), sendfog(NULL)
+{
+  this->setupAttributes(state, geometry);
+  this->setupFog(state, geometry);
+}
+
+SoX3DVertexAttributes::~SoX3DVertexAttributes()
+{
+  if (this->depths) glFogi(GL_FOG_COORDINATE_SOURCE, GL_FRAGMENT_DEPTH);
+}
+
+void
+SoX3DVertexAttributes::setupFog(SoState * state, const SoNode * geometry)
+{
+  const SoField * field = geometry->getField("fogCoord");
+  const SoNode * node = field && field->isOfType(SoSFNode::getClassTypeId()) ? static_cast<const SoSFNode *>(field)->getValue() : NULL;
+  if (!node || !node->isOfType(SoX3DFogCoordinate::getClassTypeId())) return;
+  const SoMFFloat & depth = static_cast<const SoX3DFogCoordinate *>(node)->depth;
+  // The fog is that of SoX3DFog and SoX3DLocalFog, which always have a visibility.
+  if (depth.getNum() == 0 || SoEnvironmentElement::getFogType(state) == SoEnvironmentElement::NONE) return;
+  this->visibility = SoEnvironmentElement::getFogVisibility(state);
+  if (!(this->visibility > 0.0f)) return;
+  const cc_glglue * gl = cc_glglue_instance(SoGLCacheContextElement::get(state));
+  this->sendfog = cc_glglue_glversion_matches_at_least(gl, 1, 4, 0) ? cc_glglue_getprocaddress(gl, "glFogCoordf") : NULL;
+  if (!this->sendfog) return;
+  this->depths = depth.getValues(0);
+  this->numdepths = depth.getNum();
+  glFogi(GL_FOG_COORDINATE_SOURCE, GL_FOG_COORDINATE);
+}
+
+void
+SoX3DVertexAttributes::setupAttributes(SoState * state, const SoNode * geometry)
 {
   const SoField * field = geometry->getField("attrib");
   const SoMFNode * nodes = field && field->isOfType(SoMFNode::getClassTypeId()) ? static_cast<const SoMFNode *>(field) : NULL;
@@ -122,6 +170,10 @@ SoX3DVertexAttributes::sendValue(const Attribute & attribute, const int index) c
 void
 SoX3DVertexAttributes::send(const int index, const SbVec3f & point) const
 {
+  if (this->depths) {
+    const float depth = this->depths[SbClamp(index, 0, this->numdepths - 1)];
+    reinterpret_cast<FogCoordFunc *>(this->sendfog)(SbClamp(depth, 0.0f, 1.0f) * this->visibility);
+  }
   for (size_t i = this->attributes.size(); i > (this->replaced ? 1 : 0); i--) this->sendValue(this->attributes[i - 1], index);
   if (this->replaced) this->sendValue(this->attributes[0], index);
   else glVertex3fv(point.getValue());

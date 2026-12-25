@@ -79,13 +79,9 @@
 
 #include <Inventor/X3Dnodes/SoX3DBackground.h>
 
-#include <Inventor/SbImage.h>
 #include <Inventor/X3Dnodes/SoX3DImageTexture.h>
 #include <Inventor/actions/SoGLRenderAction.h>
-#include <Inventor/elements/SoGLLazyElement.h>
 #include <Inventor/errors/SoDebugError.h>
-#include <Inventor/misc/SoState.h>
-#include <Inventor/system/gl.h>
 
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DUrlP.h"
@@ -114,11 +110,6 @@ public:
 };
 
 #define PRIVATE(obj) ((obj)->pimpl)
-
-// The direction to a side of the cube, and what is right and up in its image.
-struct Side {
-  SbVec3f direction, right, up;
-};
 
 SO_NODE_SOURCE(SoX3DBackground);
 
@@ -157,15 +148,6 @@ SoX3DBackground::renderImages(SoGLRenderAction * action)
   const SoMFString * urls[] = {
     &this->frontUrl, &this->backUrl, &this->leftUrl, &this->rightUrl, &this->topUrl, &this->bottomUrl
   };
-  static const Side sides[] = {
-    { SbVec3f(0, 0, -1), SbVec3f(1, 0, 0), SbVec3f(0, 1, 0) },
-    { SbVec3f(0, 0, 1), SbVec3f(-1, 0, 0), SbVec3f(0, 1, 0) },
-    { SbVec3f(-1, 0, 0), SbVec3f(0, 0, -1), SbVec3f(0, 1, 0) },
-    { SbVec3f(1, 0, 0), SbVec3f(0, 0, 1), SbVec3f(0, 1, 0) },
-    { SbVec3f(0, 1, 0), SbVec3f(1, 0, 0), SbVec3f(0, 0, 1) },
-    { SbVec3f(0, -1, 0), SbVec3f(1, 0, 0), SbVec3f(0, 0, -1) }
-  };
-  SoState * state = action->getState();
   for (int i = 0; i < 6; i++) {
     SoX3DImageTexture * texture = PRIVATE(this)->textures[i];
     if (!PRIVATE(this)->valid[i]) {
@@ -183,31 +165,7 @@ SoX3DBackground::renderImages(SoGLRenderAction * action)
       texture->url.setNum(int(files.size()));
       if (!files.empty()) texture->url.setValues(0, int(files.size()), &files[0]);
     }
-    if (texture->url.getNum() == 0) continue;
-    SbVec2s size;
-    int numcomponents;
-    if (!texture->getImage().getValue(size, numcomponents)) continue;
-
-    state->push();
-    texture->GLRender(action);
-    if (numcomponents == 2 || numcomponents == 4) {
-      SoLazyElement::enableBlending(state, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    }
-    else SoLazyElement::disableBlending(state);
-    SoGLLazyElement::getInstance(state)->send(state, SoLazyElement::ALL_MASK);
-
-    const Side & side = sides[i];
-    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-    glBegin(GL_QUADS);
-    static const float corners[][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
-    for (int j = 0; j < 4; j++) {
-      const float s = corners[j][0], t = corners[j][1];
-      glTexCoord2f(s, t);
-      const SbVec3f v = side.direction + side.right * (s * 2.0f - 1.0f) + side.up * (t * 2.0f - 1.0f);
-      glVertex3fv(v.getValue());
-    }
-    glEnd();
-    state->pop();
+    if (texture->url.getNum() > 0) this->renderSide(action, Side(i), texture);
   }
 }
 
