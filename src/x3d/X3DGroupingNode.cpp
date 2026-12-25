@@ -70,32 +70,12 @@
 
 #include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
 
-#include <Inventor/sensors/SoFieldSensor.h>
-
-#include "coindefs.h"
+#include "x3d/SoX3DChildEventsP.h"
 #include "x3d/SoX3DMacrosP.h"
 
-class SoX3DGroupingNodeP {
+class SoX3DGroupingNodeP : public SoX3DChildEvents {
 public:
-  SoX3DGroupingNodeP(SoSensorCB * addcb, SoSensorCB * removecb, void * closure)
-    : addsensor(addcb, closure), removesensor(removecb, closure)
-  {
-    // Priority 0 means the events are processed immediately.
-    this->addsensor.setPriority(0);
-    this->removesensor.setPriority(0);
-  }
-
-  void attach(SoX3DGroupingNode * node) {
-    this->addsensor.attach(&node->addChildren);
-    this->removesensor.attach(&node->removeChildren);
-  }
-  void detach(void) {
-    this->addsensor.detach();
-    this->removesensor.detach();
-  }
-
-  SoFieldSensor addsensor;
-  SoFieldSensor removesensor;
+  SoX3DGroupingNodeP(SoX3DGroupingNode * node) : SoX3DChildEvents(node, &node->addChildren, &node->removeChildren) { }
 };
 
 #define PRIVATE(obj) ((obj)->pimpl)
@@ -116,13 +96,12 @@ SoX3DGroupingNode::initClass(void)
 */
 SoX3DGroupingNode::SoX3DGroupingNode(void)
 {
-  PRIVATE(this) = new SoX3DGroupingNodeP(SoX3DGroupingNode::addChildrenCB,
-                                         SoX3DGroupingNode::removeChildrenCB, this);
+  PRIVATE(this) = new SoX3DGroupingNodeP(this);
 
   SO_X3DNODE_INTERNAL_CONSTRUCTOR(SoX3DGroupingNode);
   SO_X3D_ADD_FIELDS_X3DGroupingNode();
 
-  PRIVATE(this)->attach(this);
+  PRIVATE(this)->attach();
 }
 
 /*!
@@ -140,28 +119,7 @@ SoX3DGroupingNode::copyContents(const SoFieldContainer * from, SbBool copyconnec
   // Copying the event fields should not trigger the events.
   PRIVATE(this)->detach();
   inherited::copyContents(from, copyconnections);
-  PRIVATE(this)->attach(this);
-}
-
-void
-SoX3DGroupingNode::addChildrenCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor))
-{
-  SoX3DGroupingNode * thisp = static_cast<SoX3DGroupingNode *>(closure);
-  for (int i = 0; i < thisp->addChildren.getNum(); i++) {
-    SoNode * node = thisp->addChildren[i];
-    if (node && thisp->findChild(node) < 0) thisp->addChild(node);
-  }
-}
-
-void
-SoX3DGroupingNode::removeChildrenCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor))
-{
-  SoX3DGroupingNode * thisp = static_cast<SoX3DGroupingNode *>(closure);
-  for (int i = 0; i < thisp->removeChildren.getNum(); i++) {
-    SoNode * node = thisp->removeChildren[i];
-    const int index = node ? thisp->findChild(node) : -1;
-    if (index >= 0) thisp->removeChild(index);
-  }
+  PRIVATE(this)->attach();
 }
 
 #undef PRIVATE

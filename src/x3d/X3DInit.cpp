@@ -61,6 +61,7 @@
 
 #include "x3d/SoX3DEcmaScriptP.h"
 #include "x3d/SoX3DEventsP.h"
+#include "x3d/SoX3DLayoutElementP.h"
 
 /*!
   Initializes all X3D field and node classes. Called from SoDB::init().
@@ -77,6 +78,7 @@ so_x3d_init(void)
   SoMFImage::initClass();
 
   SoX3DEvents::init();
+  SoX3DLayoutElement::initClass();
 #ifdef HAVE_X3D_SCRIPTING
   SoX3DEcmaScript::init();
 #endif // HAVE_X3D_SCRIPTING
@@ -95,6 +97,7 @@ so_x3d_init(void)
   SoX3DPickSensorNode::initClass();
   SoX3DChildrenNode::initClass();
   SoX3DGroupingNode::initClass();
+  SoX3DLayerNode::initClass();
   SoX3DInterpolatorNode::initClass();
   SoX3DKeyDeviceSensorNode::initClass();
   SoX3DLineGeometryNode::initClass();
@@ -184,6 +187,11 @@ so_x3d_init(void)
   SoX3DIntegerTrigger::initClass();
   SoX3DIsoSurfaceVolumeData::initClass();
   SoX3DKeySensor::initClass();
+  SoX3DLayer::initClass();
+  SoX3DLayerSet::initClass();
+  SoX3DLayout::initClass();
+  SoX3DLayoutGroup::initClass();
+  SoX3DLayoutLayer::initClass();
   SoX3DLinePickSensor::initClass();
   SoX3DLocalFog::initClass();
   SoX3DLOD::initClass();
@@ -237,6 +245,8 @@ so_x3d_init(void)
   SoX3DScalarDamper::initClass();
   SoX3DScalarInterpolator::initClass();
   SoX3DScene::initClass();
+  SoX3DScreenFontStyle::initClass();
+  SoX3DScreenGroup::initClass();
   SoX3DScript::initClass();
   SoX3DSegmentedVolumeData::initClass();
   SoX3DShadedVolumeStyle::initClass();
@@ -280,6 +290,7 @@ so_x3d_init(void)
   SoX3DTwoSidedMaterial::initClass();
   SoX3DViewpoint::initClass();
   SoX3DViewpointGroup::initClass();
+  SoX3DViewport::initClass();
   SoX3DVisibilitySensor::initClass();
   SoX3DVolumeData::initClass();
   SoX3DVolumePickSensor::initClass();

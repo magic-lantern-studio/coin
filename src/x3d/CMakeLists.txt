@@ -108,6 +108,13 @@ set(COIN_X3D_FILES
 	X3DIsoSurfaceVolumeData.cpp
 	X3DKeyDeviceSensorNode.cpp
 	X3DKeySensor.cpp
+	X3DLayer.cpp
+	X3DLayerNode.cpp
+	X3DLayerSet.cpp
+	X3DLayout.cpp
+	X3DLayoutElement.cpp
+	X3DLayoutGroup.cpp
+	X3DLayoutLayer.cpp
 	X3DLinePickSensor.cpp
 	X3DLocalFog.cpp
 	X3DLOD.cpp
@@ -179,6 +186,8 @@ set(COIN_X3D_FILES
 	X3DSceneBuilder.cpp
 	X3DSceneWriter.cpp
 	X3DScoped.cpp
+	X3DScreenFontStyle.cpp
+	X3DScreenGroup.cpp
 	X3DScript.cpp
 	X3DScriptEngine.cpp
 	X3DScriptNode.cpp
@@ -243,6 +252,7 @@ set(COIN_X3D_FILES
 	X3DViewpoint.cpp
 	X3DViewpointGroup.cpp
 	X3DViewpointNode.cpp
+	X3DViewport.cpp
 	X3DVisibilitySensor.cpp
 	X3DVolumeData.cpp
 	X3DVolumeDataNode.cpp

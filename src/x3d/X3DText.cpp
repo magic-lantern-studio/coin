@@ -46,11 +46,14 @@
 
   The events with sizes are sent when the text changes, unless \a length or \a
   maxExtent is used. An image is as large as the height of the text, and repeated.
+
+  With an SoX3DScreenFontStyle, all sizes are in pixels. The texture of the appearance is not
+  used then.
 */
 
 /*!
   \var SoSFNode SoX3DText::fontStyle
-  The font and layout, as an SoX3DFontStyle.
+  The font and layout, as an SoX3DFontStyle or SoX3DScreenFontStyle.
 */
 
 /*!
@@ -92,34 +95,58 @@
 #include <Inventor/X3Dnodes/SoX3DText.h>
 
 #include <cfloat>
+#include <cmath>
+#include <map>
 #include <string>
 #include <vector>
 
 #include <Inventor/C/base/string.h>
 #include <Inventor/SbBox2f.h>
+#include <Inventor/SbImage.h>
+#include <Inventor/SbMatrix.h>
 #include <Inventor/X3Dnodes/SoX3DFontStyle.h>
+#include <Inventor/X3Dnodes/SoX3DScreenFontStyle.h>
+#include <Inventor/actions/SoCallbackAction.h>
+#include <Inventor/actions/SoGLRenderAction.h>
+#include <Inventor/actions/SoGetBoundingBoxAction.h>
 #include <Inventor/actions/SoGetPrimitiveCountAction.h>
 #include <Inventor/actions/SoRayPickAction.h>
 #include <Inventor/details/SoFaceDetail.h>
 #include <Inventor/details/SoPointDetail.h>
 #include <Inventor/details/SoTextDetail.h>
+#include <Inventor/elements/SoCacheElement.h>
+#include <Inventor/elements/SoGLMultiTextureEnabledElement.h>
+#include <Inventor/elements/SoGLMultiTextureImageElement.h>
+#include <Inventor/elements/SoModelMatrixElement.h>
+#include <Inventor/elements/SoMultiTextureMatrixElement.h>
+#include <Inventor/elements/SoTextureQualityElement.h>
+#include <Inventor/elements/SoViewVolumeElement.h>
+#include <Inventor/elements/SoViewportRegionElement.h>
 #include <Inventor/errors/SoDebugError.h>
+#include <Inventor/misc/SoGLImage.h>
+#include <Inventor/misc/SoState.h>
 #include <Inventor/sensors/SoOneShotSensor.h>
 
 #include "coindefs.h"
 #include "fonts/fontspec.h"
+#include "fonts/glyph2d.h"
 #include "fonts/glyph3d.h"
 #include "x3d/SoX3DEventsP.h"
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DMeshP.h"
 #include "x3d/SoX3DOwnCoordinatesP.h"
+#include "x3d/SoX3DScreenP.h"
 
 // More text than this would use a lot of memory, as there are triangles for it.
 static const size_t MAXCHARACTERS = 200000;
 
 class SoX3DTextP : public SoX3DOwnCoordinates {
 public:
-  SoX3DTextP(SoX3DText * node) : master(node), sensor(sendCB, this), send(FALSE) { }
+  SoX3DTextP(SoX3DText * node)
+    : glimage(NULL), imagevalid(FALSE), pixelsperinch(72.0f), scale(1.0f, 1.0f, 1.0f), master(node), sensor(sendCB, this), send(FALSE) { }
+  ~SoX3DTextP() {
+    if (this->glimage) this->glimage->unref(NULL);
+  }
 
   struct Character { int line, index; };
   struct Layout {
@@ -131,6 +158,15 @@ public:
 
   static int getJustify(const SoMFString & justify, const int index);
   void build(void);
+
+  // For SoX3DScreenFontStyle, whose characters are images.
+  struct Glyph { cc_glyph2d * glyph; int advance; SbVec2s size, origin, place; };
+  typedef std::map<uint32_t, Glyph> Glyphs;
+  void createImage(Glyphs & glyphs);
+  SbBool isScreen(void) const;
+  void updateResolution(SoState * state);
+  void applyScreen(SoState * state);
+  void applyImage(SoState * state);
   static void sendCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor)) {
     static_cast<SoX3DTextP *>(closure)->sendBounds();
   }
@@ -139,6 +175,12 @@ public:
   std::vector<Character> characters; // for each triangle
   std::vector<SbVec2f> linesizes;
   SbBox2f box;
+
+  SbImage image; // has all of the characters
+  SoGLImage * glimage;
+  SbBool imagevalid; // whether glimage is for the image
+  float pixelsperinch;
+  SbVec3f scale; // when it was last rendered
 
   SoX3DText * master;
   SoOneShotSensor sensor;
@@ -166,6 +208,141 @@ justify_range(const int justify, const float min, const float max, const SbBool 
   return (justify == SoX3DTextP::END) == positive ? -max : -min;
 }
 
+SbBool
+SoX3DTextP::isScreen(void) const
+{
+  SoNode * node = PUBLIC(this)->fontStyle.getValue();
+  return node && node->isOfType(SoX3DScreenFontStyle::getClassTypeId());
+}
+
+// Puts the images of the characters into one, with some space between them.
+void
+SoX3DTextP::createImage(Glyphs & glyphs)
+{
+  int widest = 1;
+  double area = 0.0;
+  for (Glyphs::iterator it = glyphs.begin(); it != glyphs.end(); ++it) {
+    widest = SbMax(widest, it->second.size[0] + 2);
+    area += double(it->second.size[0] + 2) * (it->second.size[1] + 2);
+  }
+  int width = 16;
+  while (width < 8192 && (width < widest || double(width) * width < area)) width *= 2;
+  int x = 0, y = 0, highest = 0;
+  for (Glyphs::iterator it = glyphs.begin(); it != glyphs.end(); ++it) {
+    Glyph & glyph = it->second;
+    if (x + glyph.size[0] + 2 > width) {
+      x = 0;
+      y += highest;
+      highest = 0;
+    }
+    glyph.place.setValue(short(x + 1), short(y + 1));
+    x += glyph.size[0] + 2;
+    highest = SbMax(highest, glyph.size[1] + 2);
+  }
+  int height = 16;
+  while (height < y + highest) height *= 2;
+
+  std::vector<unsigned char> pixels(size_t(width) * size_t(height) * 2);
+  for (size_t i = 0; i < pixels.size(); i += 2) pixels[i] = 255;
+  for (Glyphs::const_iterator it = glyphs.begin(); it != glyphs.end(); ++it) {
+    const Glyph & glyph = it->second;
+    int size[2], origin[2];
+    const unsigned char * bitmap = cc_glyph2d_getbitmap(glyph.glyph, size, origin);
+    if (!bitmap) continue;
+    const SbBool mono = cc_glyph2d_getmono(glyph.glyph);
+    for (int j = 0; j < glyph.size[1]; j++) {
+      for (int i = 0; i < glyph.size[0]; i++) {
+        const unsigned char value = !mono ? bitmap[j * size[0] + i] :
+          bitmap[j * ((size[0] + 7) / 8) + i / 8] & (0x80 >> (i % 8)) ? 255 : 0;
+        pixels[(size_t(glyph.place[1] + j) * size_t(width) + size_t(glyph.place[0] + i)) * 2 + 1] = value;
+      }
+    }
+  }
+  this->image.setValue(SbVec2s(short(width), short(height)), 2, &pixels[0]);
+  this->imagevalid = FALSE;
+}
+
+void
+SoX3DTextP::updateResolution(SoState * state)
+{
+  if (!state->isElementEnabled(SoViewportRegionElement::getClassStackIndex())) return;
+  const float resolution = SoViewportRegionElement::get(state).getPixelsPerInch();
+  if (resolution != this->pixelsperinch && resolution > 0.0f) {
+    this->pixelsperinch = resolution;
+    this->valid = FALSE;
+    PUBLIC(this)->invalidateMesh();
+  }
+}
+
+// Sets the scale for text with a size in pixels.
+void
+SoX3DTextP::applyScreen(SoState * state)
+{
+  if (!state->isElementEnabled(SoModelMatrixElement::getClassStackIndex())) return;
+  this->updateResolution(state);
+  SbVec3f current;
+  const SbBool known = SoX3DScreen::getScale(state, current);
+  if (!known) current = this->scale;
+  else if (state->getAction()->isOfType(SoGLRenderAction::getClassTypeId())) this->scale = current;
+  SoModelMatrixElement::scaleBy(state, PUBLIC(this), current);
+  if (!known) return;
+
+  // The images are sharp if they are at whole pixels.
+  const SbVec3f origin = SoX3DScreen::getOrigin(state);
+  SbVec3f ends[2];
+  for (int i = 0; i < 2; i++) {
+    static const float LENGTH = 1000.0f;
+    SbVec3f end(0.0f, 0.0f, 0.0f), world, point;
+    end[i] = LENGTH;
+    SoModelMatrixElement::get(state).multVecMatrix(end, world);
+    SoViewVolumeElement::get(state).projectToScreen(world, point);
+    const SbVec2s size = SoViewportRegionElement::get(state).getViewportSizePixels();
+    for (int j = 0; j < 2; j++) {
+      const float moved = point[j] * size[j] - origin[j];
+      if (std::fabs(moved - (i == j ? LENGTH : 0.0f)) > 0.5f) return; // it is turned
+    }
+  }
+  if (std::fabs(origin[0]) > 1e5f || std::fabs(origin[1]) > 1e5f) return;
+  SoModelMatrixElement::translateBy(state, PUBLIC(this),
+                                    SbVec3f(std::floor(origin[0] + 0.5f) - origin[0], std::floor(origin[1] + 0.5f) - origin[1], 0.0f));
+}
+
+// Replaces the texture of the appearance.
+void
+SoX3DTextP::applyImage(SoState * state)
+{
+  static const float QUALITY = 0.3f; // smooth, but without smaller images
+  if (!this->valid) this->build();
+  SoGLMultiTextureEnabledElement::disableAll(state);
+  if (!this->image.hasData()) return;
+  if (!this->glimage || !this->imagevalid) {
+    if (this->glimage) this->glimage->unref(state);
+    this->glimage = new SoGLImage;
+    this->glimage->setData(&this->image, SoGLImage::CLAMP, SoGLImage::CLAMP, QUALITY);
+    this->imagevalid = TRUE;
+    // Do not cache while creating a texture object.
+    SoCacheElement::setInvalid(TRUE);
+    if (state->isCacheOpen()) SoCacheElement::invalidate(state);
+  }
+  SoTextureQualityElement::set(state, QUALITY);
+  SoGLMultiTextureImageElement::set(state, PUBLIC(this), 0, this->glimage, SoMultiTextureImageElement::MODULATE, SbColor(1.0f, 1.0f, 1.0f));
+  SoGLMultiTextureEnabledElement::set(state, PUBLIC(this), 0, TRUE);
+  SoMultiTextureMatrixElement::set(state, PUBLIC(this), 0, SbMatrix::identity());
+}
+
+template <class Font> static void
+read_font(const Font * font, SoX3DTextP::Layout & layout, std::string & family, std::string & style)
+{
+  layout.horizontal = font->horizontal.getValue();
+  layout.right = font->leftToRight.getValue();
+  layout.down = font->topToBottom.getValue();
+  layout.major = SoX3DTextP::getJustify(font->justify, 0);
+  layout.minor = SoX3DTextP::getJustify(font->justify, 1);
+  layout.spacing = font->spacing.getValue();
+  if (font->family.getNum()) family = font->family[0].getString();
+  style = font->style.getValue().getString();
+}
+
 void
 SoX3DTextP::build(void)
 {
@@ -180,15 +357,15 @@ SoX3DTextP::build(void)
   SoNode * node = text->fontStyle.getValue();
   if (node && node->isOfType(SoX3DFontStyle::getClassTypeId())) {
     const SoX3DFontStyle * font = static_cast<SoX3DFontStyle *>(node);
-    layout.horizontal = font->horizontal.getValue();
-    layout.right = font->leftToRight.getValue();
-    layout.down = font->topToBottom.getValue();
-    layout.major = getJustify(font->justify, 0);
-    layout.minor = getJustify(font->justify, 1);
+    read_font(font, layout, family, style);
     layout.size = font->size.getValue();
-    layout.spacing = font->spacing.getValue();
-    if (font->family.getNum()) family = font->family[0].getString();
-    style = font->style.getValue().getString();
+  }
+  const SbBool screen = this->isScreen();
+  if (screen) {
+    static const float MAXPIXELS = 1000.0f; // the images need memory
+    const SoX3DScreenFontStyle * font = static_cast<SoX3DScreenFontStyle *>(node);
+    read_font(font, layout, family, style);
+    layout.size = SbClamp(std::floor(font->pointSize.getValue() * this->pixelsperinch / 72.0f + 0.5f), 1.0f, MAXPIXELS);
   }
   if (family.empty() || family == "SERIF") family = "Times New Roman";
   else if (family == "SANS") family = "Arial";
@@ -197,11 +374,34 @@ SoX3DTextP::build(void)
   else if (style == "ITALIC") family += ":Italic";
   else if (style == "BOLDITALIC") family += ":Bold Italic";
   cc_font_specification spec;
-  cc_fontspec_construct(&spec, family.c_str(), 1.0f, 0.5f);
+  cc_fontspec_construct(&spec, family.c_str(), screen ? layout.size : 1.0f, 0.5f);
+
+  Glyphs glyphs;
+  if (screen) {
+    size_t count = 0;
+    for (int l = 0; l < text->string.getNum(); l++) {
+      const SbString string = text->string[l];
+      const char * p = string.getString();
+      for (size_t i = cc_string_utf8_validate_length(p); i > 0 && count < MAXCHARACTERS; i--, count++) {
+        const uint32_t character = cc_string_utf8_get_char(p);
+        p = cc_string_utf8_next_char(p);
+        if (glyphs.count(character)) continue;
+        Glyph glyph;
+        int size[2] = { 0, 0 }, origin[2] = { 0, 0 }, unused;
+        glyph.glyph = cc_glyph2d_ref(character, &spec, 0.0f);
+        cc_glyph2d_getadvance(glyph.glyph, &glyph.advance, &unused);
+        if (!cc_glyph2d_getbitmap(glyph.glyph, size, origin)) size[0] = size[1] = 0;
+        glyph.size.setValue(short(size[0]), short(size[1]));
+        glyph.origin.setValue(short(origin[0]), short(origin[1] - size[1]));
+        glyphs[character] = glyph;
+      }
+    }
+    this->createImage(glyphs);
+  }
 
   // Each line is made with its beginning at 0 0, and then moved.
   struct Line { size_t first; float min, max; SbBox2f ink; };
-  std::vector<SbVec2f> points;
+  std::vector<SbVec2f> points, places; // these are in the image
   std::vector<Line> lines(text->string.getNum());
   size_t total = 0;
   float longest = 0.0f;
@@ -212,8 +412,42 @@ SoX3DTextP::build(void)
     const char * p = string.getString();
     const size_t length = cc_string_utf8_validate_length(p);
     float cursor = 0.0f; // along the text
+    const Glyph * neighbor = NULL;
+    for (size_t i = 0; i < length && screen; i++) {
+      if (++total > MAXCHARACTERS) break;
+      // The sizes are divided by that of the font, as those of the outlines are.
+      const float unit = 1.0f / layout.size;
+      const Glyph * glyph = &glyphs[cc_string_utf8_get_char(p)];
+      p = cc_string_utf8_next_char(p);
+      float advance = 1.0f;
+      if (layout.horizontal) {
+        int kerning = 0, kerningy = 0;
+        advance = glyph->advance * unit;
+        if (neighbor) cc_glyph2d_getkerning(neighbor->glyph, glyph->glyph, &kerning, &kerningy);
+        if (layout.right) cursor += kerning * unit;
+        else cursor -= kerning * unit + advance;
+      }
+      else if (layout.down) cursor -= 1.0f;
+      const SbVec2f offset = layout.horizontal ? SbVec2f(cursor, 0.0f) : SbVec2f(0.0f, cursor);
+      const SbVec3s imagesize = this->image.getSize();
+      const Character character = { int(l), int(i) };
+      static const int corners[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+      for (int j = 0; j < 6 && glyph->size[0] > 0 && glyph->size[1] > 0; j++) {
+        SbVec2f point, place;
+        for (int k = 0; k < 2; k++) {
+          const int step = corners[j][k] * glyph->size[k];
+          point[k] = (glyph->origin[k] + step) * unit;
+          place[k] = float(glyph->place[k] + step) / imagesize[k];
+        }
+        points.push_back(point + offset);
+        places.push_back(place);
+        if (j % 3 == 0) this->characters.push_back(character);
+      }
+      if (layout.horizontal ? layout.right : !layout.down) cursor += advance;
+      neighbor = glyph;
+    }
     cc_glyph3d * previous = NULL;
-    for (size_t i = 0; i < length; i++) {
+    for (size_t i = 0; i < length && !screen; i++) {
       if (++total > MAXCHARACTERS) break;
       cc_glyph3d * glyph = cc_glyph3d_ref(cc_string_utf8_get_char(p), &spec);
       p = cc_string_utf8_next_char(p);
@@ -261,6 +495,7 @@ SoX3DTextP::build(void)
     if (int(l) < text->length.getNum() && text->length[int(l)] > 0.0f) extent = text->length[int(l)];
     longest = SbMax(longest, extent);
   }
+  for (Glyphs::const_iterator it = glyphs.begin(); it != glyphs.end(); ++it) cc_glyph2d_unref(it->second.glyph);
   cc_fontspec_clean(&spec);
   if (total > MAXCHARACTERS) {
     SoDebugError::postWarning("SoX3DText", "Only the first %d characters are used.", int(MAXCHARACTERS));
@@ -282,8 +517,12 @@ SoX3DTextP::build(void)
     if (int(l) < text->length.getNum() && text->length[int(l)] > 0.0f && natural > 0.0f) {
       stretch = text->length[int(l)] / natural * compress;
     }
-    const float along = justify_range(layout.major, line.min * stretch, line.max * stretch, forward);
-    const float across = (nextup ? 1.0f : -1.0f) * float(l) * layout.spacing * layout.size;
+    float along = justify_range(layout.major, line.min * stretch, line.max * stretch, forward);
+    float across = (nextup ? 1.0f : -1.0f) * float(l) * layout.spacing * layout.size;
+    if (screen) {
+      along = std::floor(along + 0.5f);
+      across = std::floor(across + 0.5f);
+    }
     const size_t end = l + 1 < lines.size() ? lines[l + 1].first : points.size();
     for (size_t i = line.first; i < end; i++) {
       points[i][major] = points[i][major] * stretch + along;
@@ -307,6 +546,7 @@ SoX3DTextP::build(void)
     else if (layout.minor == END) offset[minor] = -lastedge;
     // The first line has its baseline at 0 already.
     else if (layout.minor == BEGIN || !layout.horizontal) offset[minor] = -firstedge;
+    if (screen) offset[minor] = std::floor(offset[minor] + 0.5f);
   }
   for (size_t l = 0; l < lines.size(); l++) {
     this->linesizes.push_back(boxes[l].getMax() - boxes[l].getMin());
@@ -319,11 +559,11 @@ SoX3DTextP::build(void)
   this->texcoord->point.setNum(num);
   SbVec3f * coords = this->coord->point.startEditing();
   SbVec2f * texcoords = this->texcoord->point.startEditing();
-  const float scale = layout.size > 0.0f ? 1.0f / layout.size : 1.0f;
+  const float texturescale = layout.size > 0.0f ? 1.0f / layout.size : 1.0f;
   for (int i = 0; i < num; i++) {
     const SbVec2f point = points[i] + offset;
     coords[i].setValue(point[0], point[1], 0.0f);
-    texcoords[i] = point * scale;
+    texcoords[i] = screen ? places[i] : point * texturescale;
   }
   this->coord->point.finishEditing();
   this->texcoord->point.finishEditing();
@@ -394,6 +634,63 @@ SoX3DText::createFaces(SoX3DMesh & mesh)
 {
   for (int i = 0; i + 2 < mesh.source.numcoords; i += 3) mesh.addTriangle(i, i + 1, i + 2);
   mesh.end(FALSE, 0.0f, TRUE);
+}
+
+// Doc in parent
+void
+SoX3DText::GLRender(SoGLRenderAction * action)
+{
+  if (!PRIVATE(this)->isScreen()) {
+    inherited::GLRender(action);
+    return;
+  }
+  SoState * state = action->getState();
+  state->push();
+  PRIVATE(this)->applyScreen(state);
+  PRIVATE(this)->applyImage(state);
+  inherited::GLRender(action);
+  state->pop();
+}
+
+// Doc in parent
+void
+SoX3DText::callback(SoCallbackAction * action)
+{
+  SoState * state = action->getState();
+  state->push();
+  if (PRIVATE(this)->isScreen()) PRIVATE(this)->applyScreen(state);
+  inherited::callback(action);
+  state->pop();
+}
+
+// Doc in parent
+void
+SoX3DText::rayPick(SoRayPickAction * action)
+{
+  SoState * state = action->getState();
+  state->push();
+  if (PRIVATE(this)->isScreen()) PRIVATE(this)->applyScreen(state);
+  inherited::rayPick(action);
+  state->pop();
+}
+
+// Doc in parent
+void
+SoX3DText::computeBBox(SoAction * action, SbBox3f & box, SbVec3f & center)
+{
+  if (PRIVATE(this)->isScreen()) PRIVATE(this)->updateResolution(action->getState());
+  inherited::computeBBox(action, box, center);
+  if (box.isEmpty() || !PRIVATE(this)->isScreen()) return;
+  SoState * state = action->getState();
+  SoCacheElement::invalidate(state); // the size changes with the view
+  // The other actions have set the scale already.
+  if (!action->isOfType(SoGetBoundingBoxAction::getClassTypeId())) return;
+  SbVec3f scale;
+  if (!SoX3DScreen::getScale(state, scale)) scale = PRIVATE(this)->scale;
+  SbMatrix matrix;
+  matrix.setScale(scale);
+  box.transform(matrix);
+  center = box.getCenter();
 }
 
 // Doc in parent

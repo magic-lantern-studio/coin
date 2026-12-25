@@ -42,13 +42,17 @@
 #include <Inventor/nodes/SoSubNode.h>
 #include <Inventor/nodes/SoSeparator.h>
 
+class SbLine;
 class SbName;
+class SoPath;
 class SbString;
 class SoPerspectiveCamera;
 class SoX3DBackgroundNode;
 class SoX3DContext;
 class SoX3DFog;
 class SoX3DNavigationInfo;
+class SoX3DBrowserP;
+class SoX3DPointer;
 class SoX3DSceneP;
 class SoX3DScript;
 struct SoX3DImportRoute;
@@ -102,6 +106,7 @@ public:
   SoPerspectiveCamera * getCamera(void);
 
   void callback(SoCallbackAction * action) override;
+  void getBoundingBox(SoGetBoundingBoxAction * action) override;
   void GLRenderBelowPath(SoGLRenderAction * action) override;
   void GLRenderInPath(SoGLRenderAction * action) override;
   void handleEvent(SoHandleEventAction * action) override;
@@ -114,7 +119,9 @@ protected:
   void copyContents(const SoFieldContainer * from, SbBool copyconnections) override;
 
 private:
+  friend class SoX3DBrowserP;
   friend class SoX3DInline;
+  friend class SoX3DPointer;
   friend class SoX3DPointer;
   friend class SoX3DSceneBuilder;
   friend class SoX3DSceneP;
@@ -128,6 +135,9 @@ private:
   void setExport(const std::string & name, const SoX3DNodeRef & node);
   void addImportRoute(const SoX3DImportRoute & route);
   void connectImports(void);
+  int getPickedLayer(const SoPath * path, const int first) const;
+  SbBool isActiveLayer(const SoPath * path) const;
+  SbLine getEventRay(SoHandleEventAction * action, const int layer);
   const std::map<std::string, SoX3DNodeRef> & getExports(void) const;
   const std::vector<SoX3DImportRoute> & getImportRoutes(void) const;
 

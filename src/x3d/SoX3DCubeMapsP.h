@@ -47,13 +47,19 @@ class SoX3DGeneratedCubeMapTexture;
 // used, and it is done at the end of the frame. All of this is for the current thread.
 class SoX3DCubeMaps {
 public:
-  // For the time a scene is rendered. Scenes can be in others.
+  // For the time a scene is rendered. Scenes can be in others. Each layer of one which is drawn on
+  // its own counts as an outermost scene.
   class Scope {
   public:
-    Scope(void);
+    Scope(SoNode * scene);
     ~Scope();
     // Draws what has been asked for if this is the outermost scene.
-    void finish(SoGLRenderAction * action, SoNode * scene);
+    void finish(SoGLRenderAction * action);
+  private:
+    Scope(const Scope &); // not implemented
+    Scope & operator=(const Scope &);
+    SoNode * scene;
+    SbBool isoutermost;
   };
 
   // Whether the images are being drawn. This is not what the viewer sees, so there must not

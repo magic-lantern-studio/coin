@@ -63,12 +63,15 @@
 #include <Inventor/system/gl.h>
 
 #include "glue/glp.h"
+#include "x3d/SoX3DLayersP.h"
+#include "x3d/SoX3DNestedRenderP.h"
 
 namespace {
 
 struct Request {
   SoX3DGeneratedCubeMapTexture * node; // has a reference
   SbMatrix matrix;
+  SoX3DLayers::Current layer; // the one it is in
 };
 
 struct Current {
@@ -83,54 +86,6 @@ get_current(void)
 {
   static thread_local Current current;
   return current;
-}
-
-// Everything in OpenGL which another action changes. This restores it.
-class SavedState {
-public:
-  SavedState(const cc_glglue * glueptr) : glue(glueptr) {
-    glPushAttrib(GL_ALL_ATTRIB_BITS);
-    glPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &this->framebuffer);
-    glGetFloatv(GL_PROJECTION_MATRIX, this->projection);
-    glGetFloatv(GL_MODELVIEW_MATRIX, this->modelview);
-  }
-  ~SavedState() {
-    cc_glglue_glBindFramebuffer(this->glue, GL_FRAMEBUFFER_EXT, GLuint(this->framebuffer));
-    glMatrixMode(GL_PROJECTION);
-    glLoadMatrixf(this->projection);
-    glMatrixMode(GL_MODELVIEW);
-    glLoadMatrixf(this->modelview);
-    glPopClientAttrib();
-    glPopAttrib(); // this also restores the matrix mode
-  }
-private:
-  const cc_glglue * glue;
-  GLint framebuffer;
-  GLfloat projection[16], modelview[16];
-};
-
-// What an action expects at the start.
-void
-reset_state(const cc_glglue * glue)
-{
-  GLint numlights = 0, numplanes = 0;
-  glGetIntegerv(GL_MAX_LIGHTS, &numlights);
-  glGetIntegerv(GL_MAX_CLIP_PLANES, &numplanes);
-  for (GLint i = 0; i < numlights; i++) glDisable(GLenum(GL_LIGHT0 + i));
-  for (GLint i = 0; i < numplanes; i++) glDisable(GLenum(GL_CLIP_PLANE0 + i));
-  static const GLenum others[] = { GL_FOG, GL_BLEND, GL_ALPHA_TEST, GL_SCISSOR_TEST, GL_STENCIL_TEST, GL_POLYGON_STIPPLE, GL_CULL_FACE };
-  for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) glDisable(others[i]);
-  static const GLenum targets[] = { GL_TEXTURE_2D, GL_TEXTURE_3D, GL_TEXTURE_CUBE_MAP, GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T, GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q };
-  for (int unit = cc_glglue_max_texture_units(glue) - 1; unit >= 0; unit--) {
-    cc_glglue_glActiveTexture(glue, GLenum(GL_TEXTURE0 + unit));
-    for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) glDisable(targets[i]);
-  }
-  glEnable(GL_DEPTH_TEST);
-  glDepthMask(GL_TRUE);
-  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-  glDepthRange(0.0, 1.0);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 }
 
 // A framebuffer for one of the images.
@@ -226,6 +181,7 @@ render(SoGLRenderAction * action, SoNode * scene, const Request & request, const
   request.matrix.getTransform(position, rotation, scale, scaleorientation);
   camera->position = position;
   camera->heightAngle = float(M_PI) / 2.0f;
+  const SoX3DLayers::Scope scope(request.layer);
   SoGetBoundingBoxAction boxaction(region);
   boxaction.apply(root);
   const SbBox3f box = boxaction.getBoundingBox();
@@ -240,7 +196,7 @@ render(SoGLRenderAction * action, SoNode * scene, const Request & request, const
 
   SbBool ok;
   {
-    const SavedState saved(glue);
+    const SoX3DNestedRender saved(glue);
     const Framebuffer framebuffer(glue, size);
     ok = framebuffer.isComplete();
     if (ok) {
@@ -251,7 +207,7 @@ render(SoGLRenderAction * action, SoNode * scene, const Request & request, const
       const SbBool invalid = SoCacheElement::setInvalid(FALSE);
       for (int i = 0; i < 6; i++) {
         camera->orientation = get_rotation(i) * rotation;
-        reset_state(glue);
+        SoX3DNestedRender::reset(glue);
         glViewport(0, 0, size, size);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         sides.apply(root);
@@ -272,31 +228,33 @@ render(SoGLRenderAction * action, SoNode * scene, const Request & request, const
 
 } // namespace
 
-SoX3DCubeMaps::Scope::Scope(void)
+SoX3DCubeMaps::Scope::Scope(SoNode * node)
+  : scene(node)
 {
-  get_current().depth++;
+  this->isoutermost = get_current().depth++ == 0 || SoX3DLayers::get().scene == node;
 }
 
 SoX3DCubeMaps::Scope::~Scope()
 {
   Current & current = get_current();
-  if (--current.depth > 0 || current.node) return;
+  current.depth--;
+  if (!this->isoutermost || current.node) return;
   for (size_t i = 0; i < current.requests.size(); i++) current.requests[i].node->unref();
   current.requests.clear();
 }
 
 void
-SoX3DCubeMaps::Scope::finish(SoGLRenderAction * action, SoNode * scene)
+SoX3DCubeMaps::Scope::finish(SoGLRenderAction * action)
 {
   Current & current = get_current();
-  if (current.depth != 1 || current.node || current.requests.empty()) return;
+  if (!this->isoutermost || current.node || current.requests.empty()) return;
   // The nodes keep their references until this object is destroyed.
   const std::vector<Request> requests = current.requests;
   for (size_t i = 0; i < requests.size(); i++) {
     SoX3DGeneratedCubeMapTexture * node = requests[i].node;
     SbImage images[6];
     current.node = node;
-    const SbBool ok = render(action, scene, requests[i], node->size.getValue(), images);
+    const SbBool ok = render(action, this->scene, requests[i], node->size.getValue(), images);
     current.node = NULL;
     if (ok) node->setImages(images);
     else {
@@ -335,9 +293,9 @@ SoX3DCubeMaps::request(SoX3DGeneratedCubeMapTexture * node, const SbMatrix & mat
   // The first one is used if there are several shapes.
   for (size_t i = 0; i < current.requests.size(); i++) if (current.requests[i].node == node) return;
   node->ref();
-  const Request request = { node, matrix };
+  Request request = { node, matrix, SoX3DLayers::get() };
+  request.layer.hascamera = TRUE;
   current.requests.push_back(request);
 }
-
 
 #endif // HAVE_X3D

@@ -62,6 +62,7 @@
 
 #include <Inventor/X3Dnodes/SoX3DScene.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -70,6 +71,7 @@
 #include <string>
 #include <vector>
 
+#include <Inventor/SbLine.h>
 #include <Inventor/SbMatrix.h>
 #include <Inventor/SbName.h>
 #include <Inventor/SbString.h>
@@ -96,9 +98,13 @@
 #include <Inventor/X3Dnodes/SoX3DSound.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 #include <Inventor/X3Dnodes/SoX3DTransformSensor.h>
+#include <Inventor/X3Dnodes/SoX3DLayerNode.h>
+#include <Inventor/X3Dnodes/SoX3DLayerSet.h>
+#include <Inventor/X3Dnodes/SoX3DLayoutLayer.h>
 #include <Inventor/X3Dnodes/SoX3DPickSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DPickableGroup.h>
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>
+#include <Inventor/X3Dnodes/SoX3DViewport.h>
 #include <Inventor/SoPickedPoint.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
@@ -106,10 +112,15 @@
 #include <Inventor/actions/SoGetMatrixAction.h>
 #include <Inventor/actions/SoHandleEventAction.h>
 #include <Inventor/actions/SoRayPickAction.h>
+#include <Inventor/elements/SoCacheElement.h>
+#include <Inventor/elements/SoCullElement.h>
 #include <Inventor/elements/SoEnvironmentElement.h>
+#include <Inventor/elements/SoGLCacheContextElement.h>
 #include <Inventor/elements/SoModelMatrixElement.h>
 #include <Inventor/elements/SoProjectionMatrixElement.h>
+#include <Inventor/elements/SoViewVolumeElement.h>
 #include <Inventor/elements/SoViewingMatrixElement.h>
+#include <Inventor/elements/SoViewportRegionElement.h>
 #include <Inventor/events/SoKeyboardEvent.h>
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/fields/SoSFBool.h>
@@ -117,6 +128,9 @@
 #include <Inventor/lists/SoPickedPointList.h>
 #include <Inventor/misc/SoChildList.h>
 #include <Inventor/misc/SoState.h>
+#include <Inventor/nodes/SoDirectionalLight.h>
+#include <Inventor/nodes/SoGroup.h>
+#include <Inventor/nodes/SoSeparator.h>
 #include <Inventor/sensors/SoOneShotSensor.h>
 
 #include "coindefs.h"
@@ -126,7 +140,10 @@
 #include "x3d/SoX3DCollisionActionP.h"
 #include "x3d/SoX3DContextP.h"
 #include "x3d/SoX3DEventsP.h"
+#include "x3d/SoX3DLayersP.h"
+#include "x3d/SoX3DLayoutElementP.h"
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DNestedRenderP.h"
 #include "x3d/SoX3DNodeRefP.h"
 #include "x3d/SoX3DPickQueryP.h"
 #include "x3d/SoX3DPickerP.h"
@@ -146,14 +163,71 @@ public:
   static const size_t MAXINSTANCES = 10000;
 
   SoX3DSceneP(SoX3DScene * scene)
-    : master(scene), sensor(syncCB, this), dirty(TRUE), syncing(FALSE), structureversion(0),
-      camera(NULL), lastviewpoint(NULL), lastangle(0.0f), lastextent(0.0f, 0.0f, 0.0f, 0.0f), haspointing(FALSE), hasposition(FALSE), hasview(FALSE), numinstances(0)
+    : master(scene), sensor(syncCB, this), dirty(TRUE), syncing(FALSE), structureversion(0), layerset(NULL),
+      layersetindex(0), collected(NULL), activenode(NULL), region(100, 100), camera(NULL), haspointing(FALSE), numinstances(0)
   {
-    this->view.hasprevious = FALSE;
     this->context.reset(new SoX3DContext);
     this->context->scene = scene;
     this->context->library.reset(new SoX3DLibrary);
+    this->layers.push_back(this->getLayer(NULL));
   }
+
+  typedef std::map<SoX3DEnvironmentalSensorNode *, std::vector<Chain> > EnvironmentalSensors;
+
+  // A part of the scene which has its own view. The first one has what is not in an
+  // SoX3DLayerNode, and there are no others without an SoX3DLayerSet.
+  class Layer {
+  public:
+    Layer(SoX3DLayerNode * layernode);
+    ~Layer();
+    void clear(void);
+    SbBool isLayout(void) const { return this->node && this->node->isOfType(SoX3DLayoutLayer::getClassTypeId()); }
+
+    SoX3DLayerNode * node; // NULL for the first one
+
+    // What collect() finds. The nodes are part of the scene, so they are not
+    // destroyed without a notification.
+    std::vector<SoX3DBindableNode *> bindables[NUM_KINDS];
+    std::vector<std::pair<SoNode *, Chain> > lights;
+    std::vector<SoNode *> scoped; // clip planes and fog which are root nodes, and so for all of the scene
+    EnvironmentalSensors environmental;
+    std::map<SoX3DCollision *, std::vector<Chain> > collisions;
+
+    SoX3DBindingStack stacks[NUM_KINDS];
+
+    SoX3DCamera * camera; // not used while the layer is the active one
+    const SoX3DBindableNode * lastviewpoint;
+    SbVec3f lastposition; // of the viewpoint
+    SbRotation lastorientation;
+    float lastangle;
+    SbVec4f lastextent;
+
+    SbBool hasposition;
+    SbVec3f lastviewer; // the position of the previous view
+    SoX3DView view;
+    SbBool hasview; // it has been rendered
+
+  private:
+    Layer(const Layer &); // not implemented
+    Layer & operator=(const Layer &);
+  };
+  Layer * getLayer(SoX3DLayerNode * node);
+  int getActive(void) const;
+  Layer & getActiveLayer(void) const { return *this->layers[this->getActive()]; }
+  std::vector<int> getOrder(void) const;
+  std::vector<int> getDisplayed(void) const;
+  SbBool isDisplayed(const Layer & layer) const;
+
+  SbViewportRegion getRegion(const Layer & layer, const SbViewportRegion & surface) const;
+  SoX3DLayers::Current getCurrent(const int ordinal, const SbViewportRegion & surface) const;
+  void setupClipping(const Layer & layer, const SoX3DLayers::Current & current);
+  void setupView(SoAction * action, const int ordinal, const SbViewportRegion & surface);
+  void traverse(SoAction * action, const int ordinal);
+  void render(SoGLRenderAction * action, const int ordinal, const std::function<void (void)> & traversal);
+  void renderNested(SoGLRenderAction * action, const int ordinal, const SbViewportRegion & surface, const SoPath * rest);
+  void renderLayers(SoGLRenderAction * action);
+  static SbBool isRaySet(SoRayPickAction * action);
+  static void copyView(SoX3DCamera * to, const SoX3DCamera * from);
 
   static void syncCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor)) {
     static_cast<SoX3DSceneP *>(closure)->sync();
@@ -164,19 +238,19 @@ public:
   void collect(void);
   SbBool collect(SoNode * node);
   void collectKept(SoX3DSceneP & destination) const;
-  void updateCamera(void);
+  void updateCamera(Layer & layer, SoX3DCamera * camera);
   SbMatrix getMatrix(const Chain & chain) const;
   SbBool findNode(SoNode * node, const SoNode * wanted, Chain & chain, std::set<const SoNode *> & without, std::vector<Chain> & found) const;
   const std::vector<Chain> & findTarget(const SoNode * target);
   void setTarget(SoX3DTransformSensor * sensor);
   SbBool isUsed(const Chain & chain) const;
-  template <class Action> void addScoped(Action * action, void (SoNode::*method)(Action *));
-  void renderBackground(SoGLRenderAction * action);
-  void applyFog(SoState * state);
+  template <class Action> void addScoped(Action * action, const Layer & layer, void (SoNode::*method)(Action *));
+  void renderBackground(SoGLRenderAction * action, const Layer & layer);
+  void applyFog(SoState * state, const Layer & layer);
   SbBool isCollidable(const Chain & chain) const;
   SbBool isColliding(SoX3DCollision * node, const Chain & chain, const SbVec3f & start, const SbVec3f & end) const;
-  void updateCollisions(const SbVec3f & position, const SbTime & now);
-  void setView(SoState * state);
+  void updateCollisions(Layer & layer, const SbVec3f & position, const SbTime & now);
+  void setView(SoState * state, Layer & layer);
   void updateSensors(void);
   void findObjects(SoX3DPickSensorNode * picksensor, const std::vector<Chain> & places, SoX3DPickQuery & query);
   void updatePickSensors(void);
@@ -205,43 +279,34 @@ public:
   SbBool syncing;
   unsigned int structureversion;
 
-  // What collect() finds. The nodes are part of the scene, so they are not
-  // destroyed without a notification.
-  std::vector<SoX3DBindableNode *> bindables[NUM_KINDS];
-  std::map<const SoNode *, Chain> chains; // to the first instance of those
+  // All layers there are, and those with a number. One can have several numbers.
+  std::map<const SoNode *, std::unique_ptr<Layer> > alllayers;
+  std::vector<Layer *> layers;
+  SoX3DLayerSet * layerset;  // NULL if there is none
+  int layersetindex;         // as a child of the scene
+  Layer * collected;         // the one collect() is in
+  std::set<int> others;      // numbers of nodes which are not layers
+  const SoNode * activenode; // of the layer the camera is for
+  SbViewportRegion region;   // where it was last rendered
+
+  std::map<const SoNode *, Chain> chains; // to the first instance of those which can be bound
   std::map<const SoNode *, std::vector<Chain> > targets; // to all instances of the objects some sensors are for
-  std::vector<std::pair<SoNode *, Chain> > lights;
-  std::vector<SoNode *> scoped; // clip planes and fog which are root nodes, and so for all of the scene
   std::set<const SoNode *> single; // groups which only have to be searched once
   std::vector<SoX3DKeyDeviceSensorNode *> keysensors;
   Chain current;
 
-  SoX3DBindingStack stacks[NUM_KINDS];
-
-  SoX3DCamera * camera;
-  const SoX3DBindableNode * lastviewpoint;
-  SbVec3f lastposition; // of the viewpoint
-  SbRotation lastorientation;
-  float lastangle;
-  SbVec4f lastextent;
+  SoX3DCamera * camera; // for the application
 
   SoX3DPointer pointer;
   SbBool haspointing; // whether there are nodes which need it
 
-  typedef std::map<SoX3DEnvironmentalSensorNode *, std::vector<Chain> > EnvironmentalSensors;
-  EnvironmentalSensors environmental;
-  std::map<SoX3DCollision *, std::vector<Chain> > collisions;
   std::set<SoX3DSound *> sounds; // these have a reference
   std::set<SoX3DSound *> foundsounds;
-  SbBool hasposition;
-  SbVec3f lastviewer; // the position of the previous view
   std::set<SoX3DEnvironmentalSensorNode *> updated; // these have a reference
   typedef std::map<SoX3DPickSensorNode *, std::vector<Chain> > PickSensors;
   PickSensors picksensors;
   std::set<SoX3DPickSensorNode *> updatedpicksensors; // these have a reference
   SoX3DPicker picker;
-  SoX3DView view;
-  SbBool hasview; // it has been rendered
   size_t numinstances;
 };
 
@@ -249,6 +314,87 @@ public:
 #define PUBLIC(obj) ((obj)->master)
 
 SO_NODE_SOURCE(SoX3DScene);
+
+SoX3DSceneP::Layer::Layer(SoX3DLayerNode * layernode)
+  : node(layernode), camera(new SoX3DCamera), lastviewpoint(NULL), hasposition(FALSE), hasview(FALSE)
+{
+  this->view.hasprevious = FALSE;
+  this->camera->ref();
+  // The camera has the values of the standard viewpoint if none is bound.
+  SoX3DViewpoint * standard = new SoX3DViewpoint;
+  standard->ref();
+  standard->setupCamera(this->camera, SbMatrix::identity());
+  standard->unref();
+  this->lastposition = this->camera->position.getValue();
+  this->lastorientation = this->camera->orientation.getValue();
+  this->lastangle = this->camera->heightAngle.getValue();
+  this->lastextent = this->camera->extent.getValue();
+}
+
+SoX3DSceneP::Layer::~Layer()
+{
+  this->camera->unref();
+}
+
+// Before collect() is called.
+void
+SoX3DSceneP::Layer::clear(void)
+{
+  for (int i = 0; i < NUM_KINDS; i++) this->bindables[i].clear();
+  this->lights.clear();
+  this->scoped.clear();
+  this->environmental.clear();
+  this->collisions.clear();
+}
+
+SoX3DSceneP::Layer *
+SoX3DSceneP::getLayer(SoX3DLayerNode * node)
+{
+  std::unique_ptr<Layer> & layer = this->alllayers[node];
+  if (!layer) layer.reset(new Layer(node));
+  return layer.get();
+}
+
+// The number of the layer which the camera of the application is for.
+int
+SoX3DSceneP::getActive(void) const
+{
+  const int active = this->layerset ? this->layerset->activeLayer.getValue() : 0;
+  return active > 0 && active < int(this->layers.size()) ? active : 0;
+}
+
+// The numbers of the layers which are drawn, starting with the lowest one.
+std::vector<int>
+SoX3DSceneP::getOrder(void) const
+{
+  std::vector<int> result;
+  if (!this->layerset) result.push_back(0);
+  for (int i = 0; this->layerset && i < this->layerset->order.getNum(); i++) {
+    const int ordinal = this->layerset->order[i];
+    if (ordinal >= 0 && ordinal < int(this->layers.size())) result.push_back(ordinal);
+  }
+  return result;
+}
+
+// The same without repetitions. Only the last one counts, as it covers the others.
+std::vector<int>
+SoX3DSceneP::getDisplayed(void) const
+{
+  const std::vector<int> order = this->getOrder();
+  std::vector<int> result;
+  for (size_t i = 0; i < order.size(); i++) {
+    if (std::find(order.begin() + (i + 1), order.end(), order[i]) == order.end()) result.push_back(order[i]);
+  }
+  return result;
+}
+
+SbBool
+SoX3DSceneP::isDisplayed(const Layer & layer) const
+{
+  const std::vector<int> order = this->getOrder();
+  for (size_t i = 0; i < order.size(); i++) if (this->layers[order[i]] == &layer) return TRUE;
+  return FALSE;
+}
 
 // Returns whether there is something below the node for which all of the places it
 // is in matter.
@@ -266,21 +412,21 @@ SoX3DSceneP::collect(SoNode * node)
     else if (node->isOfType(SoX3DBackgroundNode::getClassTypeId())) kind = BACKGROUND;
     else if (node->isOfType(SoX3DFog::getClassTypeId())) kind = FOG;
     if (kind >= 0 && this->chains.insert(std::make_pair(node, this->current)).second) {
-      this->bindables[kind].push_back(static_cast<SoX3DBindableNode *>(node));
+      this->collected->bindables[kind].push_back(static_cast<SoX3DBindableNode *>(node));
     }
     return FALSE;
   }
   if (node->isOfType(SoX3DClipPlane::getClassTypeId()) || node->isOfType(SoX3DLocalFog::getClassTypeId())) {
-    if (this->current.size() == 1) this->scoped.push_back(node);
+    if (this->current.size() == 1) this->collected->scoped.push_back(node);
     return FALSE;
   }
   if (SoX3DTypeInfo::conformsTo(node->getTypeId(), "X3DLightNode")) {
-    if (this->lights.size() < MAXLIGHTS) this->lights.push_back(std::make_pair(node, this->current));
-    return this->lights.size() < MAXLIGHTS;
+    if (this->collected->lights.size() < MAXLIGHTS) this->collected->lights.push_back(std::make_pair(node, this->current));
+    return this->collected->lights.size() < MAXLIGHTS;
   }
   if (node->isOfType(SoX3DEnvironmentalSensorNode::getClassTypeId())) {
     if (this->numinstances >= MAXINSTANCES) return FALSE;
-    this->environmental[static_cast<SoX3DEnvironmentalSensorNode *>(node)].push_back(this->current);
+    this->collected->environmental[static_cast<SoX3DEnvironmentalSensorNode *>(node)].push_back(this->current);
     this->numinstances++;
     return TRUE;
   }
@@ -289,6 +435,33 @@ SoX3DSceneP::collect(SoNode * node)
     this->picksensors[static_cast<SoX3DPickSensorNode *>(node)].push_back(this->current);
     this->numinstances++;
     return TRUE;
+  }
+  if (node->isOfType(SoX3DLayerSet::getClassTypeId())) {
+    // This is only found once, as it is in the set of groups without instances.
+    this->single.insert(node);
+    if (this->current.size() != 1 || this->layerset) {
+      SoDebugError::postWarning("SoX3DLayerSet", "Only the first LayerSet node is used, and only if it is a root node of the scene.");
+      return FALSE;
+    }
+    this->layerset = static_cast<SoX3DLayerSet *>(node);
+    this->layersetindex = this->current[0];
+    const SoChildList * children = node->getChildren();
+    for (int i = 0; i < children->getLength(); i++) {
+      SoNode * child = (*children)[i];
+      if (!child->isOfType(SoX3DLayerNode::getClassTypeId())) {
+        // This one stays empty, so that the numbers of the others are right.
+        this->layers.push_back(this->getLayer(NULL));
+        this->others.insert(int(this->layers.size()) - 1);
+        continue;
+      }
+      this->collected = this->getLayer(static_cast<SoX3DLayerNode *>(child));
+      this->layers.push_back(this->collected);
+      this->current.push_back(i);
+      (void) this->collect(child);
+      this->current.pop_back();
+    }
+    this->collected = this->layers[0];
+    return FALSE;
   }
   if (node->isOfType(SoX3DInline::getClassTypeId())) {
     SoX3DInline * inlinenode = static_cast<SoX3DInline *>(node);
@@ -307,7 +480,7 @@ SoX3DSceneP::collect(SoNode * node)
 
   SbBool several = FALSE;
   if (node->isOfType(SoX3DCollision::getClassTypeId()) && this->numinstances < MAXINSTANCES) {
-    this->collisions[static_cast<SoX3DCollision *>(node)].push_back(this->current);
+    this->collected->collisions[static_cast<SoX3DCollision *>(node)].push_back(this->current);
     this->numinstances++;
     several = TRUE;
   }
@@ -333,15 +506,17 @@ SoX3DSceneP::collectKept(SoX3DSceneP & destination) const
 void
 SoX3DSceneP::collect(void)
 {
-  for (int i = 0; i < NUM_KINDS; i++) this->bindables[i].clear();
+  std::map<const SoNode *, std::unique_ptr<Layer> >::iterator layer;
+  for (layer = this->alllayers.begin(); layer != this->alllayers.end(); ++layer) layer->second->clear();
+  this->layers.clear();
+  this->layers.push_back(this->getLayer(NULL));
+  this->collected = this->layers[0];
+  this->others.clear();
+  this->layerset = NULL;
   this->chains.clear();
   this->targets.clear();
-  this->lights.clear();
-  this->scoped.clear();
   this->keysensors.clear();
-  this->environmental.clear();
   this->picksensors.clear();
-  this->collisions.clear();
   this->numinstances = 0;
   this->haspointing = FALSE;
   this->single.clear();
@@ -367,13 +542,36 @@ SoX3DSceneP::sync(void)
 {
   if (this->syncing) return;
   this->syncing = TRUE;
+  // The paths which are used must not destroy a scene without a reference.
+  PUBLIC(this)->ref();
   if (this->dirty) {
     this->dirty = FALSE;
     this->structureversion = so_x3d_structure_version;
     this->collect();
-    for (int i = 0; i < NUM_KINDS; i++) this->stacks[i].setNodes(this->bindables[i]);
+    std::map<const SoNode *, std::unique_ptr<Layer> >::iterator it;
+    for (it = this->alllayers.begin(); it != this->alllayers.end(); ++it) {
+      for (int i = 0; i < NUM_KINDS; i++) it->second->stacks[i].setNodes(it->second->bindables[i]);
+    }
+    // The nodes of these are in other layers or not in the scene any more.
+    for (it = this->alllayers.begin(); it != this->alllayers.end(); ) {
+      if (std::find(this->layers.begin(), this->layers.end(), it->second.get()) != this->layers.end()) ++it;
+      else this->alllayers.erase(it++);
+    }
   }
-  if (this->camera) this->updateCamera();
+  Layer & active = this->getActiveLayer();
+  if (this->camera && this->activenode != active.node) {
+    // Each layer keeps where the viewer has moved to.
+    const std::map<const SoNode *, std::unique_ptr<Layer> >::iterator old = this->alllayers.find(this->activenode);
+    if (old != this->alllayers.end()) copyView(old->second->camera, this->camera);
+    copyView(this->camera, active.camera);
+  }
+  this->activenode = active.node;
+  for (size_t i = 0; i < this->layers.size(); i++) {
+    Layer & layer = *this->layers[i];
+    if (this->camera && &layer == &active) this->updateCamera(layer, this->camera);
+    else if (this->layerset && !layer.isLayout()) this->updateCamera(layer, layer.camera);
+  }
+  PUBLIC(this)->unrefNoDelete();
   this->syncing = FALSE;
 }
 
@@ -383,18 +581,29 @@ SoX3DSceneP::getMatrix(const Chain & chain) const
   SoPath * path = new SoPath(PUBLIC(this));
   path->ref();
   for (size_t i = 0; i < chain.size(); i++) path->append(chain[i]);
-  SoGetMatrixAction action(SbViewportRegion(100, 100));
+  SoGetMatrixAction action(this->region);
   action.apply(path);
   path->unref();
   return action.getMatrix();
 }
 
+void
+SoX3DSceneP::copyView(SoX3DCamera * to, const SoX3DCamera * from)
+{
+  to->position = from->position.getValue();
+  to->orientation = from->orientation.getValue();
+  to->focalDistance = from->focalDistance.getValue();
+  to->heightAngle = from->heightAngle.getValue();
+  to->orthographic = from->orthographic.getValue();
+  to->extent = from->extent.getValue();
+}
+
 // The camera is set to a viewpoint when that is bound, and then moves with it.
 void
-SoX3DSceneP::updateCamera(void)
+SoX3DSceneP::updateCamera(Layer & layer, SoX3DCamera * camera)
 {
   SoX3DViewpointNode * viewpoint =
-    static_cast<SoX3DViewpointNode *>(this->stacks[VIEWPOINT].getBound());
+    static_cast<SoX3DViewpointNode *>(layer.stacks[VIEWPOINT].getBound());
   SoX3DCamera * wanted = new SoX3DCamera;
   wanted->ref();
   if (viewpoint) viewpoint->setupCamera(wanted, this->getMatrix(this->chains[viewpoint]));
@@ -407,34 +616,29 @@ SoX3DSceneP::updateCamera(void)
   }
   const SbVec3f position = wanted->position.getValue();
   const SbRotation orientation = wanted->orientation.getValue();
-  const SbBool isnew = viewpoint != this->lastviewpoint;
+  const SbBool isnew = viewpoint != layer.lastviewpoint;
   if (isnew && (!viewpoint || viewpoint->jump.getValue())) {
-    this->camera->position = position;
-    this->camera->orientation = orientation;
-    this->camera->focalDistance = wanted->focalDistance.getValue();
-    this->camera->heightAngle = wanted->heightAngle.getValue();
-    this->camera->orthographic = wanted->orthographic.getValue();
-    this->camera->extent = wanted->extent.getValue();
+    copyView(camera, wanted);
   }
-  else if (!isnew && (position != this->lastposition || orientation != this->lastorientation)) {
+  else if (!isnew && (position != layer.lastposition || orientation != layer.lastorientation)) {
     // Keep how the user has moved away from the viewpoint.
-    const SbRotation inverse = this->lastorientation.inverse();
+    const SbRotation inverse = layer.lastorientation.inverse();
     SbVec3f offset;
-    inverse.multVec(this->camera->position.getValue() - this->lastposition, offset);
+    inverse.multVec(camera->position.getValue() - layer.lastposition, offset);
     orientation.multVec(offset, offset);
-    this->camera->position = position + offset;
-    this->camera->orientation = this->camera->orientation.getValue() * inverse * orientation;
+    camera->position = position + offset;
+    camera->orientation = camera->orientation.getValue() * inverse * orientation;
   }
   if (!isnew) {
     // The field of view can be animated also.
-    if (wanted->heightAngle.getValue() != this->lastangle) this->camera->heightAngle = wanted->heightAngle.getValue();
-    if (wanted->extent.getValue() != this->lastextent) this->camera->extent = wanted->extent.getValue();
+    if (wanted->heightAngle.getValue() != layer.lastangle) camera->heightAngle = wanted->heightAngle.getValue();
+    if (wanted->extent.getValue() != layer.lastextent) camera->extent = wanted->extent.getValue();
   }
-  this->lastangle = wanted->heightAngle.getValue();
-  this->lastextent = wanted->extent.getValue();
-  this->lastviewpoint = viewpoint;
-  this->lastposition = position;
-  this->lastorientation = orientation;
+  layer.lastangle = wanted->heightAngle.getValue();
+  layer.lastextent = wanted->extent.getValue();
+  layer.lastviewpoint = viewpoint;
+  layer.lastposition = position;
+  layer.lastorientation = orientation;
   wanted->unref();
 }
 
@@ -443,11 +647,13 @@ SbBool
 SoX3DSceneP::isUsed(const Chain & chain) const
 {
   const SoNode * node = PUBLIC(this);
+  if (!chain.empty() && this->layerset && chain[0] != this->layersetindex && !this->isDisplayed(*this->layers[0])) return FALSE;
   for (size_t i = 0; i < chain.size(); i++) {
     if (node->isOfType(SoX3DSelectorNode::getClassTypeId()) &&
         static_cast<const SoX3DSelectorNode *>(node)->getCurrentChoice() != chain[i]) return FALSE;
     if (node->isOfType(SoX3DCADLayer::getClassTypeId()) &&
         !static_cast<const SoX3DCADLayer *>(node)->isChildVisible(chain[i])) return FALSE;
+    if (node == this->layerset && !this->isDisplayed(*this->layers[chain[i] + 1])) return FALSE;
     node = (*node->getChildren())[chain[i]];
   }
   return TRUE;
@@ -456,13 +662,13 @@ SoX3DSceneP::isUsed(const Chain & chain) const
 // Adds the clip planes and lights for all of the scene: those which are root nodes,
 // and lights which are global. They do nothing when they are traversed later.
 template <class Action> void
-SoX3DSceneP::addScoped(Action * action, void (SoNode::*method)(Action *))
+SoX3DSceneP::addScoped(Action * action, const Layer & layer, void (SoNode::*method)(Action *))
 {
   SoState * state = action->getState();
-  for (size_t i = 0; i < this->scoped.size(); i++) (this->scoped[i]->*method)(action);
-  for (size_t i = 0; i < this->lights.size(); i++) {
-    SoNode * light = this->lights[i].first;
-    const Chain & chain = this->lights[i].second;
+  for (size_t i = 0; i < layer.scoped.size(); i++) (layer.scoped[i]->*method)(action);
+  for (size_t i = 0; i < layer.lights.size(); i++) {
+    SoNode * light = layer.lights[i].first;
+    const Chain & chain = layer.lights[i].second;
     if (chain.size() > 1) {
       const SoField * global = light->getField("global");
       if (!global || !static_cast<const SoSFBool *>(global)->getValue()) continue;
@@ -476,10 +682,10 @@ SoX3DSceneP::addScoped(Action * action, void (SoNode::*method)(Action *))
 }
 
 void
-SoX3DSceneP::renderBackground(SoGLRenderAction * action)
+SoX3DSceneP::renderBackground(SoGLRenderAction * action, const Layer & layer)
 {
   SoX3DBackgroundNode * background =
-    static_cast<SoX3DBackgroundNode *>(this->stacks[BACKGROUND].getBound());
+    static_cast<SoX3DBackgroundNode *>(layer.stacks[BACKGROUND].getBound());
   // Transparent objects are rendered later, when it has already been drawn.
   if (!background || action->isRenderingDelayedPaths() || action->isRenderingTranspPaths()) return;
   SoState * state = action->getState();
@@ -513,9 +719,9 @@ SoX3DSceneP::renderBackground(SoGLRenderAction * action)
 
 // Sets the fog for everything except the background.
 void
-SoX3DSceneP::applyFog(SoState * state)
+SoX3DSceneP::applyFog(SoState * state, const Layer & layer)
 {
-  SoX3DFog * fog = static_cast<SoX3DFog *>(this->stacks[FOG].getBound());
+  SoX3DFog * fog = static_cast<SoX3DFog *>(layer.stacks[FOG].getBound());
   if (!fog || !state->isElementEnabled(SoEnvironmentElement::getClassStackIndex())) return;
   const SbMatrix matrix = this->getMatrix(this->chains[fog]) * SoModelMatrixElement::get(state);
   fog->apply(state, std::cbrt(std::fabs(matrix.det3())));
@@ -562,28 +768,27 @@ SoX3DSceneP::isColliding(SoX3DCollision * node, const Chain & chain, const SbVec
 }
 
 void
-SoX3DSceneP::updateCollisions(const SbVec3f & position, const SbTime & now)
+SoX3DSceneP::updateCollisions(Layer & layer, const SbVec3f & position, const SbTime & now)
 {
-  this->sync(); // other events may have changed the scene
-  if (this->collisions.empty()) return;
-  const SbVec3f move = position - this->lastviewer;
+  if (layer.collisions.empty()) return;
+  const SbVec3f move = position - layer.lastviewer;
   const float distance = move.length();
-  if (this->hasposition && distance < 1e-6f) return; // it has only turned
-  const SbBool known = this->hasposition;
-  this->hasposition = TRUE;
-  const SbVec3f previous = this->lastviewer;
-  this->lastviewer = position;
+  if (layer.hasposition && distance < 1e-6f) return; // it has only turned
+  const SbBool known = layer.hasposition;
+  layer.hasposition = TRUE;
+  const SbVec3f previous = layer.lastviewer;
+  layer.lastviewer = position;
   if (!known) return;
 
-  SoX3DNavigationInfo * info = static_cast<SoX3DNavigationInfo *>(this->stacks[NAVIGATIONINFO].getBound());
+  SoX3DNavigationInfo * info = static_cast<SoX3DNavigationInfo *>(layer.stacks[NAVIGATIONINFO].getBound());
   const float size = info && info->avatarSize.getNum() ? info->avatarSize[0] : 0.25f;
   // After a while it is more likely that the viewer was moved to another place.
-  const SbVec3f start = this->view.hasprevious ? previous : position;
+  const SbVec3f start = layer.view.hasprevious ? previous : position;
   const SbVec3f end = position + move * (size / distance);
 
   std::vector<std::pair<SoX3DCollision *, SbBool> > updates;
   std::map<SoX3DCollision *, std::vector<Chain> >::const_iterator it;
-  for (it = this->collisions.begin(); it != this->collisions.end(); ++it) {
+  for (it = layer.collisions.begin(); it != layer.collisions.end(); ++it) {
     SbBool colliding = FALSE;
     for (size_t i = 0; i < it->second.size() && !colliding && it->first->enabled.getValue(); i++) {
       colliding = this->isCollidable(it->second[i]) && this->isColliding(it->first, it->second[i], start, end);
@@ -598,17 +803,17 @@ SoX3DSceneP::updateCollisions(const SbVec3f & position, const SbTime & now)
 // Stores the view the scene is rendered with, and has the sensors updated if it is
 // another one. They can not send events while it is being rendered.
 void
-SoX3DSceneP::setView(SoState * state)
+SoX3DSceneP::setView(SoState * state, Layer & layer)
 {
-  if (this->environmental.empty() && this->collisions.empty()) return;
+  if (layer.environmental.empty() && layer.collisions.empty()) return;
   const SbMatrix toworld = SoModelMatrixElement::get(state);
   const SbMatrix toeye = toworld * SoViewingMatrixElement::get(state);
   const SbMatrix toclip = toeye * SoProjectionMatrixElement::get(state);
-  if (this->hasview && toclip == this->view.scenetoclip) return;
+  if (layer.hasview && toclip == layer.view.scenetoclip) return;
   if (toeye.det4() == 0.0f) return;
-  this->view.scenetoclip = toclip;
-  this->view.cameratoscene = toeye.inverse();
-  this->hasview = TRUE;
+  layer.view.scenetoclip = toclip;
+  layer.view.cameratoscene = toeye.inverse();
+  layer.hasview = TRUE;
   this->sensor.schedule();
 }
 
@@ -659,7 +864,7 @@ SoX3DSceneP::setTarget(SoX3DTransformSensor * transformsensor)
   SoPath * path = new SoPath(PUBLIC(this));
   path->ref();
   for (size_t i = 0; i < chain.size(); i++) path->append(chain[i]);
-  SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+  SoGetBoundingBoxAction action(this->region);
   action.apply(path);
   path->unref();
   SbXfBox3f box = action.getXfBoundingBox();
@@ -675,60 +880,86 @@ SoX3DSceneP::setTarget(SoX3DTransformSensor * transformsensor)
 void
 SoX3DSceneP::updateSensors(void)
 {
-  if (!this->hasview) return;
-  const SbTime now = SbTime::getTimeOfDay();
-  this->view.hasprevious = this->view.hasprevious && now - this->view.time < SbTime(0.25);
-  this->view.previoustime = this->view.time;
-  this->view.time = now;
-  this->view.hascenter = FALSE;
-  SoX3DNavigationInfo * info = static_cast<SoX3DNavigationInfo *>(this->stacks[NAVIGATIONINFO].getBound());
-  SoNode * viewpoint = this->stacks[VIEWPOINT].getBound();
-  // Both kinds of viewpoints have this field.
-  const SoField * center = viewpoint ? viewpoint->getField("centerOfRotation") : NULL;
-  if (info && center && center->isOfType(SoSFVec3f::getClassTypeId()) && info->type.find("LOOKAT") >= 0) {
-    this->view.hascenter = TRUE;
-    this->getMatrix(this->chains[viewpoint]).multVecMatrix(static_cast<const SoSFVec3f *>(center)->getValue(), this->view.center);
-  }
-
-  SbVec3f position;
-  this->view.cameratoscene.multVecMatrix(SbVec3f(0.0f, 0.0f, 0.0f), position);
-
   // The events can change the scene, so everything is computed before them.
-  std::vector<std::pair<SoX3DEnvironmentalSensorNode *, std::vector<SbMatrix> > > updates;
-  EnvironmentalSensors::const_iterator it;
-  for (it = this->environmental.begin(); it != this->environmental.end(); ++it) {
-    std::vector<SbMatrix> matrices;
-    for (size_t i = 0; i < it->second.size(); i++) {
-      const SbMatrix matrix = this->getMatrix(it->second[i]);
-      if (matrix.det4() != 0.0f) matrices.push_back(matrix);
+  struct Update { SoX3DEnvironmentalSensorNode * node; std::shared_ptr<SoX3DView> view; std::vector<SbMatrix> matrices; };
+  std::vector<Update> updates;
+  std::vector<std::pair<const SoNode *, SbVec3f> > positions; // of the viewer, in each layer
+  std::set<const SoNode *> known;
+  const SbTime now = SbTime::getTimeOfDay();
+  SbBool ready = TRUE;
+  std::map<const SoNode *, std::unique_ptr<Layer> >::iterator current;
+  for (current = this->alllayers.begin(); current != this->alllayers.end(); ++current) {
+    Layer & layer = *current->second;
+    if (!this->isDisplayed(layer)) continue;
+    if (!layer.hasview) {
+      if (!layer.environmental.empty() || !layer.collisions.empty()) ready = FALSE;
+      continue;
     }
-    updates.push_back(std::make_pair(it->first, matrices));
-    if (it->first->isOfType(SoX3DTransformSensor::getClassTypeId())) this->setTarget(static_cast<SoX3DTransformSensor *>(it->first));
-    if (this->updated.insert(it->first).second) it->first->ref();
+    layer.view.hasprevious = layer.view.hasprevious && now - layer.view.time < SbTime(0.25);
+    layer.view.previoustime = layer.view.time;
+    layer.view.time = now;
+    layer.view.hascenter = FALSE;
+    SoX3DNavigationInfo * info = static_cast<SoX3DNavigationInfo *>(layer.stacks[NAVIGATIONINFO].getBound());
+    SoNode * viewpoint = layer.stacks[VIEWPOINT].getBound();
+    // Both kinds of viewpoints have this field.
+    const SoField * center = viewpoint ? viewpoint->getField("centerOfRotation") : NULL;
+    if (info && center && center->isOfType(SoSFVec3f::getClassTypeId()) && info->type.find("LOOKAT") >= 0) {
+      layer.view.hascenter = TRUE;
+      this->getMatrix(this->chains[viewpoint]).multVecMatrix(static_cast<const SoSFVec3f *>(center)->getValue(), layer.view.center);
+    }
+    SbVec3f position;
+    layer.view.cameratoscene.multVecMatrix(SbVec3f(0.0f, 0.0f, 0.0f), position);
+    positions.push_back(std::make_pair(current->first, position));
+
+    const std::shared_ptr<SoX3DView> view(new SoX3DView(layer.view));
+    EnvironmentalSensors::const_iterator it;
+    for (it = layer.environmental.begin(); it != layer.environmental.end(); ++it) {
+      if (!known.insert(it->first).second) continue; // it is also in another layer
+      Update update;
+      update.node = it->first;
+      update.view = view;
+      for (size_t i = 0; i < it->second.size(); i++) {
+        const SbMatrix matrix = this->getMatrix(it->second[i]);
+        if (matrix.det4() != 0.0f) update.matrices.push_back(matrix);
+      }
+      updates.push_back(update);
+      if (it->first->isOfType(SoX3DTransformSensor::getClassTypeId())) this->setTarget(static_cast<SoX3DTransformSensor *>(it->first));
+      if (this->updated.insert(it->first).second) it->first->ref();
+    }
   }
-  // Those which have been removed.
+  // Those which have been removed, or are in a layer which is not displayed any more.
   std::vector<SoX3DEnvironmentalSensorNode *> removed;
   std::set<SoX3DEnvironmentalSensorNode *>::const_iterator old;
-  for (old = this->updated.begin(); old != this->updated.end(); ++old) {
-    if (this->environmental.count(*old)) continue;
-    updates.push_back(std::make_pair(*old, std::vector<SbMatrix>()));
+  for (old = this->updated.begin(); old != this->updated.end() && ready; ++old) {
+    if (known.count(*old)) continue;
+    Update update;
+    update.node = *old;
+    update.view.reset(new SoX3DView(this->layers[0]->view));
+    update.view->time = now;
+    updates.push_back(update);
     removed.push_back(*old);
   }
 
-  {
+  if (!updates.empty()) {
     const SoX3DEvents::Scope scope(now);
     for (size_t i = 0; i < updates.size(); i++) {
-      const std::vector<SbMatrix> & matrices = updates[i].second;
-      updates[i].first->update(this->view, matrices.empty() ? NULL : &matrices[0], int(matrices.size()));
+      const std::vector<SbMatrix> & matrices = updates[i].matrices;
+      updates[i].node->update(*updates[i].view, matrices.empty() ? NULL : &matrices[0], int(matrices.size()));
     }
   }
   for (size_t i = 0; i < removed.size(); i++) {
     this->updated.erase(removed[i]);
     removed[i]->unref();
   }
-  this->view.previousposition = position;
-  this->updateCollisions(position, now);
-  this->view.hasprevious = TRUE;
+  for (size_t i = 0; i < positions.size(); i++) {
+    this->sync(); // the events may have changed the scene
+    const std::map<const SoNode *, std::unique_ptr<Layer> >::iterator it = this->alllayers.find(positions[i].first);
+    if (it == this->alllayers.end()) continue;
+    Layer & layer = *it->second;
+    layer.view.previousposition = positions[i].second;
+    this->updateCollisions(layer, positions[i].second, now);
+    if (this->alllayers.count(positions[i].first)) this->alllayers[positions[i].first]->view.hasprevious = TRUE;
+  }
 }
 
 // Finds the shapes a pick sensor can find.
@@ -737,8 +968,10 @@ SoX3DSceneP::findObjects(SoX3DPickSensorNode * picksensor, const std::vector<Cha
 {
   if (!picksensor->enabled.getValue() || !picksensor->pickingGeometry.getValue()) return;
   std::set<const SoNode *> above;
+  std::set<int> found; // the layers it is in
   for (size_t i = 0; i < places.size(); i++) {
     const SoNode * node = PUBLIC(this);
+    found.insert(this->layerset && places[i].size() > 1 && places[i][0] == this->layersetindex ? places[i][1] + 1 : 0);
     for (size_t j = 0; j < places[i].size(); j++) {
       above.insert(node);
       node = (*node->getChildren())[places[i][j]];
@@ -752,6 +985,9 @@ SoX3DSceneP::findObjects(SoX3DPickSensorNode * picksensor, const std::vector<Cha
     const std::vector<Chain> & chains = this->findTarget(target);
     for (size_t j = 0; j < chains.size(); j++) {
       if (!this->isUsed(chains[j])) continue;
+      // Each layer has its own coordinate system.
+      const int ordinal = this->layerset && chains[j].size() > 1 && chains[j][0] == this->layersetindex ? chains[j][1] + 1 : 0;
+      if (!found.count(ordinal) || (this->layers[ordinal]->node && !this->layers[ordinal]->node->isPickable.getValue())) continue;
       const SoNode * node = PUBLIC(this);
       SbBool allowed = TRUE;
       for (size_t k = 0; k < chains[j].size() && allowed; k++) {
@@ -1279,33 +1515,33 @@ SoX3DScene::connectImports(void)
 }
 
 /*!
-  Returns the bound viewpoint, or \c NULL if there is none.
+  Returns the bound viewpoint of the active layer, or \c NULL if there is none.
 */
 SoX3DViewpointNode *
 SoX3DScene::getBoundViewpoint(void)
 {
   PRIVATE(this)->sync();
-  return static_cast<SoX3DViewpointNode *>(PRIVATE(this)->stacks[SoX3DSceneP::VIEWPOINT].getBound());
+  return static_cast<SoX3DViewpointNode *>(PRIVATE(this)->getActiveLayer().stacks[SoX3DSceneP::VIEWPOINT].getBound());
 }
 
 /*!
-  Returns the bound navigation information, or \c NULL if there is none.
+  Returns the bound navigation information of the active layer, or \c NULL if there is none.
 */
 SoX3DNavigationInfo *
 SoX3DScene::getBoundNavigationInfo(void)
 {
   PRIVATE(this)->sync();
-  return static_cast<SoX3DNavigationInfo *>(PRIVATE(this)->stacks[SoX3DSceneP::NAVIGATIONINFO].getBound());
+  return static_cast<SoX3DNavigationInfo *>(PRIVATE(this)->getActiveLayer().stacks[SoX3DSceneP::NAVIGATIONINFO].getBound());
 }
 
 /*!
-  Returns the bound background, or \c NULL if there is none.
+  Returns the bound background of the active layer, or \c NULL if there is none.
 */
 SoX3DBackgroundNode *
 SoX3DScene::getBoundBackground(void)
 {
   PRIVATE(this)->sync();
-  return static_cast<SoX3DBackgroundNode *>(PRIVATE(this)->stacks[SoX3DSceneP::BACKGROUND].getBound());
+  return static_cast<SoX3DBackgroundNode *>(PRIVATE(this)->getActiveLayer().stacks[SoX3DSceneP::BACKGROUND].getBound());
 }
 
 /*!
@@ -1313,36 +1549,381 @@ SoX3DScene::getBoundBackground(void)
   changes. It is not part of the scene, and must have the same coordinate system.
   Changes to it by a viewer are kept, as offsets from the viewpoint, until another
   viewpoint is bound. The near and far distances are not set.
+
+  If there are layers, it is for the active one. See SoX3DLayerSet.
 */
 SoPerspectiveCamera *
 SoX3DScene::getCamera(void)
 {
+  PRIVATE(this)->sync();
   if (!PRIVATE(this)->camera) {
+    const SoX3DSceneP::Layer & active = PRIVATE(this)->getActiveLayer();
     PRIVATE(this)->camera = new SoX3DCamera;
     PRIVATE(this)->camera->ref();
-    PRIVATE(this)->lastviewpoint = NULL;
-    // The camera has the values of the standard viewpoint if none is bound.
-    SoX3DViewpoint * standard = new SoX3DViewpoint;
-    standard->ref();
-    standard->setupCamera(PRIVATE(this)->camera, SbMatrix::identity());
-    standard->unref();
-    PRIVATE(this)->lastposition = PRIVATE(this)->camera->position.getValue();
-    PRIVATE(this)->lastorientation = PRIVATE(this)->camera->orientation.getValue();
-    PRIVATE(this)->lastangle = PRIVATE(this)->camera->heightAngle.getValue();
-    PRIVATE(this)->lastextent = PRIVATE(this)->camera->extent.getValue();
+    SoX3DSceneP::copyView(PRIVATE(this)->camera, active.camera);
+    PRIVATE(this)->activenode = active.node;
   }
   PRIVATE(this)->sync();
   return PRIVATE(this)->camera;
 }
 
 /*!
-  Returns the bound fog, or \c NULL if there is none.
+  Returns the bound fog of the active layer, or \c NULL if there is none.
 */
 SoX3DFog *
 SoX3DScene::getBoundFog(void)
 {
   PRIVATE(this)->sync();
-  return static_cast<SoX3DFog *>(PRIVATE(this)->stacks[SoX3DSceneP::FOG].getBound());
+  return static_cast<SoX3DFog *>(PRIVATE(this)->getActiveLayer().stacks[SoX3DSceneP::FOG].getBound());
+}
+
+// The part of what is drawn on which is for a layer.
+SbViewportRegion
+SoX3DSceneP::getRegion(const Layer & layer, const SbViewportRegion & surface) const
+{
+  SoNode * node = layer.node && !layer.isLayout() ? layer.node->viewport.getValue() : NULL;
+  if (!node || !node->isOfType(SoX3DViewport::getClassTypeId())) return surface;
+  const SoMFFloat & boundary = static_cast<const SoX3DViewport *>(node)->clipBoundary;
+  if (boundary.getNum() < 4) return surface;
+  const SbVec2s origin = surface.getViewportOriginPixels(), pixels = surface.getViewportSizePixels();
+  short low[2], high[2];
+  for (int i = 0; i < 2; i++) {
+    low[i] = short(std::floor(origin[i] + SbClamp(boundary[i * 2], 0.0f, 1.0f) * pixels[i] + 0.5f));
+    high[i] = short(std::floor(origin[i] + SbClamp(boundary[i * 2 + 1], 0.0f, 1.0f) * pixels[i] + 0.5f));
+    if (high[i] <= low[i]) return surface; // nothing is visible
+  }
+  SbViewportRegion region = surface;
+  region.setViewportPixels(low[0], low[1], short(high[0] - low[0]), short(high[1] - low[1]));
+  return region;
+}
+
+SoX3DLayers::Current
+SoX3DSceneP::getCurrent(const int ordinal, const SbViewportRegion & surface) const
+{
+  SoX3DLayers::Current result;
+  result.scene = PUBLIC(this);
+  result.layerset = this->layerset;
+  result.ordinal = ordinal;
+  result.surface = surface;
+  result.hascamera = FALSE;
+  const Layer & layer = *this->layers[ordinal];
+  result.isexternal = &layer == &this->getActiveLayer() && !layer.isLayout();
+  return result;
+}
+
+// Sets up the camera of a layer which does not have that of the application. The near and far
+// planes are around what is in it.
+void
+SoX3DSceneP::setupClipping(const Layer & layer, const SoX3DLayers::Current & current)
+{
+  SoX3DCamera * camera = layer.camera;
+  if (layer.isLayout()) {
+    // The units are pixels.
+    const SbVec2s size = current.surface.getViewportSizePixels();
+    camera->orthographic = TRUE;
+    camera->extent = SbVec4f(size[0] * -0.5f, size[1] * -0.5f, size[0] * 0.5f, size[1] * 0.5f);
+    camera->orientation = SbRotation::identity();
+  }
+  SbBox3f box;
+  {
+    SoX3DLayers::Current other = current;
+    other.hascamera = TRUE;
+    const SoX3DLayers::Scope scope(other);
+    // The camera is for the nodes with a size in pixels.
+    SoGroup * root = new SoGroup;
+    root->ref();
+    root->addChild(layer.camera);
+    root->addChild(PUBLIC(this));
+    SoGetBoundingBoxAction action(this->getRegion(layer, current.surface));
+    action.apply(root);
+    box = action.getBoundingBox();
+    root->unref();
+  }
+  if (layer.isLayout()) {
+    camera->position.setValue(0.0f, 0.0f, box.isEmpty() ? 10.0f : box.getMax()[2] + SbMax(box.getMax()[2] - box.getMin()[2], 1.0f));
+  }
+  float nearest = 0.1f, farthest = 100.0f;
+  if (!box.isEmpty()) {
+    SbMatrix matrix;
+    matrix.setTranslate(-camera->position.getValue());
+    SbMatrix turned;
+    turned.setRotate(camera->orientation.getValue().inverse());
+    matrix.multRight(turned);
+    SbXfBox3f seen(box);
+    seen.transform(matrix);
+    const SbBox3f local = seen.project();
+    const float margin = SbMax(local.getMax()[2] - local.getMin()[2], std::fabs(local.getMin()[2]) * 1e-3f) * 0.01f;
+    const float low = -local.getMax()[2] - margin, high = -local.getMin()[2] + margin;
+    const SoX3DNavigationInfo * info = static_cast<SoX3DNavigationInfo *>(layer.stacks[NAVIGATIONINFO].getBound());
+    if (high > 0.0f) {
+      farthest = high;
+      if (info && info->visibilityLimit.getValue() > 0.0f && !layer.isLayout()) farthest = SbMin(farthest, info->visibilityLimit.getValue());
+      nearest = SbMax(low, farthest * 1e-4f);
+      if (nearest >= farthest) nearest = farthest * 1e-4f;
+    }
+  }
+  camera->nearDistance = nearest;
+  camera->farDistance = farthest;
+}
+
+// Sets the view for a layer in the state.
+void
+SoX3DSceneP::setupView(SoAction * action, const int ordinal, const SbViewportRegion & surface)
+{
+  if (!this->layerset) return;
+  SoState * state = action->getState();
+  SoX3DLayoutElement::Values values = SoX3DLayoutElement::get(state);
+  values.hassurface = TRUE;
+  values.surface = surface;
+  SoX3DLayoutElement::set(state, values);
+  if (SoX3DLayers::get().scene == PUBLIC(this) && SoX3DLayers::get().hascamera) return;
+  if (!state->isElementEnabled(SoViewVolumeElement::getClassStackIndex()) ||
+      !state->isElementEnabled(SoViewportRegionElement::getClassStackIndex())) return;
+
+  const Layer & layer = *this->layers[ordinal];
+  const SoX3DLayers::Current current = this->getCurrent(ordinal, surface);
+  const SbViewportRegion region = this->getRegion(layer, surface);
+  const SbBool same = region == surface;
+  if (!same) SoViewportRegionElement::set(state, region);
+  if (!current.isexternal) {
+    this->setupClipping(layer, current);
+    if (action->isOfType(SoRayPickAction::getClassTypeId())) layer.camera->rayPick(static_cast<SoRayPickAction *>(action));
+    else if (action->isOfType(SoHandleEventAction::getClassTypeId())) layer.camera->handleEvent(static_cast<SoHandleEventAction *>(action));
+    else layer.camera->SoCamera::doAction(action);
+    return;
+  }
+  if (same) return;
+
+  // The camera has set the view for the shape of all of the window. It keeps its angle for the
+  // shorter side, as with SoCamera::ADJUST_CAMERA.
+  SbViewVolume volume = SoViewVolumeElement::get(state);
+  if (!(volume.getDepth() > 0.0f) || !(volume.getWidth() > 0.0f) || !(volume.getHeight() > 0.0f)) return;
+  const float aspect = volume.getWidth() / volume.getHeight(), wanted = region.getViewportAspectRatio();
+  const float height = SbMin(aspect, 1.0f) / SbMin(wanted, 1.0f);
+  volume.scaleHeight(height);
+  volume.scaleWidth(height * wanted / aspect);
+  SoViewVolumeElement::set(state, PUBLIC(this), volume);
+  if (state->isElementEnabled(SoProjectionMatrixElement::getClassStackIndex())) {
+    SbMatrix affine, projection;
+    volume.getMatrices(affine, projection);
+    SoProjectionMatrixElement::set(state, PUBLIC(this), projection);
+  }
+  if (state->isElementEnabled(SoCullElement::getClassStackIndex())) SoCullElement::setViewVolume(state, volume);
+  if (action->isOfType(SoRayPickAction::getClassTypeId())) static_cast<SoRayPickAction *>(action)->computeWorldSpaceRay();
+}
+
+// Traverses what is in a layer. The scope for it must be there.
+void
+SoX3DSceneP::traverse(SoAction * action, const int ordinal)
+{
+  if (this->others.count(ordinal)) return;
+  SoChildList * children = PUBLIC(this)->getChildren();
+  if (ordinal > 0) {
+    children->traverse(action, this->layersetindex);
+    return;
+  }
+  for (int i = 0; i < children->getLength() && !action->hasTerminated(); i++) {
+    if (i != this->layersetindex) children->traverse(action, i);
+  }
+}
+
+// Draws a layer with the view in the state.
+void
+SoX3DSceneP::render(SoGLRenderAction * action, const int ordinal, const std::function<void (void)> & traversal)
+{
+  Layer & layer = *this->layers[ordinal];
+  SoState * state = action->getState();
+  if (!SoX3DCubeMaps::isRendering()) this->setView(state, layer);
+  {
+    state->push();
+    const SbBool first = !action->isRenderingDelayedPaths() && !action->isRenderingTranspPaths();
+    if (layer.node && first) {
+      // This is only for the part of the window. The background uses the matrix itself.
+      const SbMatrix matrix = SoModelMatrixElement::get(state);
+      layer.node->applyLayout(state);
+      SoModelMatrixElement::set(state, layer.node, matrix);
+    }
+    const SoX3DLayoutElement::Scissor scissor(state);
+    this->renderBackground(action, layer);
+    state->pop();
+  }
+  state->push();
+  this->applyFog(state, layer);
+  this->addScoped(action, layer, &SoNode::GLRender);
+  traversal();
+  state->pop();
+}
+
+// Draws a layer with an action of its own. So its transparent objects are drawn before what is
+// in the layers over it.
+void
+SoX3DSceneP::renderNested(SoGLRenderAction * action, const int ordinal, const SbViewportRegion & surface, const SoPath * rest)
+{
+  const Layer & layer = *this->layers[ordinal];
+  SoX3DLayers::Current current = this->getCurrent(ordinal, surface);
+  SoGLRenderAction nested(current.isexternal ? action->getViewportRegion() : this->getRegion(layer, surface));
+  nested.setCacheContext(action->getCacheContext());
+  nested.setTransparencyType(action->getTransparencyType());
+  nested.setTransparentDelayedObjectRenderType(action->getTransparentDelayedObjectRenderType());
+  nested.setSortedLayersNumPasses(action->getSortedLayersNumPasses());
+  nested.setSmoothing(action->isSmoothing());
+  nested.setRenderingIsRemote(action->getRenderingIsRemote());
+  nested.setDelayedObjDepthWrite(action->getDelayedObjDepthWrite());
+
+  SoPath * path;
+  SoSeparator * root = NULL;
+  if (current.isexternal) path = action->getCurPath()->copy(); // has the camera and all else of the application
+  else {
+    this->setupClipping(layer, current);
+    current.hascamera = TRUE;
+    root = new SoSeparator;
+    root->ref();
+    root->renderCaching = SoSeparator::OFF;
+    root->addChild(layer.camera);
+    const SoX3DNavigationInfo * info = static_cast<SoX3DNavigationInfo *>(layer.stacks[NAVIGATIONINFO].getBound());
+    if (!info || info->headlight.getValue()) {
+      SoDirectionalLight * light = new SoDirectionalLight;
+      SbVec3f direction;
+      layer.camera->orientation.getValue().multVec(SbVec3f(0.0f, 0.0f, -1.0f), direction);
+      light->direction = direction;
+      root->addChild(light);
+    }
+    root->addChild(PUBLIC(this));
+    path = new SoPath(root);
+    path->append(root->getNumChildren() - 1);
+  }
+  path->ref();
+  if (rest) {
+    const SoFullPath * full = static_cast<const SoFullPath *>(rest);
+    for (int i = 1; i < full->getLength(); i++) path->append(full->getIndex(i));
+  }
+  {
+    const SoX3DLayers::Scope scope(current);
+    nested.apply(path);
+  }
+  path->unref();
+  if (root) root->unref();
+}
+
+// Draws the layers, or only the one which the path of the action goes to.
+void
+SoX3DSceneP::renderLayers(SoGLRenderAction * action)
+{
+  SoState * state = action->getState();
+  const SoX3DLayers::Current & known = SoX3DLayers::get();
+  if (known.scene == PUBLIC(this)) {
+    // renderNested() or SoX3DCubeMaps has started this.
+    const int ordinal = known.ordinal < int(this->layers.size()) ? known.ordinal : 0;
+    state->push();
+    this->setupView(action, ordinal, known.surface);
+    this->render(action, ordinal, [&]() { this->traverse(action, ordinal); });
+    state->pop();
+    return;
+  }
+  const SbViewportRegion surface = SoViewportRegionElement::get(state);
+  this->region = surface;
+  const int active = this->getActive();
+  const auto renderdirect = [&](const int ordinal) {
+    state->push();
+    this->setupView(action, ordinal, surface);
+    const SoX3DLayers::Scope scope(this->getCurrent(ordinal, surface));
+    this->render(action, ordinal, [&]() { this->traverse(action, ordinal); });
+    state->pop();
+  };
+
+  std::vector<int> order = this->getOrder();
+  SoPath * rest = NULL;
+  if (action->getCurPathCode() == SoAction::IN_PATH) {
+    const SoPath * applied = NULL;
+    if (action->getWhatAppliedTo() == SoAction::PATH) applied = action->getPathAppliedTo();
+    else if (action->getWhatAppliedTo() == SoAction::PATH_LIST) applied = (*action->getPathListAppliedTo())[0];
+    const SoFullPath * full = static_cast<const SoFullPath *>(applied);
+    int first = 0;
+    while (full && first < full->getLength() && full->getNode(first) != PUBLIC(this)) first++;
+    int ordinal = 0;
+    if (full && first + 1 < full->getLength()) {
+      if (full->getNode(first + 1) == this->layerset && first + 2 < full->getLength()) ordinal = full->getIndex(first + 2) + 1;
+      rest = full->copy(first);
+      rest->ref();
+    }
+    order.assign(1, ordinal < int(this->layers.size()) ? ordinal : 0);
+  }
+  if (order.size() == 1 && order[0] == active && !this->layers[active]->isLayout()) {
+    renderdirect(active);
+    if (rest) rest->unref();
+    return;
+  }
+
+  // The nested actions change what a cache would have to know.
+  if (state->isCacheOpen()) SoCacheElement::invalidate(state);
+  SoGLCacheContextElement::shouldAutoCache(state, SoGLCacheContextElement::DONT_AUTO_CACHE);
+  const cc_glglue * glue = cc_glglue_instance(SoGLCacheContextElement::get(state));
+  for (size_t i = 0; i < order.size(); i++) {
+    if (this->others.count(order[i])) continue;
+    const SoX3DNestedRender saved(glue);
+    SoX3DNestedRender::reset(glue);
+    if (i > 0) {
+      const SbVec2s origin = surface.getViewportOriginPixels(), size = surface.getViewportSizePixels();
+      glScissor(origin[0], origin[1], size[0], size[1]);
+      glEnable(GL_SCISSOR_TEST);
+      glClear(GL_DEPTH_BUFFER_BIT);
+      glDisable(GL_SCISSOR_TEST);
+    }
+    this->renderNested(action, order[i], surface, rest);
+  }
+  if (rest) rest->unref();
+}
+
+// Whether the application has set the ray, instead of a place in the window. The ray must be
+// computed again after this.
+SbBool
+SoX3DSceneP::isRaySet(SoRayPickAction * action)
+{
+  SbVec3f position, direction, otherposition, otherdirection;
+  if (!SoX3DLayoutElement::getWorldRay(action, position, direction)) return FALSE;
+  // One which is set does not change with the view.
+  SoState * state = action->getState();
+  state->push();
+  SbViewVolume volume;
+  volume.ortho(1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f);
+  volume.translateCamera(position + SbVec3f(10.0f, 20.0f, 30.0f));
+  SoViewVolumeElement::set(state, NULL, volume);
+  action->computeWorldSpaceRay();
+  const SbBool known = SoX3DLayoutElement::getWorldRay(action, otherposition, otherdirection);
+  state->pop();
+  return known && position == otherposition && direction == otherdirection;
+}
+
+// The number of the layer something is in. The scene is at the index \a first of the path.
+int
+SoX3DScene::getPickedLayer(const SoPath * path, const int first) const
+{
+  const SoFullPath * full = static_cast<const SoFullPath *>(path);
+  if (!PRIVATE(this)->layerset || first + 2 >= full->getLength() || full->getNode(first + 1) != PRIVATE(this)->layerset) return 0;
+  return full->getIndex(first + 2) + 1;
+}
+
+// Whether a node, with a path from the scene, is in the layer the viewer moves in.
+SbBool
+SoX3DScene::isActiveLayer(const SoPath * path) const
+{
+  return this->getPickedLayer(path, 0) == PRIVATE(this)->getActive();
+}
+
+// The ray for the place of an event, as it is seen in a layer.
+SbLine
+SoX3DScene::getEventRay(SoHandleEventAction * action, const int layer)
+{
+  SoState * state = action->getState();
+  const SbViewportRegion surface = SoViewportRegionElement::get(state);
+  SbLine ray;
+  state->push();
+  const int ordinal = layer < int(PRIVATE(this)->layers.size()) ? layer : 0;
+  PRIVATE(this)->setupView(action, ordinal, surface);
+  const SbViewportRegion region = PRIVATE(this)->layerset ? SoViewportRegionElement::get(state) : action->getViewportRegion();
+  SoViewVolumeElement::get(state).projectPointToLine(action->getEvent()->getNormalizedPosition(region), ray);
+  state->pop();
+  return ray;
 }
 
 // Doc in parent
@@ -1351,9 +1932,57 @@ SoX3DScene::callback(SoCallbackAction * action)
 {
   PRIVATE(this)->sync();
   SoState * state = action->getState();
+  if (!PRIVATE(this)->layerset) {
+    state->push();
+    PRIVATE(this)->addScoped(action, *PRIVATE(this)->layers[0], &SoNode::callback);
+    inherited::callback(action);
+    state->pop();
+    return;
+  }
+  const SbViewportRegion surface = SoViewportRegionElement::get(state);
+  const std::vector<int> displayed = PRIVATE(this)->getDisplayed();
+  for (size_t i = 0; i < displayed.size() && !action->hasTerminated(); i++) {
+    state->push();
+    PRIVATE(this)->setupView(action, displayed[i], surface);
+    const SoX3DLayers::Scope scope(PRIVATE(this)->getCurrent(displayed[i], surface));
+    PRIVATE(this)->addScoped(action, *PRIVATE(this)->layers[displayed[i]], &SoNode::callback);
+    PRIVATE(this)->traverse(action, displayed[i]);
+    state->pop();
+  }
+}
+
+// Doc in parent
+void
+SoX3DScene::getBoundingBox(SoGetBoundingBoxAction * action)
+{
+  PRIVATE(this)->sync();
+  if (!PRIVATE(this)->layerset || action->getCurPathCode() == SoAction::IN_PATH) {
+    inherited::getBoundingBox(action);
+    return;
+  }
+  // The coordinate systems of the others have nothing to do with this one.
+  SoX3DLayers::Current current = SoX3DLayers::get();
+  if (current.scene != this) current = PRIVATE(this)->getCurrent(PRIVATE(this)->getActive(), SoViewportRegionElement::get(action->getState()));
+  const SoX3DLayers::Scope scope(current);
+  if (PRIVATE(this)->others.count(current.ordinal)) return;
+  SoState * state = action->getState();
   state->push();
-  PRIVATE(this)->addScoped(action, &SoNode::callback);
-  inherited::callback(action);
+  SoX3DLayoutElement::Values values = SoX3DLayoutElement::get(state);
+  values.hassurface = TRUE;
+  values.surface = current.surface;
+  SoX3DLayoutElement::set(state, values);
+  SoChildList * children = this->getChildren();
+  SbVec3f center(0.0f, 0.0f, 0.0f);
+  int num = 0;
+  for (int i = 0; i < children->getLength(); i++) {
+    if ((i == PRIVATE(this)->layersetindex) != (current.ordinal > 0)) continue;
+    children->traverse(action, i);
+    if (!action->isCenterSet()) continue;
+    center += action->getCenter();
+    num++;
+    action->resetCenter();
+  }
+  if (num) action->setCenter(center / float(num), FALSE);
   state->pop();
 }
 
@@ -1363,16 +1992,13 @@ SoX3DScene::GLRenderBelowPath(SoGLRenderAction * action)
 {
   PRIVATE(this)->sync();
   const SbBool delayed = action->isRenderingDelayedPaths() || action->isRenderingTranspPaths();
-  SoX3DCubeMaps::Scope maps;
-  if (!SoX3DCubeMaps::isRendering()) PRIVATE(this)->setView(action->getState());
-  PRIVATE(this)->renderBackground(action);
-  SoState * state = action->getState();
-  state->push();
-  PRIVATE(this)->applyFog(state);
-  PRIVATE(this)->addScoped(action, &SoNode::GLRender);
-  inherited::GLRenderBelowPath(action);
-  state->pop();
-  if (!delayed) maps.finish(action, this);
+  SoX3DCubeMaps::Scope maps(this);
+  if (PRIVATE(this)->layerset) PRIVATE(this)->renderLayers(action);
+  else {
+    if (!SoX3DCubeMaps::isRendering()) PRIVATE(this)->region = SoViewportRegionElement::get(action->getState());
+    PRIVATE(this)->render(action, 0, [&]() { this->inherited::GLRenderBelowPath(action); });
+  }
+  if (!delayed) maps.finish(action);
 }
 
 // Doc in parent
@@ -1381,16 +2007,10 @@ SoX3DScene::GLRenderInPath(SoGLRenderAction * action)
 {
   PRIVATE(this)->sync();
   const SbBool delayed = action->isRenderingDelayedPaths() || action->isRenderingTranspPaths();
-  SoX3DCubeMaps::Scope maps;
-  if (!SoX3DCubeMaps::isRendering()) PRIVATE(this)->setView(action->getState());
-  PRIVATE(this)->renderBackground(action);
-  SoState * state = action->getState();
-  state->push();
-  PRIVATE(this)->applyFog(state);
-  PRIVATE(this)->addScoped(action, &SoNode::GLRender);
-  inherited::GLRenderInPath(action);
-  state->pop();
-  if (!delayed) maps.finish(action, this);
+  SoX3DCubeMaps::Scope maps(this);
+  if (PRIVATE(this)->layerset) PRIVATE(this)->renderLayers(action);
+  else PRIVATE(this)->render(action, 0, [&]() { this->inherited::GLRenderInPath(action); });
+  if (!delayed) maps.finish(action);
 }
 
 // Doc in parent
@@ -1400,7 +2020,21 @@ SoX3DScene::handleEvent(SoHandleEventAction * action)
   PRIVATE(this)->sync();
   // The sensors have all events while the button is pressed.
   if (!PRIVATE(this)->pointer.isPressed()) {
-    inherited::handleEvent(action);
+    if (!PRIVATE(this)->layerset) inherited::handleEvent(action);
+    else {
+      SoState * state = action->getState();
+      const SbViewportRegion surface = SoViewportRegionElement::get(state);
+      const std::vector<int> displayed = PRIVATE(this)->getDisplayed();
+      for (size_t i = displayed.size(); i > 0 && !action->isHandled(); i--) {
+        const int ordinal = displayed[i - 1];
+        if (ordinal >= int(PRIVATE(this)->layers.size())) continue; // an event has removed it
+        state->push();
+        PRIVATE(this)->setupView(action, ordinal, surface);
+        const SoX3DLayers::Scope scope(PRIVATE(this)->getCurrent(ordinal, surface));
+        PRIVATE(this)->traverse(action, ordinal);
+        state->pop();
+      }
+    }
     if (action->isHandled()) return;
     if (PRIVATE(this)->handleKey(action)) {
       action->setHandled();
@@ -1417,10 +2051,41 @@ SoX3DScene::rayPick(SoRayPickAction * action)
 {
   PRIVATE(this)->sync();
   SoState * state = action->getState();
-  state->push();
-  PRIVATE(this)->addScoped(action, &SoNode::rayPick);
-  inherited::rayPick(action);
-  state->pop();
+  if (!PRIVATE(this)->layerset) {
+    state->push();
+    PRIVATE(this)->addScoped(action, *PRIVATE(this)->layers[0], &SoNode::rayPick);
+    inherited::rayPick(action);
+    state->pop();
+    return;
+  }
+  const SbViewportRegion surface = SoViewportRegionElement::get(state);
+  const auto restore = [&]() {
+    const SbViewVolume & volume = SoViewVolumeElement::get(state);
+    if (volume.getDepth() > 0.0f && volume.getWidth() > 0.0f && volume.getHeight() > 0.0f) action->computeWorldSpaceRay();
+  };
+  const SbBool isset = SoX3DSceneP::isRaySet(action);
+  restore();
+  std::vector<int> displayed = PRIVATE(this)->getDisplayed();
+  if (isset) displayed.assign(1, PRIVATE(this)->getActive());
+  for (size_t i = displayed.size(); i > 0; i--) {
+    const int ordinal = displayed[i - 1];
+    const SoX3DSceneP::Layer & layer = *PRIVATE(this)->layers[ordinal];
+    if (layer.node && !layer.node->isPickable.getValue()) continue;
+    if (isset && layer.isLayout()) continue;
+    const int num = action->getPickedPointList().getLength();
+    const SoPickedPoint * nearest = num ? action->getPickedPoint() : NULL;
+    state->push();
+    if (!isset) PRIVATE(this)->setupView(action, ordinal, surface);
+    {
+      const SoX3DLayers::Scope scope(PRIVATE(this)->getCurrent(ordinal, surface));
+      PRIVATE(this)->addScoped(action, layer, &SoNode::rayPick);
+      PRIVATE(this)->traverse(action, ordinal);
+    }
+    state->pop();
+    restore();
+    // What is below this layer is behind it.
+    if (action->getPickedPointList().getLength() != num || (num && action->getPickedPoint() != nearest)) break;
+  }
 }
 
 // Doc in parent

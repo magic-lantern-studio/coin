@@ -3546,7 +3546,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 166, "number of node types: " + std::to_string(tested));
+  check(tested == 174, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3744,7 +3744,7 @@ void testReadErrors()
   expectError(c + "Script { inputOutput SFFoo x 1 }", "not a type");
   expectError(c + "Unknown { { }", "no \"}\"");
 
-  expectWarning(c + "Group { } LayerSet { activeLayer 2 } LayerSet { }", "LayerSet (component Layering, level 1) is not supported yet", 1);
+  expectWarning(c + "Group { } NurbsSet { tessellationScale 2 } NurbsSet { }", "NurbsSet (component NURBS, level 2) is not supported yet", 1);
   expectWarning(c + "Group { } Foo { a [ { \"}\" } ] b 1 }", "There is no node type \"Foo\"");
   expectWarning(c + "Group { children [ Box { } ] }", "Box can not be in the field \"children\" of Group");
   expectWarning(c + "Box { } Group { }", "Box can not be a root node");
@@ -3778,7 +3778,7 @@ void testReadErrors()
   expectWarning(c + "PROTO P [ inputOnly SFBool a ] { Group { } } DEF X P { } DEF T TimeSensor { } ROUTE X.a TO T.loop", "can not send events", 2);
   expectWarning(c + "EXTERNPROTO P [ inputOutput SFFloat a ] \"p.x3dv\" P { a 1 } P { } Group { }", "prototype P could not be found");
   expectWarning(c + "Group { children [ EXTERNPROTO P [ ] [ \"p.x3dv\" ] P { } Group { } ] }", "prototype P could not be found");
-  expectWarning(c + "PROTO P [ ] { LayerSet { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "LayerSet (component", 2);
+  expectWarning(c + "PROTO P [ ] { NurbsSet { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "NurbsSet (component", 2);
   {
     // What is wrong in a prototype is only reported once.
     Messages once;
@@ -3792,8 +3792,8 @@ void testReadErrors()
   expectWarning(c + "Inline { url \"none.x3d\" }", "Could not read the file \"none.x3d\"");
   expectWarning(c + "PROTO P [ ] { Group { } IMPORT I.a } P { }", "IMPORT in a prototype is not supported yet");
   // Fields in nodes which are not supported are still read.
-  expectWarning(c + "LayerSet { order [ 0 1 ] layers Layer { isPickable FALSE children DEF G Group { } } } Group { children USE G }",
-                "LayerSet (component Layering, level 1)");
+  expectWarning(c + "HAnimHumanoid { version \"2.0\" skeleton HAnimJoint { center 0 1 0 children DEF G Group { } } } Group { children USE G }",
+                "HAnimHumanoid (component H-Anim, level 1)");
   expectWarning(c + "Script { inputOnly SFTime a inputOutput SFVec3f a 1 2 3 initializeOnly SFBool url TRUE }", "already has a field \"a\"");
   expectWarning("#X3D V4.0 utf8\nPROFILE Core Group { }", "only 3.0 to 3.3");
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
@@ -5699,7 +5699,7 @@ void testScript()
       size.setValue(4, 5, 6);
       check(context.getField(box, "size").setValue(size), "size");
       box->unref();
-      check(context.createNode("Foo") == NULL && context.createNode("LayerSet") == NULL, "types which can not be made");
+      check(context.createNode("Foo") == NULL && context.createNode("SignalPdu") == NULL, "types which can not be made");
       const SoX3DRoute route = context.addRoute(node, "translation", node, "scale");
       check(route.isValid() && context.getNumRoutes() == 2, "addRoute");
       SbString problem;
@@ -9309,6 +9309,727 @@ void testPickTargets()
   }
 }
 
+// ---- begin layers
+// A layer with a flat square, which is as large as needed.
+std::string square(const std::string & color, float size = 100.0f, const std::string & more = "", const std::string & name = "")
+{
+  return (name.empty() ? "" : "DEF " + name + " ") + "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor " + color + " " + more +
+    " } } geometry Rectangle2D { solid FALSE size " + std::to_string(size) + " " + std::to_string(size) + " } } ";
+}
+
+std::string at(const std::string & place, const std::string & nodes)
+{
+  return "Transform { translation " + place + " children [ " + nodes + "] } ";
+}
+
+void expectPixel(CameraView & view, int x, int y, const SbVec3f & wanted, const std::string & what, float tolerance = 0.02f)
+{
+  const SbVec3f found = view.look(x, y);
+  check((found - wanted).length() < tolerance, what + ": " + eventText(found) + " instead of " + eventText(wanted));
+}
+
+const SbVec3f RED(1, 0, 0), GREEN(0, 1, 0), BLUE(0, 0, 1), BLACK(0, 0, 0), WHITE(1, 1, 1), YELLOW(1, 1, 0);
+
+void testLayers()
+{
+  // The default view is at 0 0 10, and the depth does not matter between layers.
+  const std::string three = square("0 0 1", 8) + "DEF L LayerSet { order [ 0 1 2 ] layers [ "
+    "DEF A Layer { children [ " + at("0 0 -5", square("1 0 0", 6)) + " ] } "
+    "DEF B Layer { children [ DEF T " + at("0 0 -10", square("0 1 0", 4)) + " ] } ] }";
+  {
+    CameraView view(three);
+    SoX3DLayerSet * set = view.get<SoX3DLayerSet>("L");
+    expectPixel(view, 50, 50, GREEN, "last layer is on top");
+    expectPixel(view, 64, 50, RED, "second layer");
+    expectPixel(view, 80, 50, BLUE, "first layer");
+    expectPixel(view, 98, 50, BLACK, "outside of all");
+    const int32_t orders[][3] = { { 2, 1, 0 }, { 1, 2, 7 }, { 0, -1, 1 } };
+    set->order.setValues(0, 3, orders[0]);
+    expectPixel(view, 50, 50, BLUE, "other order");
+    set->order.setValues(0, 3, orders[1]);
+    expectPixel(view, 50, 50, GREEN, "number without a layer");
+    expectPixel(view, 80, 50, BLACK, "without layer 0");
+    set->order.setValues(0, 3, orders[2]);
+    expectPixel(view, 50, 50, RED, "negative number");
+    set->order.setNum(0);
+    expectPixel(view, 50, 50, BLACK, "no layers in the order");
+    const int32_t repeated[] = { 1, 2, 1 };
+    set->order.setValues(0, 3, repeated);
+    expectPixel(view, 50, 50, RED, "repeated layer");
+    // Whichever is the active one, they look the same with the same view.
+    set->order.setValues(0, 3, orders[1]);
+    for (int i = -1; i < 4; i++) {
+      set->activeLayer = i;
+      expectPixel(view, 50, 50, GREEN, "active layer " + std::to_string(i));
+      expectPixel(view, 64, 50, RED, "active layer below " + std::to_string(i));
+    }
+    set->layers.set1Value(1, new SoX3DLayer);
+    expectPixel(view, 50, 50, RED, "replaced layer");
+  }
+  {
+    CameraView view(square("0 0 1", 8) + "LayerSet { layers Layer { children " + square("1 0 0", 6) + " } }");
+    expectPixel(view, 50, 50, BLUE, "standard order");
+  }
+
+  // Each layer has its own viewpoints, and the camera is for the active one.
+  {
+    CameraView view("DEF V0 Viewpoint { position 0 0 20 } LayerSet { activeLayer 1 order [ 0 1 2 ] layers [ "
+                    "Layer { children [ DEF V1 Viewpoint { position 0 0 30 } DEF V1B Viewpoint { position 50 0 30 } " + square("1 0 0", 2) + " ] } "
+                    "DEF B Layer { children [ DEF V2 Viewpoint { position 0 0 5 } DEF V2B Viewpoint { position 0 50 5 } " + square("0 1 0", 1) + " ] } ] } DEF N NavigationInfo { }");
+    SoX3DScene * scene = view.user.scene;
+    check(scene->getBoundViewpoint() == view.get<SoX3DViewpoint>("V1") && scene->getBoundNavigationInfo() == NULL, "bound in the active layer");
+    for (const char * name : { "V0", "V1", "V2" }) check(view.get<SoX3DViewpoint>(name)->isBound.getValue(), std::string("bound: ") + name);
+    check(view.get<SoX3DNavigationInfo>("N")->isBound.getValue(), "NavigationInfo of layer 0");
+    const SoCamera * camera = scene->getCamera();
+    check(camera->position.getValue() == SbVec3f(0, 0, 30), "camera of the active layer");
+    expectPixel(view, 50, 50, GREEN, "viewpoint of layer 2");
+    expectPixel(view, 57, 50, GREEN, "size in layer 2");
+    view.get<SoX3DViewpoint>("V2B")->set_bind = TRUE;
+    check(view.get<SoX3DViewpoint>("V1")->isBound.getValue() && !view.get<SoX3DViewpoint>("V2")->isBound.getValue(), "own stack");
+    check(scene->getCamera()->position.getValue() == SbVec3f(0, 0, 30), "is not changed by other layers");
+    expectPixel(view, 50, 50, RED, "other viewpoint in layer 2");
+    // The viewer has moved.
+    scene->getCamera()->position.setValue(1, 0, 31);
+    (void) view.look();
+    SoX3DLayerSet * set = static_cast<SoX3DLayerSet *>(scene->getChild(1));
+    set->activeLayer = 2;
+    check(scene->getCamera()->position.getValue() == SbVec3f(0, 50, 5) && scene->getBoundViewpoint() == view.get<SoX3DViewpoint>("V2B"), "layer 2 is active");
+    set->activeLayer = 0;
+    check(scene->getCamera()->position.getValue() == SbVec3f(0, 0, 20) && scene->getBoundNavigationInfo() == view.get<SoX3DNavigationInfo>("N"), "layer 0 is active");
+    set->activeLayer = 1;
+    check((scene->getCamera()->position.getValue() - SbVec3f(1, 0, 31)).length() < 1e-4f, "where the viewer was");
+  }
+  // Backgrounds, fog and headlights.
+  {
+    const std::string lit = "Shape { appearance Appearance { material Material { ambientIntensity 0 } } geometry Rectangle2D { size 4 4 } } ";
+    CameraView view("LayerSet { activeLayer 0 order [ 0 1 2 ] layers [ "
+                    "Layer { children [ DEF BG Background { skyColor 0 0 1 } Background { skyColor 1 1 1 } " + at("4 0 0", lit) + "] } "
+                    "Layer { children [ DEF NI NavigationInfo { headlight FALSE } " + at("-4 0 0", lit) + "Fog { color 1 1 0 visibilityRange 0 } ] } ] } Background { skyColor 1 0 0 }");
+    expectPixel(view, 50, 95, BLUE, "background covers what is below");
+    expectPixel(view, 85, 50, SbVec3f(0.8f, 0.8f, 0.8f), "headlight");
+    expectPixel(view, 15, 50, BLACK, "without a headlight");
+    view.get<SoX3DNavigationInfo>("NI")->headlight = TRUE;
+    expectPixel(view, 15, 50, SbVec3f(0.8f, 0.8f, 0.8f), "headlight is switched on");
+    check(view.user.scene->getBoundBackground() != view.get<SoX3DBackground>("BG"), "background of the active layer");
+  }
+  // Lights and clip planes are for one layer.
+  {
+    const std::string lit = "Shape { appearance Appearance { material Material { ambientIntensity 0 diffuseColor 1 1 1 } } geometry Rectangle2D { size 4 4 } } ";
+    CameraView view("LayerSet { activeLayer 3 order [ 1 2 ] layers [ "
+                    "Layer { children [ NavigationInfo { headlight FALSE } DirectionalLight { global TRUE color 1 0 0 } " + at("-4 0 0", lit) + "] } "
+                    "Layer { children [ NavigationInfo { headlight FALSE } DirectionalLight { color 0 1 0 } ClipPlane { plane 0 1 0 0 } " + at("4 0 0", lit) + "] } Layer { } ] }");
+    expectPixel(view, 15, 45, RED, "light of layer 1");
+    expectPixel(view, 85, 55, GREEN, "light of layer 2");
+    expectPixel(view, 85, 45, BLACK, "clip plane of layer 2");
+  }
+  // Transparent objects are drawn with their layer.
+  for (int type = 0; type < 2; type++) {
+    for (int active = 0; active < 3; active++) {
+      CameraView view("LayerSet { activeLayer " + std::to_string(active) + " order [ 1 2 ] layers [ "
+                      "Layer { children [ " + at("0 0 -1", square("0 0 1", 9)) + square("1 0 0", 8, "transparency 0.5") + " ] } "
+                      "Layer { children [ " + square("0 1 0", 4) + " ] } ] }");
+      view.renderer.getGLRenderAction()->setTransparencyType(type ? SoGLRenderAction::SORTED_OBJECT_BLEND : SoGLRenderAction::BLEND);
+      const std::string what = std::to_string(type) + " " + std::to_string(active);
+      expectPixel(view, 50, 50, GREEN, "opaque over transparent " + what);
+      expectPixel(view, 75, 50, SbVec3f(0.5f, 0, 0.5f), "transparent in its layer " + what);
+    }
+  }
+  // Large distances in one layer do not matter for another one.
+  {
+    CameraView view("LayerSet { activeLayer 0 order [ 0 1 ] layers Layer { children [ Viewpoint { position 0 0 100000 fieldOfView 0.01 } " +
+                    square("1 0 0", 500) + " ] } }" + square("0 1 0", 9));
+    expectPixel(view, 50, 50, RED, "far away");
+    expectPixel(view, 85, 50, GREEN, "near");
+  }
+  // A generated cube map shows its own layer.
+  for (int active = 0; active < 2; active++) {
+    CameraView view("LayerSet { activeLayer " + std::to_string(active) + " order [ 0 1 ] layers Layer { viewport Viewport { clipBoundary [ 0.2 0.8 0.2 0.8 ] } children [ "
+                    "Shape { appearance Appearance { material Material { emissiveColor 1 1 1 diffuseColor 0 0 0 } texture DEF CUBE GeneratedCubeMapTexture { size 32 update \"ALWAYS\" } } "
+                    "geometry IndexedFaceSet { coord Coordinate { point [ -2 -2 0, 2 -2 0, 2 2 0, -2 2 0 ] } coordIndex [ 0 1 2 3 -1 ] texCoord TextureCoordinateGenerator { mode \"CAMERASPACEREFLECTIONVECTOR\" } } } " +
+                    at("0 0 20", square("0 1 0", 200)) + " ] } } " + square("1 0 0", 4));
+    (void) view.look();
+    if (!view.get<SoX3DGeneratedCubeMapTexture>("CUBE")->hasImages()) throw Skip();
+    expectPixel(view, 50, 50, GREEN, "cube map of a layer " + std::to_string(active), 0.05f);
+  }
+
+  // The bounding box is that of the active layer.
+  {
+    CameraView view(three);
+    SoX3DLayerSet * set = view.get<SoX3DLayerSet>("L");
+    const auto size = [&]() {
+      SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+      action.apply(view.user.scene);
+      return action.getBoundingBox().isEmpty() ? 0.0f : action.getBoundingBox().getMax()[0] * 2;
+    };
+    for (int i = 0; i < 3; i++) {
+      set->activeLayer = i;
+      check(std::fabs(size() - (8 - i * 2)) < 1e-4f, "bounding box of layer " + std::to_string(i));
+    }
+    SoSearchAction search;
+    search.setNode(view.get<SoX3DTransform>("T"));
+    search.apply(view.user.root);
+    check(search.getPath() != NULL, "search in a layer");
+    set->activeLayer = 0;
+    SoGetBoundingBoxAction box(SbViewportRegion(100, 100));
+    box.apply(search.getPath());
+    check(std::fabs(box.getBoundingBox().getMax()[0] - 2) < 1e-4f && std::fabs(box.getBoundingBox().getMax()[2] + 10) < 1e-4f, "bounding box of a path");
+    SoGetMatrixAction matrix(SbViewportRegion(100, 100));
+    matrix.apply(search.getPath());
+    check(matrix.getMatrix()[3][2] == -10, "matrix of a path");
+    SoGetPrimitiveCountAction count;
+    count.apply(view.user.scene);
+    check(count.getTriangleCount() == 6, "triangles of all layers");
+    set->order.setNum(1);
+    count.apply(view.user.scene);
+    check(count.getTriangleCount() == 2, "triangles of the layers which are drawn");
+    // Drawing a path only draws the layer it is in.
+    set->order.set1Value(1, 1);
+    SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+    SoPath * path = search.getPath();
+    if (!renderer.render(path)) throw Skip();
+    check((pixel(renderer, 50, 50) - GREEN).length() < 0.02f && (pixel(renderer, 80, 50) - BLACK).length() < 0.02f, "path is drawn");
+  }
+  // Reading, writing and copying.
+  {
+    CameraView view(three);
+    const std::string text = writeX3D(view.user.scene, SoX3DWriteAction::CLASSIC);
+    checkWritten(view.user.scene, "layers");
+    check(text.find("order [ 0, 1, 2 ]") != std::string::npos || text.find("order [ 0 1 2 ]") != std::string::npos, "written: " + text);
+    CameraView again(text.substr(text.find("\n", text.find("PROFILE")) + 1));
+    expectPixel(again, 64, 50, RED, "written and read");
+    SoX3DScene * copy = static_cast<SoX3DScene *>(view.user.scene->copy());
+    copy->ref();
+    SoX3DLayerSet * set = static_cast<SoX3DLayerSet *>(copy->getChild(1));
+    check(set->layers.getNum() == 2 && set->getChildren()->getLength() == 2 && set->layers[0] != view.get<SoX3DLayer>("A"), "copy");
+    view.user.root->replaceChild(1, copy);
+    SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+    if (!renderer.render(view.user.root)) throw Skip();
+    check((pixel(renderer, 50, 50) - GREEN).length() < 0.02f, "copy is drawn");
+    copy->unref();
+  }
+  {
+    // A scene which has no reference yet is not destroyed.
+    SoX3DScene * scene = readClassic("Transform { children DEF V Viewpoint { position 1 2 3 } } LayerSet { activeLayer 1 layers Layer { children DEF W Viewpoint { position 4 5 6 } } }");
+    scene->unrefNoDelete();
+    check((scene->getCamera()->position.getValue() - SbVec3f(4, 5, 6)).length() < 1e-4f && scene->getRefCount() == 0, "scene without a reference");
+    scene->ref();
+    scene->unref();
+  }
+  // Children are added and removed with events, and a prototype can have the layers.
+  {
+    CameraView view("PROTO P [ inputOutput SFInt32 active 1 ] { LayerSet { activeLayer IS active order [ 1 ] layers [ Layer { children " + square("0 1 0", 4) + " } ] } } "
+                    "DEF P P { }");
+    expectPixel(view, 50, 50, GREEN, "layers in a prototype");
+  }
+  {
+    CameraView view("LayerSet { order 1 layers DEF A Layer { } } DEF G Switch { children DEF X " + square("0 1 0", 4) + " }");
+    SoX3DLayer * layer = view.get<SoX3DLayer>("A");
+    SoNode * node = view.user.scene->getNamedNode("X");
+    layer->addChildren = node;
+    check(layer->children.getNum() == 1 && layer->getNumChildren() == 1, "addChildren");
+    expectPixel(view, 50, 50, GREEN, "added child");
+    layer->removeChildren = node;
+    check(layer->children.getNum() == 0, "removeChildren");
+    expectPixel(view, 50, 50, BLACK, "removed child");
+  }
+  // Only the first one which is a root node counts.
+  {
+    const std::string only = "Only the first LayerSet node is used";
+    Messages messages;
+    CameraView view("LayerSet { order 1 layers Layer { children " + square("0 1 0", 4) + " } } LayerSet { order 1 layers Layer { children " + square("1 0 0", 4) + " } }");
+    expectPixel(view, 50, 50, GREEN, "two LayerSet nodes");
+    const size_t first = messages.warnings.find(only);
+    check(first != std::string::npos && messages.warnings.find(only, first + 1) == std::string::npos, "one warning: " + messages.warnings);
+  }
+  {
+    check(system("mkdir -p x3dprototest") == 0, "directory");
+    writeFile("layers.x3dv", "#X3D V3.3 utf8\nPROFILE Full\nLayerSet { order 1 layers Layer { children " + square("0 1 0", 4) + " } } " + at("3 0 0", square("1 0 0", 4)));
+    Messages messages;
+    CameraView view("Inline { url \"x3dprototest/layers.x3dv\" }");
+    SoDB::getSensorManager()->processDelayQueue(TRUE);
+    expectPixel(view, 80, 50, RED, "the rest of the file");
+    expectPixel(view, 40, 50, BLACK, "layers in an Inline");
+  }
+}
+
+void testLayerEvents()
+{
+  // The test events have 10 pixels for one unit with the camera of the application, which is
+  // orthographic, while layers without the viewer have a perspective view.
+  const std::string sensor = "DEF %S TouchSensor { } ";
+  const auto touch = [&](const std::string & name) { return replaceAll(sensor, "%S", name); };
+  {
+    User user(touch("S0") + square("1 1 1", 8) + "DEF L LayerSet { order [ 0 1 2 ] layers [ "
+              "DEF A Layer { children [ DEF V Viewpoint { position 0 0 20 } " + touch("S1") + at("2 0 0", square("1 0 0", 4)) + " ] } "
+              "Layer { children [ " + touch("S2") + at("-2 0 0", square("0 1 0", 1)) + " ] } ] }");
+    // At 0 0 20 with the standard angle, 20 * tan(pi/8) = 8.28 units are 50 pixels.
+    SoX3DTouchSensor * sensors[3] = { user.get<SoX3DTouchSensor>("S0"), user.get<SoX3DTouchSensor>("S1"), user.get<SoX3DTouchSensor>("S2") };
+    const auto over = [&]() {
+      std::string text;
+      for (int i = 0; i < 3; i++) if (sensors[i]->isOver.getValue()) text += std::to_string(i);
+      return text;
+    };
+    user.move(1.2f, 0);
+    check(over() == "1", "layer 1: " + over());
+    const SbVec3f point = sensors[1]->hitPoint_changed.getValue();
+    check(std::fabs(point[0] - 1.2f * 10 / 50 * 20 * std::tan(float(M_PI) / 8)) < 0.1f, "point in layer 1: " + eventText(point));
+    user.move(-0.4f, 0);
+    check(over() == "0", "layer 0: " + over());
+    user.move(-2.4f, 0);
+    check(over() == "2", "layer 2: " + over());
+    user.move(4.5f, 0);
+    check(over() == "", "nothing: " + over());
+    user.get<SoX3DLayer>("A")->isPickable = FALSE;
+    user.move(1.2f, 0);
+    check(over() == "0", "through a layer which can not be picked: " + over());
+    user.get<SoX3DLayer>("A")->isPickable = TRUE;
+    user.get<SoX3DLayerSet>("L")->order.setNum(1);
+    user.move(1.2f, 0.1f);
+    check(over() == "0", "only layer 0: " + over());
+  }
+  // Dragging uses the view of the layer.
+  {
+    User user("LayerSet { order [ 0 1 ] layers Layer { children [ Viewpoint { position 0 0 20 } DEF P PlaneSensor { } " + square("1 0 0", 4) + " ] } }");
+    SoX3DPlaneSensor * plane = user.get<SoX3DPlaneSensor>("P");
+    user.button(0, 0, true);
+    check(plane->isActive.getValue(), "is dragged");
+    user.move(3, 1);
+    const float unit = 10.0f / 50 * 20 * std::tan(float(M_PI) / 8);
+    check((plane->translation_changed.getValue() - SbVec3f(3 * unit, unit, 0)).length() < 0.2f, "dragged: " + eventText(plane->translation_changed.getValue()));
+    user.button(3, 1, false);
+    check(!plane->isActive.getValue(), "is released");
+  }
+  // The ray pick action.
+  {
+    CameraView view(square("0 0 1", 8, "", "X") + "DEF L LayerSet { order [ 0 1 ] layers Layer { children [ " + at("0 0 -5", square("1 0 0", 3, "", "Y")) + " ] } }");
+    (void) view.look();
+    const auto pick = [&](SoRayPickAction & action) {
+      action.apply(view.user.root);
+      const SoPickedPoint * picked = action.getPickedPoint();
+      if (!picked) return std::string();
+      std::string text;
+      const SoFullPath * path = static_cast<const SoFullPath *>(picked->getPath());
+      for (int i = 0; i < path->getLength(); i++) if (path->getNode(i)->isOfType(SoX3DShape::getClassTypeId())) text = path->getNode(i)->getName().getString();
+      return text + " " + std::to_string(int(std::lround(picked->getPoint()[2]))) + " " + std::to_string(action.getPickedPointList().getLength());
+    };
+    SoRayPickAction action(SbViewportRegion(100, 100));
+    action.setPickAll(TRUE);
+    action.setPoint(SbVec2s(52, 50)); // not where two triangles meet
+    check(pick(action) == "Y -5 1", "picked in the upper layer: " + pick(action));
+    action.setPoint(SbVec2s(75, 50));
+    check(pick(action) == "X 0 1", "picked in the lower layer: " + pick(action));
+    SoRayPickAction ray(SbViewportRegion(100, 100));
+    ray.setRay(SbVec3f(0.5f, 0, 9), SbVec3f(0, 0, -1));
+    check(pick(ray) == "X 0 1", "ray is for the active layer: " + pick(ray));
+    view.get<SoX3DLayerSet>("L")->activeLayer = 1;
+    check(pick(ray) == "Y -5 1", "ray for the other layer: " + pick(ray));
+  }
+  // Each layer has its own viewer, for the sensors.
+  {
+    CameraView view("DEF P0 ProximitySensor { size 4 4 4 } DEF L LayerSet { order [ 0 1 ] layers [ Layer { children [ "
+                    "DEF V1 Viewpoint { position 1 0 1 } DEF P1 ProximitySensor { size 4 4 4 } DEF VS VisibilitySensor { size 1 1 1 } ] } ] }");
+    (void) view.look();
+    (void) view.look();
+    SoX3DProximitySensor * sensors[2] = { view.get<SoX3DProximitySensor>("P0"), view.get<SoX3DProximitySensor>("P1") };
+    check(!sensors[0]->isActive.getValue() && sensors[1]->isActive.getValue(), "viewer of each layer");
+    check((sensors[1]->position_changed.getValue() - SbVec3f(1, 0, 1)).length() < 1e-4f, "position in layer 1");
+    view.user.scene->getCamera()->position.setValue(0, 0, 1);
+    (void) view.look();
+    (void) view.look();
+    check(sensors[0]->isActive.getValue() && sensors[1]->isActive.getValue(), "viewer moves in layer 0");
+    check((sensors[1]->position_changed.getValue() - SbVec3f(1, 0, 1)).length() < 1e-4f, "not in layer 1");
+    view.get<SoX3DLayerSet>("L")->order.setNum(1);
+    (void) view.look();
+    (void) view.look();
+    check(sensors[0]->isActive.getValue() && !sensors[1]->isActive.getValue(), "layer is not drawn any more");
+  }
+  // Pick sensors only find what is in their layer.
+  {
+    const std::string box = "DEF %N Shape { geometry Box { size 2 2 2 } } ";
+    PickUser user(replaceAll(box, "%N", "BOX0") + "DEF L LayerSet { order [ 0 1 2 ] layers [ DEF A Layer { children [ " + replaceAll(box, "%N", "BOX1") +
+                  "DEF S LinePickSensor { pickTarget [ USE BOX1 ] pickingGeometry IndexedLineSet { coord Coordinate { point [ 0 0 5, 0 0 -5 ] } coordIndex [ 0 1 ] } } ] } "
+                  "DEF B Layer { children [ " + replaceAll(box, "%N", "BOX2") + " ] } ] }");
+    user.expect("BOX1", "in the same layer");
+    user.user.get<SoX3DLayer>("A")->isPickable = FALSE;
+    user.expect("", "layer which can not be picked");
+    user.user.get<SoX3DLayer>("A")->isPickable = TRUE;
+    user.expect("BOX1", "again");
+    SoNode * others[2] = { user.user.scene->getNamedNode("BOX0"), user.user.scene->getNamedNode("BOX2") };
+    user.sensor->pickTarget.setNum(2);
+    for (int i = 0; i < 2; i++) user.sensor->pickTarget.set1Value(i, others[i]);
+    user.expect("", "in other layers");
+    user.user.get<SoX3DLayerSet>("L")->order.setNum(1);
+    user.user.get<SoX3DLayer>("A")->children.set1Value(0, others[0]);
+    user.expect("", "the layer of the sensor is not drawn");
+    user.user.get<SoX3DLayerSet>("L")->order = 1;
+    user.expect("BOX0", "it is drawn, and layer 0 is not");
+  }
+  // The browser only uses the viewpoints of the active layer.
+  {
+    SoX3DBrowser browser;
+    SoX3DScene * scene = readClassic("DEF V0 Viewpoint { } DEF W0 Viewpoint { } DEF L LayerSet { order [ 0 1 ] layers Layer { children [ DEF V1 Viewpoint { } DEF W1 Viewpoint { } ] } }");
+    browser.replaceWorld(scene);
+    const auto name = [&]() { return std::string(scene->getBoundViewpoint()->getName().getString()); };
+    check(name() == "V0", "first viewpoint");
+    browser.nextViewpoint();
+    check(name() == "W0", "second viewpoint");
+    browser.nextViewpoint();
+    check(name() == "V0", "not one in another layer");
+    static_cast<SoX3DLayerSet *>(scene->getNamedNode("L"))->activeLayer = 1;
+    browser.nextViewpoint();
+    check(name() == "W1", "viewpoint in the active layer");
+    scene->unref();
+  }
+}
+
+void testViewport()
+{
+  // As a group it only hides.
+  {
+    CameraView view("DEF V Viewport { clipBoundary [ 0.25 0.5 0.4 1 ] children [ DEF S TouchSensor { } " + square("0 1 0") + " ] } " + at("0 0 -1", square("1 0 0")));
+    expectPixel(view, 30, 60, GREEN, "inside");
+    expectPixel(view, 24, 60, RED, "left of it");
+    expectPixel(view, 25, 60, GREEN, "first column");
+    expectPixel(view, 49, 99, GREEN, "last column");
+    expectPixel(view, 50, 60, RED, "right of it");
+    expectPixel(view, 30, 39, RED, "below it");
+    SoX3DViewport * viewport = view.get<SoX3DViewport>("V");
+    const auto picked = [&](int x, int y) {
+      SoRayPickAction action(SbViewportRegion(100, 100));
+      action.setPoint(SbVec2s(short(x), short(y)));
+      action.apply(view.user.root);
+      return action.getPickedPoint() && std::fabs(action.getPickedPoint()->getPoint()[2]) < 0.01f;
+    };
+    check(picked(30, 60) && picked(25, 60) && !picked(24, 60) && !picked(50, 60) && picked(49, 60), "picking in the viewport");
+    // They limit each other.
+    viewport->clipBoundary.setNum(3);
+    expectPixel(view, 5, 5, GREEN, "missing values");
+    const float empty[] = { 0.6f, 0.4f, 0, 1 }, large[] = { -3, 7, 0, 0.5f };
+    viewport->clipBoundary.setValues(0, 4, empty);
+    expectPixel(view, 50, 50, RED, "empty");
+    viewport->clipBoundary.setValues(0, 4, large);
+    expectPixel(view, 5, 5, GREEN, "outside of the window");
+    expectPixel(view, 5, 55, RED, "above it");
+  }
+  {
+    CameraView view("Viewport { clipBoundary [ 0 0.5 0 1 ] children Transform { children Viewport { clipBoundary [ 0.4 1 0 0.5 ] children " + square("0 1 0") + " } } }");
+    expectPixel(view, 45, 45, GREEN, "in both");
+    expectPixel(view, 55, 45, BLACK, "only in one");
+    expectPixel(view, 45, 55, BLACK, "only in the other");
+  }
+  // In a layer, the view is in it.
+  for (int active = 0; active < 3; active++) {
+    CameraView view("LayerSet { activeLayer " + std::to_string(active) + " order [ 1 2 ] layers [ "
+                    "Layer { viewport Viewport { clipBoundary [ 0 0.5 0 0.5 ] } children [ DEF S TouchSensor { } " + square("0 1 0", 4) + " ] } "
+                    "Layer { viewport Viewport { clipBoundary [ 0.5 1 0 1 ] } children [ Background { skyColor 0 0 1 } " + square("1 0 0", 4) + " ] } ] }");
+    const std::string what = " " + std::to_string(active);
+    expectPixel(view, 25, 25, GREEN, "center of the first" + what);
+    expectPixel(view, 25, 36, GREEN, "height of the first" + what); // 2 of 4.14 units, for 25 pixels
+    expectPixel(view, 25, 39, BLACK, "above the first" + what);
+    expectPixel(view, 75, 50, RED, "center of the second" + what);
+    // The angle is for the shorter side, which has 50 pixels.
+    expectPixel(view, 85, 50, RED, "width of the second" + what);
+    expectPixel(view, 89, 50, BLUE, "right of the second" + what);
+    expectPixel(view, 75, 60, RED, "height of the second" + what);
+    expectPixel(view, 75, 64, BLUE, "background of the second" + what);
+    expectPixel(view, 25, 75, BLACK, "without a layer" + what);
+    SoRayPickAction action(SbViewportRegion(100, 100));
+    action.setPoint(SbVec2s(35, 25));
+    action.apply(view.user.root);
+    check(action.getPickedPoint() != NULL, "pick in the first" + what);
+    check((action.getPickedPoint()->getPoint() - SbVec3f(10.0f / 25 * 10 * std::tan(float(M_PI) / 8), 0, 0)).length() < 0.05f,
+          "picked point" + what + ": " + eventText(action.getPickedPoint()->getPoint()));
+  }
+}
+
+// The part of the window with a color, as left, bottom, right and top.
+std::string colored(SoOffscreenRenderer & renderer, const SbVec3f & color, int width = 100, int height = 100)
+{
+  int box[4] = { width, height, 0, 0 };
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++) {
+      const unsigned char * p = renderer.getBuffer() + 3 * (y * width + x);
+      if ((SbVec3f(p[0], p[1], p[2]) / 255.0f - color).length() > 0.02f) continue;
+      box[0] = std::min(box[0], x);
+      box[1] = std::min(box[1], y);
+      box[2] = std::max(box[2], x + 1);
+      box[3] = std::max(box[3], y + 1);
+    }
+  }
+  if (box[0] >= box[2]) return "none";
+  std::string text;
+  for (int i = 0; i < 4; i++) text += (i ? " " : "") + std::to_string(box[i]);
+  return text;
+}
+
+void expectColored(CameraView & view, const std::string & wanted, const std::string & what, const SbVec3f & color = GREEN)
+{
+  (void) view.look();
+  const std::string found = colored(view.renderer, color);
+  check(found == wanted, what + ": " + found + " instead of " + wanted);
+}
+
+// A square which is one unit wide shows the scale, and a larger one the region.
+void testLayout()
+{
+  const std::string viewpoint = "Viewpoint { position 3 4 5 orientation 0 1 0 1 } ";
+  const struct { const char * layout, * region, * unit; } tests[] = {
+    { "", "0 0 100 100", "0 0 100 100" },
+    { "Layout { }", "0 0 100 100", "0 0 100 100" },
+    { "Layout { size [ 0.5 0.2 ] }", "25 40 75 60", "25 40 75 60" },
+    { "Layout { size 0.4 }", "30 30 70 70", "30 30 70 70" },
+    { "Layout { size [ 40 20 ] sizeUnits \"PIXEL\" }", "30 40 70 60", "30 40 70 60" },
+    { "Layout { size [ 40 0.5 ] sizeUnits [ \"PIXEL\" \"FRACTION\" ] }", "30 25 70 75", "30 25 70 75" },
+    { "Layout { size 0.4 align [ \"LEFT\" \"BOTTOM\" ] }", "0 0 40 40", "0 0 40 40" },
+    { "Layout { size 0.4 align [ \"RIGHT\" \"TOP\" ] }", "60 60 100 100", "60 60 100 100" },
+    { "Layout { size 0.4 align [ \"LEFT\" \"TOP\" ] offset [ 0.1 -0.2 ] }", "10 40 50 80", "10 40 50 80" },
+    { "Layout { size 0.4 align [ \"LEFT\" \"TOP\" ] offset [ 5 -7 ] offsetUnits \"PIXEL\" }", "5 53 45 93", "5 53 45 93" },
+    { "Layout { size 0.4 offset 0.1 offsetUnits [ \"FRACTION\" \"PIXEL\" ] }", "40 30 80 70", "40 30 80 70" },
+    { "Layout { size [ 0.8 0.4 ] scaleMode \"PIXEL\" }", "10 30 90 70", "one" },
+    { "Layout { size [ 0.8 0.4 ] scaleMode \"FRACTION\" }", "10 30 90 70", "10 30 90 70" },
+    { "Layout { size [ 0.8 0.4 ] scaleMode [ \"STRETCH\" \"FRACTION\" ] }", "10 30 90 70", "30 30 70 70" },
+    { "Layout { size [ 0.4 0.8 ] scaleMode [ \"FRACTION\" \"STRETCH\" ] }", "30 10 70 90", "30 30 70 70" },
+    { "Layout { size [ 0.8 0.4 ] scaleMode \"STRETCH\" }", "10 30 90 70", "10 30 90 70" },
+    { "Layout { size 0 }", "none", "none" },
+  };
+  for (const auto & test : tests) {
+    for (int large = 0; large < 2; large++) {
+      for (int active = 0; active < 2; active++) {
+        CameraView view("LayerSet { activeLayer " + std::to_string(active) + " order [ 1 ] layers LayoutLayer { " + (*test.layout ? std::string("layout ") + test.layout : "") +
+                        " children [ " + viewpoint + square("0 1 0", large ? 1000.0f : 1.0f) + " ] } }");
+        (void) view.look();
+        const std::string found = colored(view.renderer, GREEN);
+        const std::string wanted = large ? test.region : test.unit;
+        if (wanted == "one") {
+          int left, bottom, right, top;
+          check(sscanf(found.c_str(), "%d %d %d %d", &left, &bottom, &right, &top) == 4 && right - left == 1 && top - bottom == 1, "one pixel: " + found);
+        }
+        else check(found == wanted, std::string(test.layout) + " " + std::to_string(large) + ": " + found + " instead of " + wanted);
+      }
+    }
+  }
+  // Groups in it.
+  const struct { const char * outer, * layout, * unit; } groups[] = {
+    { "", "", "0 0 100 100" },
+    { "Layout { size 0.8 }", "", "10 10 90 90" },
+    { "Layout { size 0.8 }", "Layout { size 0.5 scaleMode \"FRACTION\" }", "30 30 70 70" },
+    { "Layout { size 0.8 }", "Layout { size 0.5 align [ \"LEFT\" \"BOTTOM\" ] scaleMode \"FRACTION\" }", "10 10 50 50" },
+    { "Layout { size 0.8 }", "Layout { size 0.5 align [ \"RIGHT\" \"TOP\" ] offset [ -10 -20 ] offsetUnits \"PIXEL\" scaleMode \"FRACTION\" }", "40 30 80 70" },
+    { "Layout { size 0.8 }", "Layout { size 0.5 scaleMode \"NONE\" align [ \"LEFT\" \"BOTTOM\" ] }", "0 0 70 70" },
+    { "Layout { size 80 sizeUnits \"PIXEL\" scaleMode \"PIXEL\" }", "Layout { size 20 sizeUnits \"WORLD\" offset 10 offsetUnits \"WORLD\" scaleMode \"FRACTION\" }", "50 50 70 70" },
+    { "Layout { size 0.8 }", "Layout { size 20 sizeUnits \"PIXEL\" scaleMode \"FRACTION\" }", "40 40 60 60" },
+  };
+  for (const auto & test : groups) {
+    CameraView view(std::string("LayerSet { order 1 layers LayoutLayer { ") + (*test.outer ? std::string("layout ") + test.outer : "") + " children LayoutGroup { " +
+                    (*test.layout ? std::string("layout ") + test.layout : "") + " children " + square("0 1 0", 1) + " } } }");
+    // The layer hides what is outside of it.
+    std::string wanted = test.unit;
+    if (wanted == "0 0 70 70") wanted = "10 10 70 70";
+    expectColored(view, wanted, std::string(test.outer) + " " + test.layout);
+  }
+  {
+    // A group in a group, with a transformation between them, which the layout is relative to.
+    CameraView view("LayerSet { order 1 layers LayoutLayer { children LayoutGroup { layout Layout { size 0.5 scaleMode \"FRACTION\" align [ \"LEFT\" \"BOTTOM\" ] } children "
+                    "DEF G LayoutGroup { layout DEF LL Layout { size 0.5 scaleMode \"FRACTION\" align [ \"RIGHT\" \"BOTTOM\" ] } viewport Viewport { clipBoundary [ 0 1 0.1 1 ] } children DEF Q " + square("0 1 0", 1) + " } } } }");
+    expectColored(view, "25 10 50 25", "group in a group, with a viewport");
+    view.get<SoX3DLayout>("LL")->size.set1Value(0, 1.0f);
+    expectColored(view, "0 10 50 50", "changed layout");
+    SoSearchAction search;
+    search.setNode(view.user.scene->getNamedNode("Q"));
+    search.apply(view.user.root);
+    SoGetMatrixAction matrix(SbViewportRegion(100, 100));
+    matrix.apply(search.getPath());
+    const SbMatrix & m = matrix.getMatrix();
+    check(std::fabs(m[0][0] - 50) < 1e-3f && std::fabs(m[1][1] - 50) < 1e-3f && std::fabs(m[3][0] + 25) < 1e-3f && std::fabs(m[3][1] + 25) < 1e-3f, "matrix");
+    // Picking.
+    const auto picked = [&](int x, int y) {
+      SoRayPickAction action(SbViewportRegion(100, 100));
+      action.setPoint(SbVec2s(short(x), short(y)));
+      action.apply(view.user.root);
+      return action.getPickedPoint() != NULL;
+    };
+    check(picked(1, 20) && picked(48, 11) && !picked(20, 8) && !picked(52, 20) && picked(20, 48) && !picked(20, 52), "picking in a layout");
+    checkWritten(view.user.scene, "layouts");
+  }
+  // It does not depend on the camera, and its depth is not limited.
+  {
+    CameraView view("LayerSet { order [ 0 1 ] layers LayoutLayer { layout Layout { size 0.4 } children [ DEF T TouchSensor { } " + at("0 0 -7", square("0 1 0", 1)) + at("0.25 0 300", square("1 0 0", 0.5f)) + " ] } } " + square("0 0 1", 100));
+    view.user.scene->getCamera()->position.setValue(100, 0, 50);
+    expectColored(view, "30 30 70 70", "in front of a scene");
+    expectColored(view, "50 40 70 60", "in front", RED);
+  }
+  // The background is in the region.
+  for (int active = 0; active < 2; active++) {
+    CameraView view("LayerSet { activeLayer " + std::to_string(active) + " order [ 0 1 ] layers LayoutLayer { layout Layout { size [ 0.4 0.6 ] } children [ Background { skyColor 0 1 0 } " +
+                    square("0 0 1", 0.5f) + " ] } } " + square("1 0 0", 100));
+    expectColored(view, "30 20 70 80", "background in a layout");
+    expectColored(view, "40 35 60 65", "in front of it", BLUE);
+  }
+  // Wherever they are, they only have a region in a layer.
+  {
+    CameraView view("LayoutGroup { layout Layout { size 0.1 } children " + square("0 1 0", 4) + " }");
+    expectPixel(view, 70, 50, GREEN, "LayoutGroup outside of a layer");
+  }
+  // A window which is not a square.
+  {
+    CameraView view("LayerSet { order 1 layers LayoutLayer { layout Layout { size [ 0.5 1 ] align \"RIGHT\" scaleMode [ \"FRACTION\" \"STRETCH\" ] } children " + square("0 1 0", 1) + " } }");
+    SoOffscreenRenderer renderer(SbViewportRegion(200, 100));
+    if (!renderer.render(view.user.root)) throw Skip();
+    check(colored(renderer, GREEN, 200) == "100 0 200 100", "wide window: " + colored(renderer, GREEN, 200));
+  }
+  // The place of the viewport in the window counts.
+  {
+    CameraView view("LayerSet { order [ 0 1 ] layers [ LayoutLayer { layout Layout { size 0.5 } children " + square("0 1 0", 1) + " } ] }");
+    SbViewportRegion region(100, 100);
+    region.setViewportPixels(40, 20, 60, 80);
+    SoOffscreenRenderer renderer(region);
+    if (!renderer.render(view.user.root)) throw Skip();
+    // SoOffscreenRenderer makes an image of the viewport only.
+    const SbVec2s size = renderer.getViewportRegion().getViewportSizePixels();
+    check(colored(renderer, GREEN, size[0], size[1]) == "15 20 45 60", "part of a window: " + colored(renderer, GREEN, size[0], size[1]));
+  }
+}
+
+void testScreenGroup()
+{
+  const struct { const char * around, * wanted; } tests[] = {
+    { "%", "40 40 60 60" },
+    { "Transform { translation 0 0 -50 children % }", "40 40 60 60" },
+    { "Transform { translation 0 0 5 scale 3 0.2 1 children % }", "40 40 60 60" },
+    { "Transform { translation 0 0 -40 children Transform { scale 0.1 0.1 0.1 children % } }", "40 40 60 60" },
+    { "Transform { rotation 0 0 1 1.5707963 children % }", "40 40 60 60" },
+  };
+  const std::string group = "DEF SG ScreenGroup { children DEF Q " + square("0 1 0", 20) + " }";
+  for (const auto & test : tests) {
+    CameraView view(replaceAll(test.around, "%", group));
+    // The sides are between two pixels, so that rounding does not matter.
+    (void) view.look();
+    int a[4], b[4];
+    const std::string found = colored(view.renderer, GREEN);
+    check(sscanf(found.c_str(), "%d %d %d %d", a, a + 1, a + 2, a + 3) == 4 && sscanf(test.wanted, "%d %d %d %d", b, b + 1, b + 2, b + 3) == 4, "group: " + found);
+    for (int i = 0; i < 4; i++) check(std::abs(a[i] - b[i]) <= 1, std::string(test.around) + ": " + found);
+    // The bounding box and picking use the same size.
+    SoRayPickAction pick(SbViewportRegion(100, 100));
+    pick.setPoint(SbVec2s(57, 50));
+    pick.apply(view.user.root);
+    check(pick.getPickedPoint() != NULL, "picked");
+    pick.setPoint(SbVec2s(62, 50));
+    pick.apply(view.user.root);
+    check(pick.getPickedPoint() == NULL, "not picked outside");
+  }
+  {
+    CameraView view("DEF T Transform { translation 0 0 0 children " + group + " }");
+    const auto width = [&]() {
+      SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+      action.apply(view.user.scene);
+      return action.getBoundingBox().getMax()[0] * 2;
+    };
+    const float unit = 2 * std::tan(float(M_PI) / 8) / 100 * 20; // for each unit of distance
+    for (const float z : { 0.0f, -90.0f, 5.0f }) {
+      view.get<SoX3DTransform>("T")->translation.setValue(0, 0, z);
+      (void) view.look();
+      check(std::fabs(width() / (unit * (10 - z)) - 1) < 1e-3f, "bounding box: " + std::to_string(width()));
+    }
+  }
+  // With one unit for a pixel already, it changes nothing.
+  {
+    CameraView view("LayerSet { order 1 layers LayoutLayer { layout Layout { size 0.8 } children " + group + " } }");
+    expectColored(view, "40 40 60 60", "in a layout");
+    checkWritten(view.user.scene, "ScreenGroup");
+  }
+}
+
+void testScreenText()
+{
+  const auto scene = [](const std::string & around, const std::string & text, const std::string & font) {
+    return replaceAll(around, "%", "DEF TS TouchSensor { } Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 0 1 0 } texture PixelTexture { image 1 1 3 0xff0000 } } geometry DEF T Text { string [ " +
+                      text + " ] fontStyle DEF F ScreenFontStyle { family \"SANS\" " + font + " } } }");
+  };
+  // The sum of the green in each part of the window, and all of the pixels.
+  const auto image = [](CameraView & view) {
+    (void) view.look();
+    return std::string(reinterpret_cast<const char *>(view.renderer.getBuffer()), 30000);
+  };
+  {
+    User user(scene("Group { children [ % ] }", "\"Hx\" \"y\"", "pointSize 20 spacing 1.5 justify \"END\""));
+    checkWritten(user.scene, "ScreenFontStyle");
+  }
+  const auto bounds = [](const std::string & pixels, int box[4]) {
+    box[0] = box[1] = 100;
+    box[2] = box[3] = 0;
+    for (int i = 0; i < 10000; i++) {
+      if (static_cast<unsigned char>(pixels[size_t(i) * 3 + 1]) < 20) continue;
+      box[0] = std::min(box[0], i % 100);
+      box[1] = std::min(box[1], i / 100);
+      box[2] = std::max(box[2], i % 100 + 1);
+      box[3] = std::max(box[3], i / 100 + 1);
+    }
+    return box[0] < box[2];
+  };
+  std::string first;
+  int box[4];
+  for (const char * around : { "Group { children [ % ] }", "Transform { translation 0 0 -70 children [ % ] }", "Transform { scale 5 5 5 children [ % ] }",
+                               "Transform { translation 0.0002 0.0003 0 children [ % ] }", "ScreenGroup { children [ % ] }" }) {
+    CameraView view(scene(around, "\"Hx\"", "pointSize 20"));
+    const std::string pixels = image(view);
+    check(bounds(pixels, box), "text is visible");
+    if (first.empty()) first = pixels;
+    int different = 0;
+    for (size_t i = 0; i < pixels.size(); i++) different = std::max(different, std::abs(int(static_cast<unsigned char>(pixels[i])) - int(static_cast<unsigned char>(first[i]))));
+    check(different <= 3, std::string("same pixels everywhere: ") + around + " " + std::to_string(different));
+    for (size_t i = 0; i < pixels.size(); i += 3) check(pixels[i] == 0 && pixels[i + 2] == 0, "only the color of the text");
+  }
+  check(bounds(first, box) && box[1] == 50 && box[3] - box[1] >= 13 && box[3] - box[1] <= 17, "height of the text: " + std::to_string(box[3] - box[1]));
+  check(box[0] >= 50 && box[0] <= 53, "beginning of the text");
+  {
+    // Layout, sizes, details and picking.
+    CameraView view(scene("Group { children [ % ] }", "\"Hx\" \"HxHx\"", "pointSize 10 justify [ \"MIDDLE\" \"BEGIN\" ]"));
+    const std::string pixels = image(view);
+    check(bounds(pixels, box) && std::abs(box[0] + box[2] - 100) <= 2 && box[3] <= 51 && box[3] >= 49 && box[1] < 40, "centered lines");
+    SoX3DText * text = view.get<SoX3DText>("T");
+    SoDB::getSensorManager()->processDelayQueue(TRUE);
+    check(text->lineBounds.getNum() == 2 && text->lineBounds[1][0] > 1.8f * text->lineBounds[0][0] && std::fabs(text->textBounds.getValue()[0] - (box[2] - box[0])) < 4, "bounds in pixels");
+    SoRayPickAction pick(SbViewportRegion(100, 100));
+    pick.setPoint(SbVec2s(short(box[2] - 2), short(box[1] + 2)));
+    pick.apply(view.user.root);
+    check(pick.getPickedPoint() && pick.getPickedPoint()->getDetail(), "picked");
+    const SoTextDetail * detail = static_cast<const SoTextDetail *>(pick.getPickedPoint()->getDetail());
+    check(detail->getStringIndex() == 1 && detail->getCharacterIndex() == 3, "character");
+    text->string.set1Value(1, "");
+    view.get<SoX3DScreenFontStyle>("F")->pointSize = 30;
+    int larger[4];
+    check(bounds(image(view), larger) && larger[3] - larger[1] >= 20, "changed size");
+    text->string.setNum(0);
+    check(!bounds(image(view), larger), "no text");
+  }
+  {
+    CameraView view(scene("LayerSet { order 1 layers LayoutLayer { children [ % ] } }", "\"Hx\"", "pointSize 20"));
+    const std::string pixels = image(view);
+    int different = 0;
+    for (size_t i = 0; i < pixels.size(); i++) different = std::max(different, std::abs(int(static_cast<unsigned char>(pixels[i])) - int(static_cast<unsigned char>(first[i]))));
+    check(different <= 3, "same pixels in a layout: " + std::to_string(different));
+  }
+  {
+    // The number of pixels for an inch is that of the window.
+    CameraView view(scene("Group { children [ % ] }", "\"H\"", "pointSize 10"));
+    float heights[2];
+    for (int i = 0; i < 2; i++) {
+      SbViewportRegion region(100, 100);
+      region.setPixelsPerInch(i ? 144.0f : 72.0f);
+      SoGetBoundingBoxAction action(region);
+      action.apply(view.user.root);
+      heights[i] = action.getBoundingBox().getMax()[1] - action.getBoundingBox().getMin()[1];
+    }
+    check(heights[0] > 0 && heights[1] > 1.8f * heights[0] && heights[1] < 2.2f * heights[0], "resolution: " + std::to_string(heights[0]) + " " + std::to_string(heights[1]));
+  }
+  for (const char * font : { "horizontal FALSE", "leftToRight FALSE", "topToBottom FALSE", "style \"BOLDITALIC\"", "justify [ \"END\" \"END\" ]" }) {
+    CameraView view(scene("Transform { rotation 0 0 1 0.3 children [ % ] }", "\"Hx yz\" \"\\u00e4\" \"\"", font));
+    int size[4];
+    check(bounds(image(view), size), std::string("visible: ") + font);
+  }
+}
+
+// ---- end layers
 } // namespace
 
 int main(int argc, char ** argv)
@@ -9343,7 +10064,8 @@ int main(int argc, char ** argv)
     { "fog", testFog }, { "lineproperties", testLineProperties }, { "loadsensor", testLoadSensor },
     { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser },
     { "writescene", testWriteScene }, { "binary", testBinary }, { "convert", testConvert },
-    { "convertvrml", testConvertVRML },
+    { "convertvrml", testConvertVRML }, { "layers", testLayers }, { "layerevents", testLayerEvents }, { "viewport", testViewport },
+    { "layout", testLayout }, { "screengroup", testScreenGroup }, { "screentext", testScreenText },
 #ifdef HAVE_X3D_SCRIPTING
   { "ecmascript", testEcmaScript },
 #endif // HAVE_X3D_SCRIPTING

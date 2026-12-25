@@ -93,6 +93,7 @@
 #include "coindefs.h"
 #include "tidbitsp.h"
 #include "x3d/SoX3DContextP.h"
+#include "x3d/SoX3DLayersP.h"
 #include "x3d/SoX3DUpdatesP.h"
 #include "x3d/SoX3DUrlP.h"
 
@@ -198,6 +199,7 @@ SoX3DBrowserP::frameCB(void * closure, SoAction * action)
 {
   SoX3DBrowserP * thisp = static_cast<SoX3DBrowserP *>(closure);
   if (!action->isOfType(SoGLRenderAction::getClassTypeId()) || !thisp->scene) return;
+  if (SoX3DLayers::get().scene) return; // a layer is drawn, which is a part of the frame
   const SbTime now = SbTime::getTimeOfDay();
   const SbVec3f position = thisp->scene->getCamera()->position.getValue();
   if (thisp->numframes++ > 0) {
@@ -211,10 +213,12 @@ SoX3DBrowserP::frameCB(void * closure, SoAction * action)
   thisp->startposition = position;
 }
 
-// Whether the groups which a viewpoint is in are displayed, and can be used from here.
+// Whether the groups which a viewpoint is in are displayed, and can be used from here. It must be in
+// the active layer.
 SbBool
 SoX3DBrowserP::isListed(SoFullPath * path) const
 {
+  if (!this->scene->isActiveLayer(path)) return FALSE;
   for (int i = 0; i < path->getLength(); i++) {
     if (!path->getNode(i)->isOfType(SoX3DViewpointGroup::getClassTypeId())) continue;
     const SoX3DViewpointGroup * group = static_cast<SoX3DViewpointGroup *>(path->getNode(i));

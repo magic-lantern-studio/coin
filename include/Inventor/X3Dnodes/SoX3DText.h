@@ -62,6 +62,9 @@ public:
   SoMFString string;
   SoSFVec2f textBounds;
 
+  void GLRender(SoGLRenderAction * action) override;
+  void callback(SoCallbackAction * action) override;
+  void rayPick(SoRayPickAction * action) override;
   void getPrimitiveCount(SoGetPrimitiveCountAction * action) override;
   void notify(SoNotList * list) override;
 
@@ -70,6 +73,7 @@ protected:
 
   void getProperties(Properties & properties) override;
   void createFaces(SoX3DMesh & mesh) override;
+  void computeBBox(SoAction * action, SbBox3f & box, SbVec3f & center) override;
   SoDetail * createTriangleDetail(SoRayPickAction * action, const SoPrimitiveVertex * v1, const SoPrimitiveVertex * v2,
                                   const SoPrimitiveVertex * v3, SoPickedPoint * pp) override;
 

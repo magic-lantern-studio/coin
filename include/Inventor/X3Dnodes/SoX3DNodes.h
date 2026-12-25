@@ -116,6 +116,12 @@
 #include <Inventor/X3Dnodes/SoX3DIsoSurfaceVolumeData.h>
 #include <Inventor/X3Dnodes/SoX3DKeyDeviceSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DKeySensor.h>
+#include <Inventor/X3Dnodes/SoX3DLayer.h>
+#include <Inventor/X3Dnodes/SoX3DLayerNode.h>
+#include <Inventor/X3Dnodes/SoX3DLayerSet.h>
+#include <Inventor/X3Dnodes/SoX3DLayout.h>
+#include <Inventor/X3Dnodes/SoX3DLayoutGroup.h>
+#include <Inventor/X3Dnodes/SoX3DLayoutLayer.h>
 #include <Inventor/X3Dnodes/SoX3DLinePickSensor.h>
 #include <Inventor/X3Dnodes/SoX3DLocalFog.h>
 #include <Inventor/X3Dnodes/SoX3DLOD.h>
@@ -174,6 +180,8 @@
 #include <Inventor/X3Dnodes/SoX3DScalarDamper.h>
 #include <Inventor/X3Dnodes/SoX3DScalarInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DScene.h>
+#include <Inventor/X3Dnodes/SoX3DScreenFontStyle.h>
+#include <Inventor/X3Dnodes/SoX3DScreenGroup.h>
 #include <Inventor/X3Dnodes/SoX3DScript.h>
 #include <Inventor/X3Dnodes/SoX3DScriptNode.h>
 #include <Inventor/X3Dnodes/SoX3DSegmentedVolumeData.h>
@@ -229,6 +237,7 @@
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>
 #include <Inventor/X3Dnodes/SoX3DViewpointGroup.h>
 #include <Inventor/X3Dnodes/SoX3DViewpointNode.h>
+#include <Inventor/X3Dnodes/SoX3DViewport.h>
 #include <Inventor/X3Dnodes/SoX3DVisibilitySensor.h>
 #include <Inventor/X3Dnodes/SoX3DVolumeData.h>
 #include <Inventor/X3Dnodes/SoX3DVolumeDataNode.h>

@@ -73,7 +73,7 @@ protected:
   void copyContents(const SoFieldContainer * from, SbBool copyconnections) override;
 
 private:
-  void setupUnlit(SoState * state);
+  void setupColor(SoState * state);
   SoX3DFillProperties * getFillProperties(void) const;
   SbBool hasBackMaterial(void) const;
   SbBool isLeftOut(void) const;

@@ -25,7 +25,8 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   volumes volumestyles volumesegments
                   splines localfog twosidedmaterial texturebackground transformsensor cubemap
                   generatedcubemap chasers dampers linepick linepicksurfaces pointpick primitivepick
-                  volumepick pickablegroup picktargets binary convert convertvrml
+                  volumepick pickablegroup picktargets layers layerevents viewport layout
+                  screengroup screentext binary convert convertvrml
                   ${_x3d_scripting})
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})
   set_tests_properties(X3D_${_x3d_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)

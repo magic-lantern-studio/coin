@@ -66,6 +66,7 @@ protected:
 
   virtual void getProperties(Properties & properties) = 0;
   virtual void createFaces(SoX3DMesh & mesh) = 0;
+  void invalidateMesh(void);
 
   void generatePrimitives(SoAction * action) override;
   void computeBBox(SoAction * action, SbBox3f & box, SbVec3f & center) override;

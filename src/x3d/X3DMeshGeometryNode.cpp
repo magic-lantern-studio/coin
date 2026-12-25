@@ -135,6 +135,15 @@ SoX3DMeshGeometryNode::~SoX3DMeshGeometryNode()
   method.
 */
 
+/*!
+  Must be called when the mesh has to change for another reason than that a field has.
+*/
+void
+SoX3DMeshGeometryNode::invalidateMesh(void)
+{
+  PRIVATE(this)->valid = FALSE;
+}
+
 // Makes the mesh if something has changed. The assumption is that the scene
 // graph is not modified while it is being traversed.
 const SoX3DMesh &

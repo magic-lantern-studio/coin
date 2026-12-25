@@ -60,9 +60,7 @@ protected:
   virtual ~SoX3DTransformationNode();
 
   virtual SbMatrix makeMatrix(SoState * state) const = 0;
-
-private:
-  void applyMatrix(SoState * state);
+  virtual void applyMatrix(SoState * state);
 };
 
 #endif // !COIN_SOX3DTRANSFORMATIONNODE_H

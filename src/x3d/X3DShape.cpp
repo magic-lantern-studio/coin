@@ -81,6 +81,8 @@
 #include <Inventor/X3Dnodes/SoX3DAppearance.h>
 #include <Inventor/X3Dnodes/SoX3DFillProperties.h>
 #include <Inventor/X3Dnodes/SoX3DLineGeometryNode.h>
+#include <Inventor/X3Dnodes/SoX3DScreenFontStyle.h>
+#include <Inventor/X3Dnodes/SoX3DText.h>
 #include <Inventor/X3Dnodes/SoX3DTwoSidedMaterial.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
@@ -90,6 +92,7 @@
 #include <Inventor/elements/SoLazyElement.h>
 #include <Inventor/elements/SoMultiTextureEnabledElement.h>
 #include <Inventor/elements/SoOverrideElement.h>
+#include <Inventor/elements/SoTextureOverrideElement.h>
 #include <Inventor/misc/SoState.h>
 #include <Inventor/system/gl.h>
 
@@ -135,11 +138,18 @@ SoX3DShape::~SoX3DShape()
   delete PRIVATE(this);
 }
 
-// Without a material, the shape is white and is not lit.
+// Text with a size in pixels has images of its own, instead of the texture. Without a material, the
+// shape is white and is not lit.
 void
-SoX3DShape::setupUnlit(SoState * state)
+SoX3DShape::setupColor(SoState * state)
 {
   static const uint32_t white = 0xffffffff;
+  SoNode * text = this->geometry.getValue();
+  text = text && text->isOfType(SoX3DText::getClassTypeId()) ? static_cast<SoX3DText *>(text)->fontStyle.getValue() : NULL;
+  if (text && text->isOfType(SoX3DScreenFontStyle::getClassTypeId()) && state->isElementEnabled(SoTextureOverrideElement::getClassStackIndex())) {
+    SoMultiTextureEnabledElement::disableAll(state);
+    SoTextureOverrideElement::setImageOverride(state, TRUE);
+  }
   if (!state->isElementEnabled(SoLazyElement::getClassStackIndex())) return;
 
   SoNode * node = this->appearance.getValue();
@@ -258,7 +268,7 @@ SoX3DShape::doAction(SoAction * action)
 {
   SoState * state = action->getState();
   state->push();
-  this->setupUnlit(state);
+  this->setupColor(state);
   (void) this->getChildren();
   inherited::doAction(action);
   state->pop();
@@ -270,7 +280,7 @@ SoX3DShape::callback(SoCallbackAction * action)
 {
   SoState * state = action->getState();
   state->push();
-  this->setupUnlit(state);
+  this->setupColor(state);
   (void) this->getChildren();
   inherited::callback(action);
   state->pop();
@@ -288,7 +298,7 @@ SoX3DShape::GLRenderBelowPath(SoGLRenderAction * action)
   }
   SoState * state = action->getState();
   state->push();
-  this->setupUnlit(state);
+  this->setupColor(state);
   (void) this->getChildren();
   const SoX3DFillProperties * fill = this->getFillProperties();
   if (!fill || fill->filled.getValue()) this->renderChildren(action, FALSE);
@@ -308,7 +318,7 @@ SoX3DShape::GLRenderInPath(SoGLRenderAction * action)
   }
   SoState * state = action->getState();
   state->push();
-  this->setupUnlit(state);
+  this->setupColor(state);
   (void) this->getChildren();
   const SoX3DFillProperties * fill = this->getFillProperties();
   if (!fill || fill->filled.getValue()) this->renderChildren(action, TRUE);

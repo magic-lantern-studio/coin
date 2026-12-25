@@ -52,7 +52,7 @@ class SoX3DScene;
 // button is pressed, only the sensors which were activated then get events.
 class SoX3DPointer {
 public:
-  SoX3DPointer(void) : pressed(FALSE) { }
+  SoX3DPointer(void) : pressed(FALSE), layer(0) { }
   ~SoX3DPointer();
 
   SbBool isPressed(void) const { return this->pressed; }
@@ -68,7 +68,7 @@ private:
   };
   typedef std::vector<Target> Targets;
 
-  static void find(SoHandleEventAction * action, SoX3DScene * scene, Targets & targets);
+  static void find(SoHandleEventAction * action, SoX3DScene * scene, Targets & targets, int & layer);
   static void assign(Targets & targets, const Targets & source);
   static const Target * find(const Targets & targets, const SoNode * node);
   void press(SoHandleEventAction * action, const SbLine & ray);
@@ -78,6 +78,7 @@ private:
   Targets over; // these have references to the nodes
   Targets active;
   SbBool pressed;
+  int layer; // where the button was pressed
 };
 
 #endif // !COIN_SOX3DPOINTERP_H

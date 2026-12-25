@@ -40,7 +40,6 @@
 
 #include <Inventor/SbLine.h>
 #include <Inventor/SbName.h>
-#include <Inventor/SbViewVolume.h>
 #include <Inventor/SoFullPath.h>
 #include <Inventor/SoPickedPoint.h>
 #include <Inventor/X3Dnodes/SoX3DAnchor.h>
@@ -50,7 +49,6 @@
 #include <Inventor/X3Dnodes/SoX3DViewpointNode.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
 #include <Inventor/actions/SoHandleEventAction.h>
-#include <Inventor/elements/SoViewVolumeElement.h>
 #include <Inventor/events/SoLocation2Event.h>
 #include <Inventor/events/SoMouseButtonEvent.h>
 #include <Inventor/misc/SoChildList.h>
@@ -101,7 +99,7 @@ SoX3DPointer::find(const Targets & targets, const SoNode * node)
 
 // Finds the innermost group with sensors around what is picked.
 void
-SoX3DPointer::find(SoHandleEventAction * action, SoX3DScene * scene, Targets & targets)
+SoX3DPointer::find(SoHandleEventAction * action, SoX3DScene * scene, Targets & targets, int & pickedlayer)
 {
   const SoPickedPoint * picked = action->getPickedPoint();
   if (!picked) return;
@@ -111,6 +109,7 @@ SoX3DPointer::find(SoHandleEventAction * action, SoX3DScene * scene, Targets & t
   for (int i = first + 1; i < path->getLength(); i++) {
     if (path->getNode(i)->isOfType(SoX3DScene::getClassTypeId())) return; // that one has its own
   }
+  pickedlayer = scene->getPickedLayer(path, first);
 
   for (int i = path->getLength() - 1; i >= first && targets.empty(); i--) {
     SoNode * node = path->getNode(i);
@@ -198,10 +197,10 @@ SoX3DPointer::handleEvent(SoHandleEventAction * action, SoX3DScene * scene)
   if (!press && !release && !motion) return FALSE;
 
   Targets targets;
-  find(action, scene, targets);
-  SbLine ray;
-  SoViewVolumeElement::get(action->getState()).projectPointToLine(
-    event->getNormalizedPosition(action->getViewportRegion()), ray);
+  int pickedlayer = 0;
+  find(action, scene, targets, pickedlayer);
+  if (press && !this->pressed) this->layer = pickedlayer;
+  const SbLine ray = scene->getEventRay(action, this->layer);
 
   SoX3DAnchor * anchor = NULL;
   SoX3DScene * names = NULL;

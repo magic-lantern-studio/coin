@@ -37,7 +37,6 @@
 #include <Inventor/fields/SoMFNode.h>
 #include <Inventor/fields/SoSFVec3f.h>
 
-class SoSensor;
 class SoX3DGroupingNodeP;
 
 class COIN_DLL_API SoX3DGroupingNode : public SoX3DChildrenNode {
@@ -59,9 +58,6 @@ protected:
   void copyContents(const SoFieldContainer * from, SbBool copyconnections) override;
 
 private:
-  static void addChildrenCB(void * closure, SoSensor * sensor);
-  static void removeChildrenCB(void * closure, SoSensor * sensor);
-
   SoX3DGroupingNodeP * pimpl;
 };
 
