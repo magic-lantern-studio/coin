@@ -40,7 +40,6 @@
 
 #include <Inventor/C/tidbits.h>
 #include <Inventor/SbName.h>
-#include <Inventor/X3Dnodes/SoX3DScript.h>
 #include <Inventor/fields/SoField.h>
 #include <Inventor/lists/SoFieldList.h>
 #include <Inventor/nodes/SoNode.h>
@@ -48,6 +47,7 @@
 #include "tidbitsp.h"
 #include "x3d/SoX3DContextP.h"
 #include "x3d/SoX3DWeakNodeP.h"
+#include "x3d/SoX3DUserFieldsP.h"
 
 // The instances of prototypes, by their first node. Those which contain others
 // are after them.
@@ -163,9 +163,8 @@ const SoX3DTypeInfo::FieldInfo *
 SoX3DNodeRef::findField(const std::string & name) const
 {
   const SoX3DTypeInfo::FieldInfo * field = this->info ? this->info->findField(name.c_str()) : NULL;
-  if (!field && this->node && this->node->isOfType(SoX3DScript::getClassTypeId())) {
-    field = static_cast<const SoX3DScript *>(this->node)->findUserField(name.c_str());
-  }
+  const SoX3DUserFields * declared = !field && this->node ? SoX3DUserFields::get(this->node) : NULL;
+  if (declared) field = declared->findInfo(name.c_str());
   return field;
 }
 

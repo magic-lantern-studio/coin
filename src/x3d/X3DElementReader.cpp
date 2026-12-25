@@ -57,6 +57,15 @@ SoX3DElementReader::text(const char * text, const size_t length)
   if (!this->open.empty() && this->open.back().hascode) this->open.back().text.append(text, length);
 }
 
+// The spaces between the elements before it are not a part of the code.
+void
+SoX3DElementReader::startSection(void)
+{
+  if (this->open.empty()) return;
+  std::string & text = this->open.back().text;
+  if (text.find_first_not_of(" \t\r\n") == std::string::npos) text.clear();
+}
+
 void
 SoX3DElementReader::end(void)
 {
@@ -100,7 +109,7 @@ SoX3DElementReader::start(const int currentline, const char * name, const char *
   }
 
   const Element parent = this->open.empty() ? DOCUMENT : this->open.back().element;
-  Open element = { EMPTY, std::string(), line, FALSE, std::string() };
+  Open element = { EMPTY, std::string(), line, FALSE, FALSE, std::string(), std::string() };
   if (parent == DOCUMENT) {
     if (strcmp(name, "X3D") != 0) {
       this->builder.error(line, "This is not an X3D file, as the first element is \"%s\".", name);
@@ -131,6 +140,7 @@ SoX3DElementReader::start(const int currentline, const char * name, const char *
     element.element = this->startNode(name, attributes, element.field);
     // The attribute is kept, as the text is after what is in it.
     element.hascode = element.element == NODE && can_have_code(name);
+    element.isscript = strcmp(name, "Script") == 0;
     const char * url = element.hascode ? get_attribute(attributes, "url") : NULL;
     if (url) element.url = url;
   }
@@ -164,7 +174,10 @@ SoX3DElementReader::finish(const int currentline)
   if (element.hascode && element.text.find_first_not_of(" \t\r\n") != std::string::npos) {
     std::vector<std::string> list;
     this->readUrls(element.url.c_str(), list);
-    list.push_back(element.text.substr(element.text.find_first_not_of(" \t\r\n")));
+    // The code of a script starts with the name of the language.
+    const std::string text = element.text.substr(element.text.find_first_not_of(" \t\r\n"));
+    const SbBool isshader = !element.isscript && text.compare(0, 5, "data:") != 0;
+    list.push_back(isshader ? element.text : text);
     this->builder.setURLs(list);
   }
   if (element.element == NODE && !this->builder.endNode(element.line, element.field)) this->failed = TRUE;

@@ -67,6 +67,7 @@
 #include "x3d/SoX3DColorPackerP.h"
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DMeshP.h"
+#include "x3d/SoX3DVertexAttributesP.h"
 
 #ifdef COIN_THREADSAFE
 #include <Inventor/threads/SbMutex.h>
@@ -200,6 +201,7 @@ SoX3DLineGeometryNode::GLRender(SoGLRenderAction * action)
     mb.sendFirst();
     if (!mb.isColorOnly()) glNormal3f(0.0f, 0.0f, 1.0f);
 
+    const SoX3DVertexAttributes attributes(state, this);
     const SbBool points = this->isPoints();
     int color = 0, vertex = 0;
     // The indices can not be used if the color node is overridden.
@@ -213,7 +215,7 @@ SoX3DLineGeometryNode::GLRender(SoGLRenderAction * action)
           color = v.color;
           mb.send(color, TRUE);
         }
-        glVertex3fv(lines.coords[v.coord].getValue());
+        attributes.send(v.coord, lines.coords[v.coord]);
       }
       if (!points) glEnd();
     }

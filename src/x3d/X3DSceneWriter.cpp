@@ -45,7 +45,6 @@
 #include <Inventor/SbString.h>
 #include <Inventor/X3Dnodes/SoX3DInline.h>
 #include <Inventor/X3Dnodes/SoX3DScene.h>
-#include <Inventor/X3Dnodes/SoX3DScript.h>
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/fields/SoMFNode.h>
 #include <Inventor/fields/SoSFNode.h>
@@ -54,6 +53,7 @@
 
 #include "x3d/SoX3DFieldValueP.h"
 #include "x3d/SoX3DSceneBuilderP.h"
+#include "x3d/SoX3DUserFieldsP.h"
 
 SoX3DSceneWriter::SoX3DSceneWriter(SoX3DEncoder & destination)
   : encoder(destination), anglescale(1.0)
@@ -172,10 +172,9 @@ SoX3DSceneWriter::getNodeFields(SoNode * node, const Entry & entry) const
     const NodeField field = { info, FALSE, get_nodes(node->getField(info->name)) };
     if (!field.nodes.empty()) result.push_back(field);
   }
-  if (node->isOfType(SoX3DScript::getClassTypeId())) {
-    const SoX3DScript * script = static_cast<const SoX3DScript *>(node);
-    for (int i = 0; i < script->getNumUserFields(); i++) {
-      const FieldInfo * info = script->getUserField(i);
+  if (const SoX3DUserFields * declared = SoX3DUserFields::get(node)) {
+    for (int i = 0; i < declared->getNum(); i++) {
+      const FieldInfo * info = declared->getInfo(i);
       if (!isNodeField(info) || !can_be_set(info->access)) continue;
       const NodeField field = { info, TRUE, get_nodes(node->getField(info->name)) };
       result.push_back(field);
@@ -272,10 +271,9 @@ for_each_event(SoNode * node, const SoX3DTypeInfo::NodeInfo * info, const SoX3DI
     SoField * field = usable(info->fields[i].access) ? node->getField(info->fields[i].name) : NULL;
     if (field) function(field, info->fields[i].name);
   }
-  if (!node->isOfType(SoX3DScript::getClassTypeId())) return;
-  const SoX3DScript * script = static_cast<const SoX3DScript *>(node);
-  for (int i = 0; i < script->getNumUserFields(); i++) {
-    const SoX3DTypeInfo::FieldInfo * user = script->getUserField(i);
+  const SoX3DUserFields * declared = SoX3DUserFields::get(node);
+  for (int i = 0; declared && i < declared->getNum(); i++) {
+    const SoX3DTypeInfo::FieldInfo * user = declared->getInfo(i);
     SoField * field = usable(user->access) ? node->getField(user->name) : NULL;
     if (field) function(field, user->name);
   }
@@ -560,10 +558,10 @@ SoX3DSceneWriter::writeFields(SoNode * node, const Entry & entry)
   }
 
   const std::vector<NodeField> fields = this->getNodeFields(node, entry);
-  if (node->isOfType(SoX3DScript::getClassTypeId()) && !entry.links) {
-    const SoX3DScript * script = static_cast<const SoX3DScript *>(node);
-    for (int i = 0; i < script->getNumUserFields(); i++) {
-      const FieldInfo * info = script->getUserField(i);
+  const SoX3DUserFields * declared = SoX3DUserFields::get(node);
+  if (declared && !entry.links) {
+    for (int i = 0; i < declared->getNum(); i++) {
+      const FieldInfo * info = declared->getInfo(i);
       const SoX3DEncoder::Declaration declaration = { info->access, info->type, info->name };
       const SoField * value = isValueField(info) ? node->getField(info->name) : NULL;
       if (value) {

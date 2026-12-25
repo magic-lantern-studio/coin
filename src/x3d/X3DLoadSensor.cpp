@@ -97,6 +97,9 @@
 
 #include <Inventor/SbImage.h>
 #include <Inventor/X3Dnodes/SoX3DInline.h>
+#include <Inventor/X3Dnodes/SoX3DPackagedShader.h>
+#include <Inventor/X3Dnodes/SoX3DShaderPart.h>
+#include <Inventor/X3Dnodes/SoX3DShaderProgram.h>
 #include <Inventor/X3Dnodes/SoX3DSoundSourceNode.h>
 #include <Inventor/X3Dnodes/SoX3DTexture2DNode.h>
 #include <Inventor/fields/SoMFString.h>
@@ -151,6 +154,13 @@ SoX3DLoadSensorP::getStatus(SoNode * node)
   if (node->isOfType(SoX3DSoundSourceNode::getClassTypeId())) {
     return static_cast<SoX3DSoundSourceNode *>(node)->getDuration() > 0.0 ? LOADED : FAILED;
   }
+  if (node->isOfType(SoX3DShaderPart::getClassTypeId())) {
+    return static_cast<SoX3DShaderPart *>(node)->getSource().getLength() > 0 ? LOADED : FAILED;
+  }
+  if (node->isOfType(SoX3DShaderProgram::getClassTypeId())) {
+    return static_cast<SoX3DShaderProgram *>(node)->getSource().getLength() > 0 ? LOADED : FAILED;
+  }
+  if (node->isOfType(SoX3DPackagedShader::getClassTypeId())) return FAILED; // there is no format for them
   return IGNORED;
 }
 

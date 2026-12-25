@@ -48,7 +48,8 @@
 
 /*!
   \var SoMFNode SoX3DUnlitGeometryNode::attrib
-  Vertex attributes for shader nodes. Not used yet.
+  Values for the vertices which are used by shaders, as nodes which are derived from
+  SoX3DVertexAttributeNode.
 */
 
 /*!

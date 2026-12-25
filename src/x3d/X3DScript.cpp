@@ -71,7 +71,6 @@
 #include <Inventor/X3Dnodes/SoX3DScene.h>
 #include <Inventor/X3Dnodes/SoX3DScriptEngine.h>
 #include <Inventor/errors/SoDebugError.h>
-#include <Inventor/fields/SoFieldData.h>
 #include <Inventor/fields/SoMFNode.h>
 #include <Inventor/fields/SoSFNode.h>
 #include <Inventor/fields/SoSFTime.h>
@@ -87,23 +86,23 @@
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DUpdatesP.h"
 #include "x3d/SoX3DUrlP.h"
+#include "x3d/SoX3DUserFieldsP.h"
 
 class SoX3DScriptP {
 public:
   SoX3DScriptP(SoX3DScript * script)
-    : master(script), fielddata(NULL), engine(NULL), loaded(FALSE), active(FALSE), left(FALSE), changed(FALSE),
+    : master(script), engine(NULL), loaded(FALSE), active(FALSE), left(FALSE), changed(FALSE),
       numcalls(0), sensor(loadCB, this), timesensor(timeCB, this)
   {
     this->sensor.setPriority(1); // before the scene is rendered
     this->timesensor.setPriority(0);
   }
 
-  // A field which is not in all scripts.
-  struct UserField {
-    UserField(SoX3DScriptP * script) : owner(script), field(NULL), sensor(eventCB, this) { this->sensor.setPriority(0); }
+  // For a field which has been added and gets events.
+  struct Input {
+    Input(SoX3DScriptP * script) : owner(script), name(NULL), field(NULL), sensor(eventCB, this) { this->sensor.setPriority(0); }
     SoX3DScriptP * owner;
-    std::string name, type;
-    SoX3DTypeInfo::FieldInfo info; // this uses the strings
+    const char * name;
     SoField * field;
     SoX3DFieldSensor sensor;
     std::unique_ptr<SoField> event; // its value, if the field has another one already
@@ -115,11 +114,11 @@ public:
   static void endCB(void * closure);
   void load(void);
   void unload(void);
+  void attachInputs(void);
   template <class Function> void call(const Function & function);
 
   SoX3DScript * master;
-  SoFieldData * fielddata;
-  std::vector<std::unique_ptr<UserField> > fields;
+  std::vector<std::unique_ptr<Input> > inputs;
   std::shared_ptr<SoX3DContext> context;
   SoX3DUrl::Directories directories;
   SoX3DScriptEngine * engine;
@@ -209,6 +208,25 @@ SoX3DScriptP::unload(void)
   this->engine = NULL;
 }
 
+// Also for fields which have been added since the last time.
+void
+SoX3DScriptP::attachInputs(void)
+{
+  const SoX3DUserFields & fields = *PUBLIC(this)->userfields;
+  for (int i = 0; i < fields.getNum(); i++) {
+    const SoX3DTypeInfo::FieldInfo * info = fields.getInfo(i);
+    if (info->access != SoX3DTypeInfo::INPUT_ONLY && info->access != SoX3DTypeInfo::INPUT_OUTPUT) continue;
+    SbBool attached = FALSE;
+    for (size_t j = 0; j < this->inputs.size() && !attached; j++) attached = this->inputs[j]->field == fields.getField(i);
+    if (attached) continue;
+    std::unique_ptr<Input> input(new Input(this));
+    input->name = info->name;
+    input->field = fields.getField(i);
+    input->sensor.attach(input->field);
+    this->inputs.push_back(std::move(input));
+  }
+}
+
 void
 SoX3DScriptP::loadCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor))
 {
@@ -235,7 +253,7 @@ SoX3DScriptP::timeCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor))
 void
 SoX3DScriptP::eventCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor))
 {
-  UserField * field = static_cast<UserField *>(closure);
+  Input * field = static_cast<Input *>(closure);
   SoX3DScriptP * thisp = field->owner;
   const std::unique_ptr<SoField> event = std::move(field->event);
   if (thisp->left) return;
@@ -245,7 +263,7 @@ SoX3DScriptP::eventCB(void * closure, SoSensor * COIN_UNUSED_ARG(sensor))
   if (!thisp->changed) thisp->load();
   if (thisp->engine) {
     SoX3DEvents::callAtEnd(endCB, thisp);
-    thisp->call([&](SoX3DScriptEngine * current) { current->processEvent(field->info.name, event ? *event : *field->field, time); });
+    thisp->call([&](SoX3DScriptEngine * current) { current->processEvent(field->name, event ? *event : *field->field, time); });
   }
 }
 
@@ -256,24 +274,7 @@ SoX3DScriptP::endCB(void * closure)
   if (thisp->engine) thisp->call([](SoX3DScriptEngine * current) { current->eventsProcessed(); });
 }
 
-// Coin does not initialize the value of all types.
-static void
-init_value(SoField * field, const char * type)
-{
-  static const struct { const char * type, * value; } values[] = {
-    { "SFBool", "FALSE" }, { "SFInt32", "0" }, { "SFFloat", "0" }, { "SFDouble", "0" }, { "SFTime", "0" },
-    { "SFVec2f", "0 0" }, { "SFVec2d", "0 0" }, { "SFVec3f", "0 0 0" }, { "SFVec3d", "0 0 0" },
-    { "SFVec4f", "0 0 0 1" }, { "SFVec4d", "0 0 0 1" }, { "SFColor", "0 0 0" }, { "SFColorRGBA", "0 0 0 0" },
-    { "SFRotation", "0 0 1 0" }, { "SFImage", "0 0 0" },
-    { "SFMatrix3f", "1 0 0 0 1 0 0 0 1" }, { "SFMatrix3d", "1 0 0 0 1 0 0 0 1" },
-    { "SFMatrix4f", "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1" }, { "SFMatrix4d", "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1" }
-  };
-  for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
-    if (strcmp(type, values[i].type) == 0) (void) field->set(values[i].value);
-  }
-}
-
-SoType SoX3DScript::classTypeId STATIC_SOTYPE_INIT;
+SO_X3D_USER_FIELDS_NODE_SOURCE(SoX3DScript)
 
 /*!
   \copydetails SoNode::initClass(void)
@@ -281,32 +282,43 @@ SoType SoX3DScript::classTypeId STATIC_SOTYPE_INIT;
 void
 SoX3DScript::initClass(void)
 {
-  classTypeId = SoType::createType(inherited::getClassTypeId(), SbName("X3DScript"), createInstance,
-                                   SoNode::nextActionMethodIndex++);
-  SoNode::setCompatibilityTypes(classTypeId, SO_FROM_COIN_4_0);
+  SO_X3D_USER_FIELDS_NODE_INIT_CLASS(SoX3DScript, "X3DScript");
 }
 
 /*!
+  \fn SoType SoX3DScript::getClassTypeId(void)
   Returns the type of this class.
 */
-SoType
-SoX3DScript::getClassTypeId(void)
+
+/*!
+  Adds a field with a \a type such as "SFVec3f". Returns \c NULL if there is no such
+  type, or there is already a field with the \a name.
+
+  Events for fields which are \c INPUT_ONLY or \c INPUT_OUTPUT are given to the
+  script.
+*/
+SoField *
+SoX3DScript::addField(const SoX3DTypeInfo::AccessType access, const char * type, const char * name)
 {
-  return classTypeId;
+  SoField * field = this->userfields->add(access, type, name);
+  if (field && PRIVATE(this)->active) PRIVATE(this)->attachInputs();
+  return field;
 }
 
-// Doc in parent
-SoType
-SoX3DScript::getTypeId(void) const
-{
-  return classTypeId;
-}
+/*!
+  \fn int SoX3DScript::getNumUserFields(void) const
+  Returns how many fields have been added to this node.
+*/
 
-void *
-SoX3DScript::createInstance(void)
-{
-  return new SoX3DScript;
-}
+/*!
+  \fn const SoX3DTypeInfo::FieldInfo * SoX3DScript::getUserField(const int index) const
+  Returns one of the fields which have been added.
+*/
+
+/*!
+  \fn const SoX3DTypeInfo::FieldInfo * SoX3DScript::findUserField(const char * name) const
+  Returns the field with the \a name, or \c NULL if none has been added.
+*/
 
 /*!
   Constructor.
@@ -318,17 +330,12 @@ SoX3DScript::SoX3DScript(void)
   // macros for other nodes.
   this->isBuiltIn = TRUE;
   this->directOutput.setValue(FALSE);
-  this->directOutput.setDefault(TRUE);
-  this->directOutput.setContainer(this);
   this->mustEvaluate.setValue(FALSE);
-  this->mustEvaluate.setDefault(TRUE);
-  this->mustEvaluate.setContainer(this);
-  SoFieldData * data = new SoFieldData;
-  data->addField(this, "metadata", &this->metadata);
-  data->addField(this, "url", &this->url);
-  data->addField(this, "directOutput", &this->directOutput);
-  data->addField(this, "mustEvaluate", &this->mustEvaluate);
-  PRIVATE(this)->fielddata = data;
+  this->userfields = new SoX3DUserFields(this);
+  this->userfields->addStandard(this->metadata, "metadata", SoX3DTypeInfo::INPUT_OUTPUT);
+  this->userfields->addStandard(this->url, "url", SoX3DTypeInfo::INPUT_OUTPUT);
+  this->userfields->addStandard(this->directOutput, "directOutput", SoX3DTypeInfo::INITIALIZE_ONLY);
+  this->userfields->addStandard(this->mustEvaluate, "mustEvaluate", SoX3DTypeInfo::INITIALIZE_ONLY);
   PRIVATE(this)->directories = SoX3DUrl::getReadDirectories();
 }
 
@@ -347,90 +354,11 @@ SoX3DScript::~SoX3DScript()
     PRIVATE(this)->context->getScene()->removeScript(this);
   }
   SoX3DScriptP * pimpl = PRIVATE(this);
-  for (size_t i = 0; i < pimpl->fields.size(); i++) {
-    pimpl->fields[i]->sensor.detach();
-    delete pimpl->fields[i]->field;
-  }
-  // The other fields are destroyed later, and can ask for this.
-  delete pimpl->fielddata;
-  pimpl->fielddata = NULL;
   PRIVATE(this) = NULL;
   delete pimpl;
-}
-
-// Doc in parent
-const SoFieldData *
-SoX3DScript::getFieldData(void) const
-{
-  return PRIVATE(this) && PRIVATE(this)->fielddata ? PRIVATE(this)->fielddata : inherited::getFieldData();
-}
-
-/*!
-  Adds a field with a \a type such as "SFVec3f". Returns \c NULL if there is no such
-  type, or there is already a field with the \a name.
-
-  Events for fields which are \c INPUT_ONLY or \c INPUT_OUTPUT are given to the
-  script.
-*/
-SoField *
-SoX3DScript::addField(const SoX3DTypeInfo::AccessType access, const char * type, const char * name)
-{
-  const std::string text = type;
-  const SoType fieldtype = SoType::fromName(text == "SFMatrix4f" ? "SFMatrix" : text == "MFMatrix4f" ? "MFMatrix" : type);
-  if (fieldtype.isBad() || !fieldtype.isDerivedFrom(SoField::getClassTypeId()) || !fieldtype.canCreateInstance() ||
-      !*name || this->getField(name)) return NULL;
-  std::unique_ptr<SoX3DScriptP::UserField> added(new SoX3DScriptP::UserField(PRIVATE(this)));
-  added->name = name;
-  added->type = type;
-  const SoX3DTypeInfo::FieldInfo info = {
-    added->name.c_str(), added->type.c_str(), access, 1, NULL, NULL, NULL, FALSE, NULL, FALSE
-  };
-  added->info = info;
-  SoField * field = static_cast<SoField *>(fieldtype.createInstance());
-  added->field = field;
-  static const int fieldtypes[] = {
-    SoField::NORMAL_FIELD, SoField::EVENTIN_FIELD, SoField::EVENTOUT_FIELD, SoField::EXPOSED_FIELD
-  };
-  init_value(field, type);
-  field->setDefault(TRUE);
-  field->setFieldType(fieldtypes[access]);
-  field->setContainer(this);
-  PRIVATE(this)->fielddata->addField(this, name, field);
-  if (PRIVATE(this)->active && (access == SoX3DTypeInfo::INPUT_ONLY || access == SoX3DTypeInfo::INPUT_OUTPUT)) {
-    added->sensor.attach(field);
-  }
-  PRIVATE(this)->fields.push_back(std::move(added));
-  return field;
-}
-
-/*!
-  Returns how many fields have been added to this node.
-*/
-int
-SoX3DScript::getNumUserFields(void) const
-{
-  return int(PRIVATE(this)->fields.size());
-}
-
-/*!
-  Returns one of the fields which have been added.
-*/
-const SoX3DTypeInfo::FieldInfo *
-SoX3DScript::getUserField(const int index) const
-{
-  return &PRIVATE(this)->fields[index]->info;
-}
-
-/*!
-  Returns the field with the \a name, or \c NULL if none has been added.
-*/
-const SoX3DTypeInfo::FieldInfo *
-SoX3DScript::findUserField(const char * name) const
-{
-  for (size_t i = 0; i < PRIVATE(this)->fields.size(); i++) {
-    if (PRIVATE(this)->fields[i]->name == name) return &PRIVATE(this)->fields[i]->info;
-  }
-  return NULL;
+  SoX3DUserFields * fields = this->userfields;
+  this->userfields = NULL;
+  delete fields;
 }
 
 /*!
@@ -480,11 +408,7 @@ SoX3DScript::activate(void)
 {
   if (PRIVATE(this)->active || PRIVATE(this)->left) return;
   PRIVATE(this)->active = TRUE;
-  for (size_t i = 0; i < PRIVATE(this)->fields.size(); i++) {
-    SoX3DScriptP::UserField & field = *PRIVATE(this)->fields[i];
-    if (field.info.access != SoX3DTypeInfo::INPUT_ONLY && field.info.access != SoX3DTypeInfo::INPUT_OUTPUT) continue;
-    field.sensor.attach(field.field);
-  }
+  PRIVATE(this)->attachInputs();
 }
 
 // The scene is being destroyed. The nodes in the fields can contain the script, so
@@ -494,12 +418,13 @@ SoX3DScript::leaveScene(void)
 {
   if (PRIVATE(this)->left) return;
   this->ref();
-  for (size_t i = 0; i < PRIVATE(this)->fields.size(); i++) PRIVATE(this)->fields[i]->sensor.detach();
+  // One of the sensors can be what has caused this.
+  for (size_t i = 0; i < PRIVATE(this)->inputs.size(); i++) PRIVATE(this)->inputs[i]->sensor.detach();
   if (PRIVATE(this)->numcalls == 0) PRIVATE(this)->unload();
   PRIVATE(this)->left = TRUE;
   PRIVATE(this)->active = FALSE;
-  for (size_t i = 0; i < PRIVATE(this)->fields.size(); i++) {
-    SoField * field = PRIVATE(this)->fields[i]->field;
+  for (int i = 0; i < this->userfields->getNum(); i++) {
+    SoField * field = this->userfields->getField(i);
     if (field->isOfType(SoSFNode::getClassTypeId())) static_cast<SoSFNode *>(field)->setValue(NULL);
     else if (field->isOfType(SoMFNode::getClassTypeId())) static_cast<SoMFNode *>(field)->setNum(0);
   }
@@ -510,9 +435,9 @@ SoX3DScript::leaveScene(void)
 void
 SoX3DScript::setOwnField(SoField * field, const SoField & value)
 {
-  SoX3DScriptP::UserField * found = NULL;
-  for (size_t i = 0; i < PRIVATE(this)->fields.size(); i++) {
-    if (PRIVATE(this)->fields[i]->field == field) found = PRIVATE(this)->fields[i].get();
+  SoX3DScriptP::Input * found = NULL;
+  for (size_t i = 0; i < PRIVATE(this)->inputs.size(); i++) {
+    if (PRIVATE(this)->inputs[i]->field == field) found = PRIVATE(this)->inputs[i].get();
   }
   const SbBool attached = found && found->sensor.getAttachedField() != NULL;
   // An event can be waiting, which must not get lost.
@@ -541,10 +466,8 @@ SoX3DScript::copyContents(const SoFieldContainer * from, SbBool copyconnections)
 {
   const SoX3DScript * source = static_cast<const SoX3DScript *>(from);
   PRIVATE(this)->directories = PRIVATE(source)->directories;
-  for (int i = 0; i < source->getNumUserFields(); i++) {
-    const SoX3DTypeInfo::FieldInfo * field = source->getUserField(i);
-    (void) this->addField(field->access, field->type, field->name);
-  }
+  this->userfields->add(*source->userfields);
+  if (PRIVATE(this)->active) PRIVATE(this)->attachInputs();
   inherited::copyContents(from, copyconnections);
   if (this->url.getNum() > 0) PRIVATE(this)->sensor.schedule();
 }

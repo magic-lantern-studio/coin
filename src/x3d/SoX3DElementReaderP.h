@@ -54,6 +54,7 @@ public:
   // a NULL at the end.
   void start(const int line, const char * name, const char ** attributes);
   void text(const char * text, const size_t length);
+  void startSection(void); // a CDATA section
   void finish(const int line);
   // Must be called after the last element.
   void end(void);
@@ -75,6 +76,7 @@ private:
     std::string field; // containerField of a node, or the field it must have
     int line;
     SbBool hascode;    // it can have text, which is one more URL
+    SbBool isscript;
     std::string text, url;
   };
 

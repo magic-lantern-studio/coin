@@ -188,6 +188,22 @@ SoX3DMesh::addTriangle(const int a, const int b, const int c)
 }
 
 void
+SoX3DMesh::addQuad(const int a, const int b, const int c, const int d)
+{
+  const Corner facecorners[] = { { a, a, a, a }, { b, b, b, b }, { c, c, c, c }, { d, d, d, d }, { a, a, a, a } };
+  // It is split at its first corner. If that would be outside, the next one is right.
+  int first = 0;
+  const int num = this->source.numcoords;
+  if (is_valid(a, num) && is_valid(b, num) && is_valid(c, num) && is_valid(d, num)) {
+    const SbVec3f & origin = this->coords[a];
+    const SbVec3f diagonal = this->coords[c] - origin;
+    const SbVec3f normals[] = { (this->coords[b] - origin).cross(diagonal), diagonal.cross(this->coords[d] - origin) };
+    if (normals[0].dot(normals[1]) < 0.0f) first = 1;
+  }
+  this->addFace(facecorners + first, 4, TRUE);
+}
+
+void
 SoX3DMesh::end(const SbBool normalpervertex, const float creaseangle, const SbBool convex)
 {
   if (this->source.numnormals == 0) this->generateNormals(normalpervertex, creaseangle);

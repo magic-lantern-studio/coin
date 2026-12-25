@@ -18,6 +18,10 @@ set(COIN_X3D_FILES
 	X3DBooleanTrigger.cpp
 	X3DBox.cpp
 	X3DBrowser.cpp
+	X3DCADAssembly.cpp
+	X3DCADFace.cpp
+	X3DCADLayer.cpp
+	X3DCADPart.cpp
 	X3DClassicEncoder.cpp
 	X3DClassicReader.cpp
 	X3DCollision.cpp
@@ -25,6 +29,7 @@ set(COIN_X3D_FILES
 	X3DColorInterpolator.cpp
 	X3DColorRGBA.cpp
 	X3DComposedGeometryNode.cpp
+	X3DComposedShader.cpp
 	X3DCone.cpp
 	X3DContext.cpp
 	X3DCoordinate.cpp
@@ -47,14 +52,17 @@ set(COIN_X3D_FILES
 	X3DFieldRef.cpp
 	X3DFieldValue.cpp
 	X3DFields.cpp
+	X3DFloatVertexAttribute.cpp
 	X3DFog.cpp
 	X3DFontStyle.cpp
 	X3DGeometryNode.cpp
+	X3DGLSLProgram.cpp
 	X3DGroup.cpp
 	X3DGroupingNode.cpp
 	X3DImageTexture.cpp
 	X3DIndexedFaceSet.cpp
 	X3DIndexedLineSet.cpp
+	X3DIndexedQuadSet.cpp
 	X3DIndexedTriangleFanSet.cpp
 	X3DIndexedTriangleSet.cpp
 	X3DIndexedTriangleStripSet.cpp
@@ -72,6 +80,8 @@ set(COIN_X3D_FILES
 	X3DLineSet.cpp
 	X3DLoadSensor.cpp
 	X3DMaterial.cpp
+	X3DMatrix3VertexAttribute.cpp
+	X3DMatrix4VertexAttribute.cpp
 	X3DMesh.cpp
 	X3DMeshGeometryNode.cpp
 	X3DMetadataBoolean.cpp
@@ -92,6 +102,7 @@ set(COIN_X3D_FILES
 	X3DNormalInterpolator.cpp
 	X3DOrientationInterpolator.cpp
 	X3DOwnCoordinates.cpp
+	X3DPackagedShader.cpp
 	X3DPixelTexture.cpp
 	X3DPlaneSensor.cpp
 	X3DPointLight.cpp
@@ -101,8 +112,10 @@ set(COIN_X3D_FILES
 	X3DPolyline2D.cpp
 	X3DPolypoint2D.cpp
 	X3DPositionInterpolator.cpp
+	X3DProgramShader.cpp
 	X3DProtoDeclaration.cpp
 	X3DProximitySensor.cpp
+	X3DQuadSet.cpp
 	X3DRectangle2D.cpp
 	X3DRoute.cpp
 	X3DScalarInterpolator.cpp
@@ -114,6 +127,10 @@ set(COIN_X3D_FILES
 	X3DScriptNode.cpp
 	X3DSelectorNode.cpp
 	X3DSequencerNode.cpp
+	X3DShaderNode.cpp
+	X3DShaderPart.cpp
+	X3DShaderProgram.cpp
+	X3DShaderSource.cpp
 	X3DShape.cpp
 	X3DSound.cpp
 	X3DSoundSourceNode.cpp
@@ -142,7 +159,10 @@ set(COIN_X3D_FILES
 	X3DUnlitGeometryNode.cpp
 	X3DUpdates.cpp
 	X3DUrl.cpp
+	X3DUserFields.cpp
 	X3DValueParser.cpp
+	X3DVertexAttributeNode.cpp
+	X3DVertexAttributes.cpp
 	X3DViewpoint.cpp
 	X3DViewpointNode.cpp
 	X3DVisibilitySensor.cpp

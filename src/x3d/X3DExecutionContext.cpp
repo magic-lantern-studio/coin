@@ -61,7 +61,6 @@
 
 #include <Inventor/X3Dnodes/SoX3DInline.h>
 #include <Inventor/X3Dnodes/SoX3DScene.h>
-#include <Inventor/X3Dnodes/SoX3DScript.h>
 #include <Inventor/errors/SoDebugError.h>
 
 #include "x3d/SoX3DContextP.h"
@@ -69,6 +68,7 @@
 #include "x3d/SoX3DProtoDeclarationP.h"
 #include "x3d/SoX3DRouteP.h"
 #include "x3d/SoX3DSceneBuilderP.h"
+#include "x3d/SoX3DUserFieldsP.h"
 
 #define PRIVATE(obj) ((obj)->pimpl)
 
@@ -486,8 +486,8 @@ SoX3DExecutionContext::getNumFields(SoNode * node) const
   const SoX3DNodeRef ref = SoX3DContext::getRef(node, PRIVATE(this).get());
   if (ref.links) return int(ref.links->order.size());
   if (!ref.info) return 0;
-  const SbBool isscript = node->isOfType(SoX3DScript::getClassTypeId());
-  return ref.info->numfields + (isscript ? static_cast<SoX3DScript *>(node)->getNumUserFields() : 0);
+  const SoX3DUserFields * declared = SoX3DUserFields::get(node);
+  return ref.info->numfields + (declared ? declared->getNum() : 0);
 }
 
 /*!
@@ -500,7 +500,7 @@ SoX3DExecutionContext::getField(SoNode * node, const int index) const
   const SoX3DNodeRef ref = SoX3DContext::getRef(node, PRIVATE(this).get());
   if (ref.links) return this->getField(node, ref.links->order[index].c_str());
   if (index < ref.info->numfields) return this->getField(node, ref.info->fields[index].name);
-  return this->getField(node, static_cast<SoX3DScript *>(node)->getUserField(index - ref.info->numfields)->name);
+  return this->getField(node, SoX3DUserFields::get(node)->getInfo(index - ref.info->numfields)->name);
 }
 
 /*!

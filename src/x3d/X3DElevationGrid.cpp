@@ -49,7 +49,8 @@
 
 /*!
   \var SoMFNode SoX3DElevationGrid::attrib
-  Attributes for shaders. Not used yet.
+  Values for the vertices which are used by shaders, as nodes which are derived from
+  SoX3DVertexAttributeNode.
 */
 
 /*!

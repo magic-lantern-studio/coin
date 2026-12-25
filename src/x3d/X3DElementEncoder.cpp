@@ -41,6 +41,7 @@
 #include <cstring>
 
 #include "x3d/SoX3DFieldValueP.h"
+#include "x3d/SoX3DShaderSourceP.h"
 
 // Writes the elements of the XML encoding, see ISO/IEC 19776-1. The binary encoding
 // has the same ones.
@@ -71,7 +72,7 @@ public:
 
 private:
   struct Open {
-    SbBool instance, script;
+    SbBool instance, script, shader;
     std::string code;
   };
   void startNode(const Node & node);
@@ -167,7 +168,8 @@ SoX3DElementEncoder::beginNode(const Node & node)
   this->startNode(node);
   if (!node.name.empty()) this->infoset->attribute("DEF", node.name);
   if (!node.container.empty()) this->infoset->attribute("containerField", node.container);
-  const Open open = { node.instance, !node.instance && node.type == "Script", std::string() };
+  const Open open = { node.instance, !node.instance && node.type == "Script",
+    !node.instance && (node.type == "ShaderPart" || node.type == "ShaderProgram"), std::string() };
   this->nodes.push_back(open);
 }
 
@@ -205,6 +207,16 @@ SoX3DElementEncoder::value(const std::string & field, const SoX3DFieldValue & va
     const std::string & last = value.strings.back();
     for (int i = 0; i < 3; i++) {
       if (last.compare(0, strlen(schemes[i]), schemes[i]) != 0 || !this->infoset->canHaveText(last)) continue;
+      node.code = last;
+      const std::vector<std::string> others(value.strings.begin(), value.strings.end() - 1);
+      if (!others.empty()) this->infoset->attribute("url", SoX3DFieldValue(others));
+      return;
+    }
+  }
+  // So are shaders.
+  if (node.shader && field == "url" && !value.strings.empty()) {
+    const std::string & last = value.strings.back();
+    if (SoX3DShaderSource::isCode(last.c_str()) && this->infoset->canHaveText(last)) {
       node.code = last;
       const std::vector<std::string> others(value.strings.begin(), value.strings.end() - 1);
       if (!others.empty()) this->infoset->attribute("url", SoX3DFieldValue(others));

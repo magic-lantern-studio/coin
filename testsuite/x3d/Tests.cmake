@@ -11,7 +11,7 @@ if(HAVE_X3D_SCRIPTING)
 endif()
 foreach(_x3d_case typeinfo nodes fields group io box material interpolator render
                   shapes transform properties interpolators
-                  faceset trianglesets lines shapenode rendershapes
+                  faceset trianglesets quadsets cad lines shapenode rendershapes
                   textures texcoords rendertextures
                   lights bindable time background
                   events switch elevationgrid pointlights
@@ -20,7 +20,7 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   prototypes externalfiles
                   extrusion geometry2d text lod billboard collision
                   fog lineproperties loadsensor audio movie script browser
-                  writescene binary convert convertvrml
+                  writescene shaders shaderfields vertexattributes binary convert convertvrml
                   ${_x3d_scripting})
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})
   set_tests_properties(X3D_${_x3d_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)

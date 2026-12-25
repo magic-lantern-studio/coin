@@ -40,6 +40,7 @@
 
 class SoFieldData;
 class SoX3DScriptP;
+class SoX3DUserFields;
 
 class COIN_DLL_API SoX3DScript : public SoX3DScriptNode {
   typedef SoX3DScriptNode inherited;
@@ -79,6 +80,7 @@ private:
   friend class SoX3DSceneBuilder;
   friend class SoX3DScriptP;
   friend class SoX3DUpdates;
+  friend class SoX3DUserFields;
   void setContext(const std::shared_ptr<SoX3DContext> & context);
   const std::shared_ptr<SoX3DContext> & getContext(void) const;
   void run(void (*function)(void * closure), void * closure);
@@ -87,6 +89,7 @@ private:
   void setOwnField(SoField * field, const SoField & value);
 
   SoX3DScriptP * pimpl;
+  SoX3DUserFields * userfields;
 };
 
 #endif // !COIN_SOX3DSCRIPT_H

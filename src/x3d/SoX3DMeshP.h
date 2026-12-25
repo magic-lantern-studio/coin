@@ -78,6 +78,8 @@ public:
   void addFace(const Corner * corners, const int num, const SbBool convexface = FALSE);
   // Adds a triangle where all the properties use the same index.
   void addTriangle(const int a, const int b, const int c);
+  // The same for a quadrilateral, which does not have to be convex.
+  void addQuad(const int a, const int b, const int c, const int d);
   void end(const SbBool normalpervertex, const float creaseangle, const SbBool convex);
 
   int getNumTriangles(void) const { return int(this->faces.size()); }

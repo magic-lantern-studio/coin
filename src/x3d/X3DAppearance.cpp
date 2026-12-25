@@ -58,7 +58,7 @@
 
 /*!
   \var SoSFNode SoX3DAppearance::lineProperties
-  How lines are drawn. Not used yet.
+  How lines are drawn, as an SoX3DLineProperties node.
 */
 
 /*!
@@ -68,7 +68,8 @@
 
 /*!
   \var SoMFNode SoX3DAppearance::shaders
-  Shader programs. Not used yet.
+  Shaders, as nodes which are derived from SoX3DShaderNode. The first one which works is
+  used.
 */
 
 /*!
@@ -85,6 +86,7 @@
 
 #include <Inventor/X3Dnodes/SoX3DMultiTexture.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTextureTransform.h>
+#include <Inventor/X3Dnodes/SoX3DShaderNode.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
@@ -150,6 +152,9 @@ SoX3DAppearance::getChildren(void) const
     if (this->material.getValue()) nodes.push_back(this->material.getValue());
     if (this->texture.getValue()) nodes.push_back(this->texture.getValue());
     if (this->textureTransform.getValue()) nodes.push_back(this->textureTransform.getValue());
+    for (int i = 0; i < this->shaders.getNum(); i++) {
+      if (this->shaders[i]) nodes.push_back(this->shaders[i]);
+    }
     PRIVATE(this)->update(PRIVATE(this)->children, nodes);
   }
   return &PRIVATE(this)->children;
@@ -215,6 +220,26 @@ void
 SoX3DAppearance::GLRender(SoGLRenderAction * action)
 {
   this->setupState(action);
+  if (this->shaders.getNum() > 0) this->useShader(action);
+}
+
+// Uses the first shader which works.
+void
+SoX3DAppearance::useShader(SoGLRenderAction * action)
+{
+  SbBool found = FALSE;
+  for (int i = 0; i < this->shaders.getNum(); i++) {
+    SoNode * node = this->shaders[i];
+    if (!node || !node->isOfType(SoX3DShaderNode::getClassTypeId())) continue;
+    SoX3DShaderNode * shader = static_cast<SoX3DShaderNode *>(node);
+    const SbBool used = !found && shader->use(action);
+    shader->setSelected(used);
+    if (used) found = TRUE;
+  }
+  for (int i = 0; i < this->shaders.getNum() && !found; i++) {
+    SoNode * node = this->shaders[i];
+    if (node && node->isOfType(SoX3DShaderNode::getClassTypeId())) static_cast<SoX3DShaderNode *>(node)->reportLanguage();
+  }
 }
 
 // Doc in parent
@@ -265,7 +290,8 @@ SoX3DAppearance::notify(SoNotList * list)
   if (PRIVATE(this)->isUpdating() || list->getLastRec()->getType() == SoNotRec::PARENT) return;
 
   SoField * field = list->getLastField();
-  if (field == &this->lineProperties || field == &this->material || field == &this->texture || field == &this->textureTransform) {
+  if (field == &this->lineProperties || field == &this->material || field == &this->texture ||
+      field == &this->textureTransform || field == &this->shaders) {
     PRIVATE(this)->invalidate();
     // Update the list right away, so that paths through this node are correct
     // when an action is applied to them. A connected field must not be

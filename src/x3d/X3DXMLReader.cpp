@@ -73,6 +73,9 @@ private:
   static void XMLCALL textCB(void * closure, const XML_Char * text, int length) {
     static_cast<SoX3DXMLReader *>(closure)->elements.text(text, length);
   }
+  static void XMLCALL sectionCB(void * closure) {
+    static_cast<SoX3DXMLReader *>(closure)->elements.startSection();
+  }
   static void XMLCALL entityCB(void * closure, const XML_Char * name, int isparameter,
                                const XML_Char * value, int length, const XML_Char * base,
                                const XML_Char * systemid, const XML_Char * publicid,
@@ -95,6 +98,7 @@ SoX3DXMLReader::SoX3DXMLReader(SoX3DSceneBuilder & scenebuilder)
   XML_SetUserData(this->parser, this);
   XML_SetElementHandler(this->parser, startCB, endCB);
   XML_SetCharacterDataHandler(this->parser, textCB);
+  XML_SetStartCdataSectionHandler(this->parser, sectionCB);
   XML_SetEntityDeclHandler(this->parser, entityCB);
 }
 

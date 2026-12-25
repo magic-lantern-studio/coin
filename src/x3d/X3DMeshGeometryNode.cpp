@@ -71,6 +71,7 @@
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DMeshP.h"
 #include "x3d/SoX3DTextureUnitsP.h"
+#include "x3d/SoX3DVertexAttributesP.h"
 
 #ifdef COIN_THREADSAFE
 #include <Inventor/threads/SbMutex.h>
@@ -245,6 +246,7 @@ SoX3DMeshGeometryNode::GLRender(SoGLRenderAction * action)
     const SbBool normals = !mb.isColorOnly() || tb.isFunction();
     mb.sendFirst();
 
+    const SoX3DVertexAttributes attributes(state, this);
     const SoX3DMesh::Corner * corners = &mesh.corners[0];
     int color = 0;
     glBegin(GL_TRIANGLES);
@@ -258,7 +260,7 @@ SoX3DMeshGeometryNode::GLRender(SoGLRenderAction * action)
       }
       if (normals) glNormal3fv(normal.getValue());
       if (textures) tb.send(corner.texcoord, point, normal);
-      glVertex3fv(point.getValue());
+      attributes.send(corner.coord, point);
     }
     glEnd();
     sogl_autocache_update(state, mesh.getNumTriangles(), FALSE);

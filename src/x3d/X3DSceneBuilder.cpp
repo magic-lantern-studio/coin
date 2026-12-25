@@ -57,6 +57,7 @@
 
 #include "x3d/SoX3DReadersP.h"
 #include "x3d/SoX3DValueParserP.h"
+#include "x3d/SoX3DUserFieldsP.h"
 
 typedef SoX3DTypeInfo::NodeInfo NodeInfo;
 typedef SoX3DTypeInfo::FieldInfo FieldInfo;
@@ -590,9 +591,8 @@ SoX3DSceneBuilder::declare(const std::shared_ptr<const SoX3DDeclaration> & field
 {
   OpenNode & node = this->scope->open.back();
   node.fields.push_back(field);
-  if (node.node && node.node->isOfType(SoX3DScript::getClassTypeId()) && !field->name.empty()) {
-    (void) static_cast<SoX3DScript *>(node.node)->addField(field->info.access, field->info.type, field->info.name);
-  }
+  SoX3DUserFields * declared = node.node && !field->name.empty() ? SoX3DUserFields::get(node.node) : NULL;
+  if (declared) (void) declared->add(field->info.access, field->info.type, field->info.name);
 }
 
 void

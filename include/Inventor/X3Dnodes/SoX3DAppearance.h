@@ -75,6 +75,7 @@ protected:
 private:
   void setupTexture(SoAction * action);
   void setupState(SoAction * action);
+  void useShader(SoGLRenderAction * action);
 
   SoX3DAppearanceP * pimpl;
 };

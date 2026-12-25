@@ -61,7 +61,9 @@
 #include <Inventor/nodes/SoOrthographicCamera.h>
 #include <Inventor/nodes/SoPerspectiveCamera.h>
 #include <Inventor/nodes/SoRotation.h>
+#include <Inventor/nodes/SoFragmentShader.h>
 #include <Inventor/nodes/SoSeparator.h>
+#include <Inventor/nodes/SoShaderProgram.h>
 #include <Inventor/nodes/SoSphere.h>
 #include <Inventor/nodes/SoTexture2.h>
 #include <Inventor/nodes/SoTextureCoordinate2.h>
@@ -2219,6 +2221,7 @@ private:
 };
 
 SoX3DScene * readClassic(const std::string & nodes);
+void checkWritten(SoX3DScene * scene, const std::string & what);
 
 // Coin joins several events for a field if they are in the same notification, so
 // this is for events which are processed one at a time.
@@ -3478,7 +3481,8 @@ void testReadFields()
     { "SFVec3d", "1 2 3" }, { "MFVec3d", "[1 2 3, 4 5 6]" },
     { "SFColor", "0.25 0.5 1" }, { "MFColor", "[0 0.5 1, 1 0 0]" }, { "SFColorRGBA", "1 0.5 0 0.25" }, { "MFColorRGBA", "[0 0.5 1 0.25, 1 0 0 1]" },
     { "SFRotation", "0 0 1 0.5" }, { "MFRotation", "[0 0 1 0.5, 1 0 0 -2]" },
-    { "SFImage", "2 2 3 0xff0000 0x00ff00 0x0000FF 0x102030" }
+    { "SFImage", "2 2 3 0xff0000 0x00ff00 0x0000FF 0x102030" },
+    { "MFMatrix3f", "[1 2 3 4 5 6 7 8 9, 9 8 7 6 5 4 3 2 1]" }, { "MFMatrix4f", "[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16]" }
   };
   SoTypeList types;
   SoType::getAllDerivedFrom(SoNode::getClassTypeId(), types);
@@ -3539,7 +3543,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 88, "number of node types: " + std::to_string(tested));
+  check(tested == 102, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3785,9 +3789,8 @@ void testReadErrors()
   expectWarning(c + "Inline { url \"none.x3d\" }", "Could not read the file \"none.x3d\"");
   expectWarning(c + "PROTO P [ ] { Group { } IMPORT I.a } P { }", "IMPORT in a prototype is not supported yet");
   // Fields in nodes which are not supported are still read.
-  expectWarning(c + "Shape { appearance Appearance { shaders ComposedShader { inputOnly SFTime t outputOnly MFNode n "
-                "inputOutput SFNode m DEF G Group { }\ninitializeOnly MFVec3f v [ 1 2 3 ] } } } Group { children USE G }",
-                "ComposedShader (component Shaders, level 1)", 2);
+  expectWarning(c + "LayerSet { order [ 0 1 ] layers Layer { isPickable FALSE children DEF G Group { } } } Group { children USE G }",
+                "LayerSet (component Layering, level 1)");
   expectWarning(c + "Script { inputOnly SFTime a inputOutput SFVec3f a 1 2 3 initializeOnly SFBool url TRUE }", "already has a field \"a\"");
   expectWarning("#X3D V4.0 utf8\nPROFILE Core Group { }", "only 3.0 to 3.3");
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
@@ -4381,8 +4384,35 @@ void testScene()
     static_cast<SoX3DDirectionalLight *>(scene->getNamedNode("L"))->global = FALSE;
     check(renderer.render(root) && near(pixel(renderer, 50, 50), SbVec3f(0, 0, 0)), "without the light");
   }
+
+  // The background is only drawn once, and not again for each transparent object.
+  SoX3DScene * objects = readClassic(
+    "Background { skyColor 0 0 1 }\n"
+    "Transform { translation -2 0 0 children Shape { geometry Box { } appearance DEF A Appearance {\n"
+    "  material Material { diffuseColor 0 0 0 emissiveColor 1 0 0 transparency 0.5 } } } }\n"
+    "Transform { translation 2 0 -1 children Shape { geometry Box { } appearance USE A } }\n");
+  check(objects != NULL, "transparent objects");
+  root = new SoSeparator;
+  root->ref();
+  view = new SoPerspectiveCamera;
+  view->position.setValue(0, 0, 10);
+  root->addChild(view);
+  root->addChild(objects);
+  const SoGLRenderAction::TransparencyType types[] = {
+    SoGLRenderAction::BLEND, SoGLRenderAction::DELAYED_BLEND, SoGLRenderAction::SORTED_OBJECT_BLEND,
+    SoGLRenderAction::SORTED_OBJECT_SORTED_TRIANGLE_BLEND
+  };
+  for (int i = 0; i < 4; i++) {
+    renderer.getGLRenderAction()->setTransparencyType(types[i]);
+    if (!renderer.render(root)) break;
+    check(near(pixel(renderer, 50, 50), blue), "background with transparent objects");
+    for (int x = 25; x <= 75; x += 50) {
+      const SbVec3f color = pixel(renderer, x, 50);
+      check(color[0] > 0.3f && color[2] > 0.1f, "transparent object, type " + std::to_string(i));
+    }
+  }
   root->unref();
-  scene->unref();
+  objects->unref();
 }
 
 // *************************************************************************
@@ -4807,6 +4837,161 @@ void testLOD()
   lod->removeAllChildren();
   look(25);
   check(getPicked(user) == NULL, "no children");
+}
+
+void testQuadSets()
+{
+  static const float separate[][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 }, { 1, 0, 0 }, { 1, 0, -1 }, { 1, 1, -1 }, { 1, 1, 0 }, { 9, 9, 9 } };
+  static const float shared[][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 }, { 1, 0, -1 }, { 1, 1, -1 } };
+  static const int32_t indices[] = { 0, 1, 2, 3, 1, 4, 5, 2, 3, 3, 3 };
+  SoX3DQuadSet * set = new SoX3DQuadSet;
+  set->ref();
+  set->coord = makeCoords(separate, 9);
+  set->color = makeColors(6);
+  SoX3DIndexedQuadSet * indexed = new SoX3DIndexedQuadSet;
+  indexed->ref();
+  indexed->coord = makeCoords(shared, 6);
+  indexed->set_index.setValues(0, 11, indices);
+  check(indexed->index.getNum() == 11, "set_index");
+  for (int i = 0; i < 4; i++) {
+    SoX3DComposedGeometryNode * node = i < 2 ? static_cast<SoX3DComposedGeometryNode *>(set) : indexed;
+    node->normalPerVertex = i % 2 == 0;
+    const std::string name = std::string(node->getTypeId().getName().getString()) + (i % 2 ? ", normals of faces" : "");
+    const Triangles t = getTriangles(node);
+    check(t.points.size() == 12, name + ": triangles");
+    for (int j = 0; j < 4; j++) {
+      check(near(triangleNormal(t, j), j < 2 ? SbVec3f(0, 0, 1) : SbVec3f(1, 0, 0)), name + ": orientation");
+      for (int k = 3 * j; k < 3 * j + 3; k++) {
+        const bool edge = i == 2 && t.points[k][0] == 1 && t.points[k][2] == 0;
+        check(near(t.normals[k], edge ? SbVec3f(float(M_SQRT1_2), 0, float(M_SQRT1_2)) : triangleNormal(t, j)), name + ": normal " + eventText(t.normals[k]));
+      }
+    }
+    checkBox(node, SbVec3f(0, 0, -1), SbVec3f(1, 1, 0), name + ": bounding box");
+  }
+  Triangles t = getTriangles(set);
+  check(t.colors[0] == SbColor(1, 0, 0) && t.colors[1] == SbColor(0, 1, 0), "color");
+  SoX3DIndexedQuadSet * copy = static_cast<SoX3DIndexedQuadSet *>(indexed->copy());
+  copy->ref();
+  check(getTriangles(copy).points.size() == 12, "copy");
+  copy->set_index.setValues(0, 4, indices);
+  copy->set_index.setNum(4);
+  check(getTriangles(copy).points.size() == 6 && getTriangles(indexed).points.size() == 12, "set_index of the copy");
+  copy->unref();
+
+  // Each corner can be the one which is inside, and the area must be right.
+  static const float concave[][3] = { { 0, 0, 0 }, { 4, 0, 0 }, { 1, 1, 0 }, { 0, 4, 0 } };
+  indexed->coord = makeCoords(concave, 4);
+  for (int i = 0; i < 8; i++) {
+    int32_t corners[4];
+    for (int j = 0; j < 4; j++) corners[j] = i < 4 ? (i + j) % 4 : (i + 4 - j) % 4;
+    indexed->index.setValues(0, 4, corners);
+    indexed->index.setNum(4);
+    t = getTriangles(indexed);
+    check(t.points.size() == 6, "concave");
+    for (int j = 0; j < 2; j++) check(near(triangleNormal(t, j), SbVec3f(0, 0, i < 4 ? 1.0f : -1.0f)), "concave, triangle " + std::to_string(j));
+  }
+  const int32_t wrong[] = { 0, 1, 2, 7, 0, -1, 2, 3, 0, 1, 2, 3 };
+  indexed->index.setValues(0, 12, wrong);
+  Messages messages;
+  check(getTriangles(indexed).points.size() == 6 && !messages.warnings.empty(), "wrong indices");
+  indexed->coord = NULL;
+  check(getTriangles(indexed).points.empty(), "no coordinates");
+  indexed->unref();
+  set->unref();
+}
+
+void testCAD()
+{
+  const std::string box = "Shape { geometry Box { } }";
+  User user("DEF L CADLayer { name \"layer\" visible [ TRUE FALSE ] children [\n"
+            "  CADAssembly { name \"assembly\" children DEF P CADPart { name \"part\" translation 5 0 0 rotation 0 0 1 1.5707963 scale 2 1 1 children [\n"
+            "    DEF F CADFace { name \"face\" shape Shape { geometry DEF A Box { size 2 1 1 } } }\n"
+            "    CADFace { } CADFace { shape Transform { translation 0 3 0 children Shape { geometry DEF B Sphere { } } } } ] } }\n"
+            "  DEF G Group { children [ DEF LIGHT DirectionalLight { global TRUE } Shape { geometry DEF H Box { size 100 100 100 } } ] }\n"
+            "  DEF SUN DirectionalLight { } Shape { geometry DEF D Box { } } ] }\nShape { geometry DEF O Box { size 0.1 0.1 0.1 } }", true);
+  SoX3DCADLayer * layer = user.get<SoX3DCADLayer>("L");
+  SoX3DCADFace * face = user.get<SoX3DCADFace>("F");
+  SoX3DCADPart * part = user.get<SoX3DCADPart>("P");
+  check(layer->isChildVisible(0) && !layer->isChildVisible(1) && layer->isChildVisible(2) && layer->isChildVisible(99), "isChildVisible");
+  checkBox(part, SbVec3f(1, -2, -1), SbVec3f(5.5f, 2, 1), "part");
+  checkBox(user.scene, SbVec3f(-1, -2, -1), SbVec3f(5.5f, 2, 1), "layer");
+  SoNode * scene = user.scene;
+  check(getNumLights(scene, named(user.scene, "A")) == 1 && getNumLights(scene, named(user.scene, "D")) == 1 &&
+        getNumLights(scene, named(user.scene, "O")) == 0, "lights");
+  check(getPicked(user) == named(user.scene, "D"), "pick");
+  SoGetPrimitiveCountAction count;
+  count.apply(layer);
+  const int visible = count.getTriangleCount();
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  const auto look = [&](void) {
+    user.camera->position.setValue(0, 0, 200);
+    user.camera->farDistance = 1000;
+    if (!renderer.render(user.root)) throw Skip();
+    return pixel(renderer, 70, 50) != pixel(renderer, 5, 5);
+  };
+  SoSearchAction search;
+  search.setType(SoX3DBox::getClassTypeId());
+  search.setInterest(SoSearchAction::ALL);
+  search.apply(layer);
+  check(search.getPaths().getLength() == 2, "search");
+  search.setSearchingAll(TRUE);
+  search.apply(layer);
+  check(search.getPaths().getLength() == 3, "search all");
+
+  // A path through it.
+  SoPath * path = new SoPath(layer);
+  path->ref();
+  path->append(1);
+  SoGetBoundingBoxAction bbox(SbViewportRegion(100, 100));
+  bbox.apply(path);
+  check(bbox.getBoundingBox().isEmpty(), "path to a child which is hidden");
+  path->truncate(1);
+  path->append(3);
+  bbox.apply(path);
+  check(near(bbox.getBoundingBox().getMax(), SbVec3f(1, 1, 1)), "path to another child");
+  path->unref();
+
+  check(!look(), "hidden child is not drawn");
+  layer->visible.set1Value(1, TRUE);
+  check(getNumLights(scene, named(user.scene, "O")) == 1, "light is shown");
+  checkBox(user.scene, SbVec3f(-50, -50, -50), SbVec3f(50, 50, 50), "child is shown");
+  count.apply(layer);
+  check(count.getTriangleCount() == visible + 12, "primitive count");
+  check(look(), "child is drawn");
+  layer->visible.set1Value(2, FALSE);
+  check(getNumLights(scene, named(user.scene, "D")) == 1, "light is hidden");
+  const SbBool none[] = { FALSE, FALSE, FALSE, FALSE };
+  layer->visible.setValues(0, 4, none);
+  checkBox(user.scene, SbVec3f(-0.05f, -0.05f, -0.05f), SbVec3f(0.05f, 0.05f, 0.05f), "all are hidden");
+  layer->visible.setNum(0);
+  checkBox(user.scene, SbVec3f(-50, -50, -50), SbVec3f(50, 50, 50), "all are shown");
+
+  // The shape can be replaced.
+  SoX3DShape * shape = new SoX3DShape;
+  shape->geometry = new SoX3DSphere;
+  face->shape = shape;
+  checkBox(face, SbVec3f(-1, -1, -1), SbVec3f(1, 1, 1), "another shape");
+  check(face->getChildren()->getLength() == 1 && (*face->getChildren())[0] == shape, "children");
+  SoX3DCADFace * copy = static_cast<SoX3DCADFace *>(face->copy());
+  copy->ref();
+  face->shape = NULL;
+  check(getBox(face).isEmpty() && face->getChildren()->getLength() == 0, "no shape");
+  checkBox(copy, SbVec3f(-1, -1, -1), SbVec3f(1, 1, 1), "copy");
+  copy->unref();
+
+  // In all encodings, and what is not allowed.
+  SoX3DScene * text = readClassic("DEF L CADLayer { visible [ FALSE ] children [ CADPart { children CADFace { shape LOD { children [ " + box + " ] } } } " + box + " ] }");
+  checkBox(text, SbVec3f(-1, -1, -1), SbVec3f(1, 1, 1), "LOD");
+  checkWritten(text, "CAD");
+  text->unref();
+  // In XML the field of the shape is known from the parent.
+  text = readXml("<CADAssembly><CADPart><CADFace name='a'><Shape><Box/></Shape></CADFace></CADPart></CADAssembly>");
+  check(text != NULL, "XML");
+  checkBox(text, SbVec3f(-1, -1, -1), SbVec3f(1, 1, 1), "shape in XML");
+  text->unref();
+  expectWarning(classicHeader + "CADPart { children " + box + " }", "Shape can not be in the field \"children\" of CADPart");
+  expectWarning(classicHeader + "CADFace { shape Group { } }", "Group can not be in the field \"shape\" of CADFace");
+  check(SoX3DBrowser::getComponentLevel("CADGeometry") == 2, "component level");
 }
 
 void testBillboard()
@@ -5507,7 +5692,7 @@ void testScript()
       size.setValue(4, 5, 6);
       check(context.getField(box, "size").setValue(size), "size");
       box->unref();
-      check(context.createNode("Foo") == NULL && context.createNode("ComposedShader") == NULL, "types which can not be made");
+      check(context.createNode("Foo") == NULL && context.createNode("ClipPlane") == NULL, "types which can not be made");
       const SoX3DRoute route = context.addRoute(node, "translation", node, "scale");
       check(route.isValid() && context.getNumRoutes() == 2, "addRoute");
       SbString problem;
@@ -6655,6 +6840,358 @@ SoX3DScene * convert(const std::string & text, std::string * warnings = NULL)
   return scene;
 }
 
+// A shape which fills the view, with a shader. The fragment shader is only the
+// expression for the color.
+std::string shaderScene(const std::string & fields, const std::string & declarations, const std::string & color,
+                        const std::string & vertex = "gl_Position = ftransform();", const std::string & varying = "",
+                        const std::string & geometry = "Rectangle2D { size 20 20 }")
+{
+  return "DEF V Viewpoint { position 0 0 5 }\nShape { appearance DEF A Appearance { shaders DEF S ComposedShader { language \"GLSL\"\n" + fields +
+    "\nparts [ DEF VP ShaderPart { url \"" + varying + "\n" + "ATTRIBUTES void main() { " + vertex + " }\" }\n"
+    "DEF FP ShaderPart { type \"FRAGMENT\" url \"" + varying + "\n" + declarations + " void main() { gl_FragColor = vec4(" + color + "); }\" } ] } }\n"
+    "geometry DEF G " + geometry + " }";
+}
+
+struct ShaderView {
+  ShaderView(const std::string & text) : user(replaceAll(text, "ATTRIBUTES ", ""), true), renderer(SbViewportRegion(100, 100)) { processSensors(); }
+  SbVec3f look(int x = 50, int y = 50) {
+    if (!renderer.render(user.root)) throw Skip();
+    processSensors();
+    return pixel(renderer, x, y);
+  }
+  template <class Type> Type * get(const char * name) { return user.get<Type>(name); }
+  User user;
+  SoOffscreenRenderer renderer;
+};
+
+bool nearColor(const SbVec3f & a, const SbVec3f & b) { return (a - b).length() < 0.02f; }
+
+void checkColor(const std::string & what, const std::string & scene, const SbVec3f & expected, int x = 50, int y = 50)
+{
+  Messages messages;
+  ShaderView view(scene);
+  const SbVec3f color = view.look(x, y);
+  check(nearColor(color, expected), what + ": " + eventText(color) + " " + messages.warnings);
+  check(view.get<SoX3DShaderNode>("S")->isValid.getValue() && view.get<SoX3DShaderNode>("S")->isSelected.getValue(), what + ": events");
+  check(messages.warnings.empty(), what + ": " + messages.warnings);
+}
+
+// The tests for shaders need OpenGL which has them.
+void needShaders()
+{
+  ShaderView view(shaderScene("", "", "0.0, 1.0, 0.0, 1.0"));
+  Messages messages;
+  (void) view.look();
+  if (messages.warnings.find("does not support shaders") != std::string::npos) throw Skip();
+}
+
+void testShaders()
+{
+  needShaders();
+  const SbVec3f green(0, 1, 0), red(1, 0, 0), white(1, 1, 1), black(0, 0, 0);
+  {
+    Events events;
+    ShaderView view(shaderScene("inputOutput SFColor paint 0 1 0 inputOnly SFFloat scale", "uniform vec4 paint; uniform float scale;", "paint.rgb * (1.0 - scale), paint.a"));
+    SoX3DComposedShader * shader = view.get<SoX3DComposedShader>("S");
+    Recorder<SoSFBool> r1(events, shader->isSelected, "selected"), r2(events, shader->isValid, "valid");
+    check(shader->getNumUserFields() == 2 && !shader->isValid.getValue() && !shader->isSelected.getValue(), "before rendering");
+    check(nearColor(view.look(), green), "initial value");
+    check(events.text == "selected=TRUE valid=TRUE", "events: " + events.text);
+
+    // The fields can be changed all the time, and an event replaces the initializer.
+    static_cast<SoSFColor *>(shader->getField("paint"))->setValue(1, 0, 0);
+    check(nearColor(view.look(), red), "changed value");
+    static_cast<SoSFFloat *>(shader->getField("scale"))->setValue(0.5f);
+    check(nearColor(view.look(), SbVec3f(0.5f, 0, 0)), "event for a field");
+
+    // The source code only after activate.
+    SoX3DShaderPart * part = view.get<SoX3DShaderPart>("FP");
+    part->url = "void main() { gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0); }";
+    check(nearColor(view.look(), SbVec3f(0.5f, 0, 0)), "without activate");
+    shader->activate = FALSE;
+    check(nearColor(view.look(), SbVec3f(0.5f, 0, 0)), "activate FALSE");
+    shader->activate = TRUE;
+    check(nearColor(view.look(), white), "activate");
+    check(events.text == "selected=TRUE valid=TRUE", "no other events: " + events.text);
+
+    // Errors, for which the default is used.
+    events.text = "";
+    Messages messages;
+    part->url = "void main() { gl_FragColor = nothing; }";
+    shader->activate = TRUE;
+    check(nearColor(view.look(), white) && events.text == "selected=FALSE valid=FALSE", "error: " + events.text + " " + eventText(view.look()));
+    check(messages.warnings.find("nothing") != std::string::npos, "message for an error: " + messages.warnings);
+    messages.warnings = "";
+    (void) view.look();
+    check(messages.warnings.empty(), "only one message: " + messages.warnings);
+    part->url = "uniform vec4 paint; vec4 other(); void main() { gl_FragColor = other(); }";
+    shader->activate = TRUE;
+    (void) view.look();
+    check(messages.warnings.find("can not be linked") != std::string::npos && !shader->isValid.getValue(), "error when linking: " + messages.warnings);
+    part->url = "uniform vec4 paint; void main() { gl_FragColor = paint; }";
+    shader->activate = TRUE;
+    check(nearColor(view.look(), red) && shader->isValid.getValue() && shader->isSelected.getValue(), "corrected");
+
+    // The copy has its own values.
+    messages.warnings = "";
+    SoX3DScene * copy = static_cast<SoX3DScene *>(view.user.scene->copy());
+    copy->ref();
+    static_cast<SoSFColor *>(shader->getField("paint"))->setValue(0, 1, 0);
+    check(nearColor(view.look(), green), "original");
+    SoSeparator * root = new SoSeparator;
+    root->ref();
+    root->addChild(copy->getCamera());
+    root->addChild(copy);
+    check(view.renderer.render(root) && nearColor(pixel(view.renderer, 50, 50), red), "copy");
+    root->unref();
+    copy->unref();
+  }
+
+  // The first shader which works is used.
+  {
+    Messages messages;
+    const std::string part = " parts ShaderPart { type \"FRAGMENT\" url \"void main() { gl_FragColor = vec4(";
+    ShaderView view("Shape { appearance DEF A Appearance { material Material { emissiveColor 1 0 0 diffuseColor 0 0 0 } shaders [\n"
+                    "DEF S1 ComposedShader { language \"HLSL\"" + part + "1.0); }\" } }\n"
+                    "DEF S2 PackagedShader { language \"GLSL\" url \"a.fx\" inputOutput SFFloat x 1 }\n"
+                    "DEF S3 ComposedShader { language \"GLSL\"" + part + "0.0, 1.0, 0.0, 1.0); }\" } }\n"
+                    "DEF S4 ComposedShader {" + part + "0.0, 0.0, 1.0, 1.0); }\" } } ] } geometry Rectangle2D { size 20 20 } }");
+    SoX3DAppearance * appearance = view.get<SoX3DAppearance>("A");
+    const auto selected = [&](void) {
+      std::string text;
+      for (const char * name : { "S1", "S2", "S3", "S4" }) text += view.get<SoX3DShaderNode>(name)->isSelected.getValue() ? "1" : "0";
+      return text;
+    };
+    check(nearColor(view.look(), green) && selected() == "0010", "first which works: " + selected());
+    check(messages.warnings.empty(), "no messages: " + messages.warnings);
+    appearance->shaders.removeNode(2);
+    check(nearColor(view.look(), SbVec3f(0, 0, 1)), "next one, with an empty language");
+    appearance->shaders.removeNode(2);
+    check(nearColor(view.look(), red), "none");
+    check(messages.warnings.find("\"HLSL\" are not supported") != std::string::npos, "HLSL: " + messages.warnings);
+    messages.warnings = "";
+    (void) view.look();
+    check(messages.warnings.empty(), "HLSL is only reported once");
+    check(view.get<SoX3DPackagedShader>("S2")->findUserField("x") != NULL, "field of PackagedShader");
+  }
+
+  // Other shapes are not changed, also if they come later.
+  {
+    ShaderView view(shaderScene("", "", "0.0, 1.0, 0.0, 1.0") + "\nTransform { translation 1 0 0.5 children Shape { geometry Rectangle2D { size 1 1 } } }");
+    check(nearColor(view.look(50, 50), green) && nearColor(view.look(63, 50), white), "another shape: " + eventText(view.look(63, 50)));
+    // A program of the application is used if that of the shape does not work.
+    SoShaderProgram * program = new SoShaderProgram;
+    SoFragmentShader * fragment = new SoFragmentShader;
+    fragment->sourceType = SoShaderObject::GLSL_PROGRAM;
+    fragment->sourceProgram = "void main() { gl_FragColor = vec4(0.0, 0.0, 1.0, 1.0); }";
+    program->shaderObject = fragment;
+    static_cast<SoGroup *>(view.user.root)->insertChild(program, 0);
+    check(nearColor(view.look(50, 50), green) && nearColor(view.look(63, 50), SbVec3f(0, 0, 1)), "shader of the application");
+    Messages messages;
+    view.get<SoX3DShaderPart>("FP")->url = "error";
+    view.get<SoX3DShaderPart>("FP")->url = "error;";
+    view.get<SoX3DComposedShader>("S")->activate = TRUE;
+    check(nearColor(view.look(50, 50), SbVec3f(0, 0, 1)), "shader of the application instead: " + eventText(view.look()));
+  }
+
+  // Normals, texture coordinates and materials without lighting.
+  const std::string varying = "varying vec3 v;";
+  checkColor("normal", shaderScene("", "", "v, 1.0", "v = gl_Normal * 0.5 + 0.5; gl_Position = ftransform();", varying), SbVec3f(0.5f, 0.5f, 1));
+  checkColor("normal of a box", shaderScene("", "", "v, 1.0", "v = gl_Normal * 0.5 + 0.5; gl_Position = ftransform();", varying, "Box { }"), SbVec3f(0.5f, 0.5f, 1));
+  checkColor("texture coordinates", shaderScene("", "", "v, 1.0", "v = vec3(gl_MultiTexCoord0.xy, 0.0); gl_Position = ftransform();", varying), SbVec3f(0.5f, 0.5f, 0), 50, 50);
+  checkColor("moved vertices", shaderScene("", "", "0.0, 1.0, 0.0, 1.0", "gl_Position = gl_ProjectionMatrix * (gl_ModelViewMatrix * gl_Vertex + vec4(20.0, 0.0, 0.0, 0.0));") +
+             "\nShape { geometry Rectangle2D { size 1 1 } }", white);
+
+  // ProgramShader, with fields in each program.
+  checkColor("ProgramShader", "Shape { appearance Appearance { shaders DEF S ProgramShader { programs [\n"
+             "ShaderProgram { inputOutput SFFloat a 0.5 url \"uniform float a; varying float v; void main() { v = a; gl_Position = ftransform(); }\" }\n"
+             "ShaderProgram { inputOutput SFFloat b 0.25 type \"FRAGMENT\" url \"uniform float b; varying float v; void main() { gl_FragColor = vec4(v, b, 0.0, 1.0); }\" } ] } }\n"
+             "geometry Rectangle2D { size 20 20 } }", SbVec3f(0.5f, 0.25f, 0));
+
+  // From files, whose names are in data URLs or relative to the scene.
+  checkColor("data URL", "Shape { appearance Appearance { shaders DEF S ComposedShader { parts ShaderPart { type \"FRAGMENT\" url [ \"missing.glsl\" "
+             "\"data:text/plain,void%20main()%7Bgl_FragColor=vec4(0.0,1.0,0.0,1.0);%7D\" ] } } } geometry Rectangle2D { size 20 20 } }", green);
+  check(system("mkdir -p x3dprototest") == 0, "directory");
+  writeFile("x3dtest_shader.glsl", "void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }");
+  writeFile("x3dtest_shader.x3dv", classicHeader + "Shape { appearance Appearance { shaders DEF S ComposedShader { parts DEF FP ShaderPart { type \"FRAGMENT\" "
+            "url \"x3dtest_shader.glsl\" } } } geometry Rectangle2D { size 20 20 } }\nDEF L LoadSensor { watchList [ USE FP ] }");
+  SoX3DScene * scene = readFile("x3dtest_shader.x3dv");
+  check(scene != NULL, "file");
+  processSensors();
+  check(static_cast<SoX3DLoadSensor *>(named(scene, "L"))->isLoaded.getValue(), "LoadSensor");
+  check(static_cast<SoX3DShaderPart *>(named(scene, "FP"))->getSource().find("gl_FragColor") >= 0, "source from a file");
+  Messages messages;
+  SoX3DShaderPart * part = static_cast<SoX3DShaderPart *>(named(scene, "FP"));
+  part->url = "x3dtest_missing.glsl";
+  processSensors();
+  check(!static_cast<SoX3DLoadSensor *>(named(scene, "L"))->isLoaded.getValue(), "LoadSensor for a missing file");
+  check(part->getSource().getLength() == 0 && messages.warnings.find("Could not read the shader") != std::string::npos, "missing file: " + messages.warnings);
+  scene->unref();
+  remove("x3dprototest/x3dtest_shader.glsl");
+  remove("x3dprototest/x3dtest_shader.x3dv");
+  part = new SoX3DShaderPart;
+  part->ref();
+  messages.warnings = "";
+  check(part->getSource().getLength() == 0 && messages.warnings.empty(), "no source");
+  part->unref();
+}
+
+void testShaderFields()
+{
+  needShaders();
+  const SbVec3f green(0, 1, 0);
+  // The expression must be true for the value.
+  static const struct { const char * type, * value, * variable, * test; } tests[] = {
+    { "SFBool", "TRUE", "bool x", "x" }, { "MFBool", "[ FALSE TRUE ]", "bool x[2]", "!x[0] && x[1]" },
+    { "SFInt32", "-7", "int x", "x == -7" }, { "SFInt32", "16777217", "int x", "x == 16777217" },
+    { "MFInt32", "[ 1 2 3 ]", "int x[3]", "x[0] == 1 && x[1] == 2 && x[2] == 3" },
+    { "SFFloat", "0.5", "float x", "x == 0.5" }, { "MFFloat", "[ 0.5 0.25 ]", "float x[4]", "x[0] == 0.5 && x[1] == 0.25 && x[2] == 0.0" },
+    { "MFFloat", "[ 0.5 0.25 7 8 ]", "float x[2]", "x[0] == 0.5 && x[1] == 0.25" },
+    { "SFDouble", "0.5", "float x", "x == 0.5" }, { "MFDouble", "[ 0.5 2 ]", "float x[2]", "x[1] == 2.0" },
+    { "SFTime", "12.5", "float x", "x == 12.5" }, { "MFTime", "[ 1 12.5 ]", "float x[2]", "x[1] == 12.5" },
+    { "SFVec2f", "1 2", "vec2 x", "x == vec2(1.0, 2.0)" }, { "MFVec2f", "[ 1 2 3 4 ]", "vec2 x[2]", "x[1] == vec2(3.0, 4.0)" },
+    { "SFVec3f", "1 2 3", "vec3 x", "x == vec3(1.0, 2.0, 3.0)" }, { "MFVec3f", "[ 1 2 3 4 5 6 ]", "vec3 x[2]", "x[1] == vec3(4.0, 5.0, 6.0)" },
+    { "SFVec4f", "1 2 3 4", "vec4 x", "x == vec4(1.0, 2.0, 3.0, 4.0)" }, { "MFVec4f", "[ 0 0 0 0 1 2 3 4 ]", "vec4 x[2]", "x[1] == vec4(1.0, 2.0, 3.0, 4.0)" },
+    { "SFVec3d", "1 2 3", "vec3 x", "x == vec3(1.0, 2.0, 3.0)" }, { "SFVec4d", "1 2 3 4", "vec4 x", "x == vec4(1.0, 2.0, 3.0, 4.0)" },
+    { "SFColor", "0.5 0.25 1", "vec4 x", "x == vec4(0.5, 0.25, 1.0, 1.0)" }, { "SFColor", "0.5 0.25 1", "vec3 x", "x == vec3(0.5, 0.25, 1.0)" },
+    { "MFColor", "[ 0 0 0 0.5 0.25 1 ]", "vec4 x[2]", "x[1] == vec4(0.5, 0.25, 1.0, 1.0)" }, { "SFColorRGBA", "0.5 0.25 1 0", "vec4 x", "x == vec4(0.5, 0.25, 1.0, 0.0)" },
+    { "SFRotation", "0 1 0 1.5", "vec4 x", "distance(x, vec4(0.0, 1.0, 0.0, 1.5)) < 0.0001" },
+    { "SFImage", "2 1 1 0x10 0xff", "int x[5]", "x[0] == 2 && x[1] == 1 && x[2] == 1 && x[3] == 16 && x[4] == 255" },
+    { "SFMatrix3f", "1 2 3 4 5 6 7 8 9", "mat3 x", "x[0] == vec3(1.0, 2.0, 3.0) && x[2] == vec3(7.0, 8.0, 9.0)" },
+    { "SFMatrix4f", "1 0 0 0 0 1 0 0 0 0 1 0 5 6 7 1", "mat4 x", "x * vec4(1.0, 1.0, 1.0, 1.0) == vec4(6.0, 7.0, 8.0, 1.0)" },
+    { "MFMatrix3f", "[ 1 0 0 0 1 0 0 0 1 1 2 3 4 5 6 7 8 9 ]", "mat3 x[2]", "x[1][1] == vec3(4.0, 5.0, 6.0)" }
+  };
+  for (const auto & test : tests) {
+    const std::string type = test.type;
+    checkColor(type + " " + test.value + " for " + test.variable,
+               shaderScene("inputOutput " + type + " x " + test.value + " initializeOnly SFFloat unused 1", std::string("uniform ") + test.variable + ";",
+                           std::string(test.test) + " ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), 1.0"), green);
+  }
+
+  // Other types are left out, with one message.
+  static const struct { const char * type, * value, * variable, * test; } wrong[] = {
+    { "SFString", "\"a\"", "float x", "x" }, { "SFVec2f", "1 2", "vec3 x", "x.x" }, { "SFFloat", "1", "mat3 x", "x[0].x" }, { "SFVec3f", "1 1 1", "vec4 x", "x.x" },
+    { "SFNode", "Group { }", "float x", "x" }, { "SFFloat", "1", "sampler2D x", "texture2D(x, vec2(0.0)).x" }, { "SFFloat", "1", "samplerCube x", "textureCube(x, vec3(1.0)).x" }
+  };
+  for (const auto & test : wrong) {
+    Messages messages;
+    ShaderView view(replaceAll(shaderScene(std::string("inputOutput ") + test.type + " x VALUE", std::string("uniform ") + test.variable + ";",
+                                           std::string("0.0, 1.0 + ") + test.test + ", 0.0, 1.0"), "VALUE", replaceAll(test.value, "\"", "\"")));
+    check(nearColor(view.look(), green), std::string("wrong type ") + test.type);
+    check(messages.warnings.find("The variable x of the shader has another type") != std::string::npos, "message for the type: " + messages.warnings);
+    messages.warnings = "";
+    (void) view.look();
+    check(messages.warnings.empty(), "one message for the type");
+  }
+
+  // Textures, together with the one of the appearance.
+  const std::string pixels = " PixelTexture { image 1 1 3 0x";
+  checkColor("texture", shaderScene("inputOutput SFNode x" + pixels + "00ff00 }", "uniform sampler2D x;", "texture2D(x, vec2(0.5))"), green);
+  checkColor("textures", replaceAll(shaderScene("inputOutput MFNode x [" + pixels + "ff0000 }" + pixels + "00ff00 } ] inputOutput SFNode y" + pixels + "0000ff }",
+             "uniform sampler2D own, x[2], y;", "texture2D(own, vec2(0.5)).r, texture2D(x[1], vec2(0.5)).g * (1.0 - texture2D(x[0], vec2(0.5)).g), texture2D(y, vec2(0.5)).b, 1.0"),
+             "Appearance {", "Appearance { texture" + pixels + "800000 }"), SbVec3f(0.5f, 1, 1));
+
+  checkColor("units of a MultiTexture", replaceAll(shaderScene("inputOutput MFInt32 x [ 1 0 ]", "uniform sampler2D x[2];",
+             "texture2D(x[0], vec2(0.5)).r, texture2D(x[1], vec2(0.5)).g, 0.0, 1.0"),
+             "Appearance {", "Appearance { texture MultiTexture { texture [" + pixels + "008000 }" + pixels + "ff0000 } ] }"), SbVec3f(1, 0.5f, 0));
+
+  // Routes, also in a prototype.
+  {
+    SoDB::setRealTimeInterval(SbTime::zero()); // the test sets the time
+    setTime(1000);
+    ShaderView view(shaderScene("inputOnly SFFloat x inputOutput SFVec3f y 0 0 0", "uniform float x; uniform vec3 y;", "x, y.y, 0.0, 1.0") +
+                    "\nDEF T TimeSensor { cycleInterval 10 loop TRUE startTime 1 }\nDEF I PositionInterpolator { key [ 0 1 ] keyValue [ 0 0 0 0 1 0 ] }\n"
+                    "ROUTE T.fraction_changed TO S.x\nROUTE T.fraction_changed TO I.set_fraction\nROUTE I.value_changed TO S.set_y");
+    for (double time : { 2.5, 5.0, 8.0 }) {
+      setTime(1000 + time);
+      const float fraction = float((time - 1) / 10);
+      processSensors();
+      const SbVec3f color = view.look();
+      check(nearColor(color, SbVec3f(fraction, fraction, 0)), "animated by a route: " + eventText(color));
+    }
+  }
+  checkColor("prototype", "PROTO P [ inputOutput SFColor paint 1 0 0 ] { Shape { appearance Appearance { shaders ComposedShader { inputOutput SFColor c IS paint\n"
+             "parts ShaderPart { type \"FRAGMENT\" url \"uniform vec4 c; void main() { gl_FragColor = c; }\" } } } geometry Rectangle2D { size 2 2 } } }\n"
+             "DEF X P { paint 0 1 0 } DEF H Transform { translation 100 0 0 children Shape { appearance Appearance { shaders DEF S ComposedShader { "
+             "parts ShaderPart { type \"FRAGMENT\" url \"void main() { }\" } } } geometry Box { } } }", green);
+
+  // In all encodings.
+  SoX3DScene * scene = readClassic(shaderScene("inputOutput SFColor paint 0 1 0 inputOnly SFFloat scale initializeOnly MFNode t [" + pixels + "ff0000 } ]\noutputOnly SFBool o",
+                                               "uniform vec4 paint; // <a & b>", "paint"));
+  check(scene != NULL, "read");
+  checkWritten(scene, "shader");
+  const std::string xml = writeX3D(scene, SoX3DWriteAction::XML);
+  check(xml.find("<ShaderPart DEF='FP' type='FRAGMENT'") != std::string::npos && xml.find("CDATA") != std::string::npos &&
+        xml.find("<field name='paint' type='SFColor' accessType='inputOutput' value='0 1 0'/>") != std::string::npos, "XML: " + xml);
+  scene->unref();
+  scene = readClassic("Shape { appearance Appearance { shaders ProgramShader { programs [ ShaderProgram { inputOutput SFFloat a 1 url \"void main() { }\" }\n"
+                      "ShaderProgram { type \"FRAGMENT\" inputOutput SFFloat a 1 url [ \"a.fs\" \"\n  void main() { }\n\" ] } ] } } geometry Box { } }");
+  check(scene != NULL, "programs");
+  checkWritten(scene, "programs with fields");
+  scene->unref();
+  scene = readXml("<Shape><Appearance><ComposedShader DEF='S' language='GLSL'><field name='c' type='SFColor' accessType='inputOutput' value='0 1 0'/>"
+                  "<ShaderPart type='FRAGMENT'><![CDATA[\nuniform vec4 c;\nvoid main() { if (1 < 2 && true) gl_FragColor = c; }\n]]></ShaderPart></ComposedShader></Appearance>"
+                  "<Rectangle2D size='20 20'/></Shape>");
+  check(scene != NULL, "XML");
+  SoSeparator * root = new SoSeparator;
+  root->ref();
+  root->addChild(scene->getCamera());
+  root->addChild(scene);
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  check(renderer.render(root) && nearColor(pixel(renderer, 50, 50), green), "code in an element");
+  root->unref();
+  scene->unref();
+}
+
+void testVertexAttributes()
+{
+  needShaders();
+  const std::string coord = " coord Coordinate { point [ -4 -4 0 4 -4 0 4 4 0 -4 4 0 ] }";
+  const std::string flat = " attrib FloatVertexAttribute { name \"a\" numComponents 1 value [ 0 1 1 0 ] }";
+  // The shader has the attribute in the vertex part.
+  const auto test = [&](const std::string & what, const std::string & declaration, const std::string & expression, const std::string & geometry,
+                        const SbVec3f & left, const SbVec3f & right, const std::string & position = "ftransform()") {
+    const std::string scene = replaceAll(shaderScene("", "", "v, 1.0", "v = " + expression + "; gl_Position = " + position + ";", "varying vec3 v;", geometry),
+                                         "ATTRIBUTES", declaration);
+    Messages messages;
+    ShaderView view(scene);
+    const SbVec3f a = view.look(4, 50), b = view.look(95, 50);
+    check((a - left).length() < 0.35f && (b - right).length() < 0.35f, what + ": " + eventText(a) + ", " + eventText(b) + " " + messages.warnings);
+    check(messages.warnings.empty(), what + ": " + messages.warnings);
+  };
+  const SbVec3f black(0, 0, 0), red(1, 0, 0), green(0, 1, 0);
+  const std::string indexed = "IndexedFaceSet { coordIndex [ 0 1 2 3 -1 ]", quad = "QuadSet {";
+  test("one number", "attribute float a;", "vec3(a, 0.0, 0.0)", quad + coord + flat + " }", black, red);
+  test("one number, with indices", "attribute float a;", "vec3(a, 0.0, 0.0)", indexed + coord + flat + " }", black, red);
+  test("three numbers", "attribute vec3 a;", "a", quad + coord + " attrib [ FloatVertexAttribute { name \"other\" value [ 1 ] } FloatVertexAttribute { name \"a\" numComponents 3 "
+       "value [ 1 0 0 0 1 0 0 1 0 1 0 0 ] } ] }", red, green);
+  test("missing values", "attribute vec3 a;", "a", quad + coord + " attrib FloatVertexAttribute { name \"a\" numComponents 3 value [ 1 0 0 ] } }", SbVec3f(0.5f, 0, 0), black);
+  test("wrong number of components", "attribute vec3 a;", "vec3(1.0, 0.0, 0.0)", quad + coord + " attrib FloatVertexAttribute { name \"a\" numComponents 9 value [ 1 0 0 ] } }", red, red);
+  std::string three, four;
+  for (int i = 0; i < 4; i++) {
+    const bool right = i == 1 || i == 2;
+    three += std::string(" 0 0 0 ") + (right ? "0 1 0" : "1 0 0") + " 0 0 0";
+    four += std::string(" 0 0 0 0 0 0 0 0 0 0 0 0 ") + (right ? "0 1 0 1" : "1 0 0 1");
+  }
+  test("3x3 matrices", "attribute mat3 a;", "a[1]", quad + coord + " attrib Matrix3VertexAttribute { name \"a\" value [" + three + " ] } }", red, green);
+  test("4x4 matrices", "attribute mat4 a;", "a[3].xyz", quad + coord + " attrib Matrix4VertexAttribute { name \"a\" value [" + four + " ] } }", red, green);
+  test("several", "attribute mat4 a; attribute float b; attribute mat3 c;", "a[3].xyz * b + c[1] * 0.0", quad + coord + " attrib [ Matrix4VertexAttribute { name \"a\" value [" + four +
+       " ] } FloatVertexAttribute { name \"b\" numComponents 1 value [ 1 1 1 1 ] } Matrix3VertexAttribute { name \"c\" value [" + three + " ] } ] }", red, green);
+  // Without gl_Vertex, one of the attributes can have the number of the vertex.
+  test("position", "attribute vec3 a; attribute float b;", "vec3(b, 0.0, 0.0)", quad + coord + " attrib [ FloatVertexAttribute { name \"a\" numComponents 3 "
+       "value [ -4 -4 0 4 -4 0 4 4 0 -4 4 0 ] } FloatVertexAttribute { name \"b\" numComponents 1 value [ 0 1 1 0 ] } ] }", black, red, "gl_ModelViewProjectionMatrix * vec4(a, 1.0)");
+  test("lines", "attribute float a;", "vec3(a, 0.0, 0.0)", "LineSet { vertexCount 2 coord Coordinate { point [ -4 0.02 0 4 0.02 0 ] } attrib FloatVertexAttribute { name \"a\" numComponents 1 value [ 0 1 ] } }", black, red);
+  test("ElevationGrid", "attribute float a;", "vec3(a, 0.0, 0.0)", "ElevationGrid { xDimension 2 zDimension 2 xSpacing 8 zSpacing 8 height [ 0 0 0 0 ] "
+       "attrib FloatVertexAttribute { name \"a\" numComponents 1 value [ 0 1 0 1 ] } }", black, red,
+       "gl_ModelViewProjectionMatrix * vec4(gl_Vertex.x - 4.0, 4.0 - gl_Vertex.z, 0.0, 1.0)");
+
+  SoX3DScene * scene = readClassic("Shape { geometry " + quad + coord + " attrib [ FloatVertexAttribute { name \"a\" numComponents 1 value [ 0 1 1 0 ] } Matrix3VertexAttribute { name \"b\" value [" +
+                                   three + " ] } Matrix4VertexAttribute { name \"c\" value [" + four + " ] } ] } }");
+  check(scene != NULL, "read");
+  checkWritten(scene, "attributes");
+  scene->unref();
+}
+
 void testConvert()
 {
   const std::string header = "#Inventor V2.1 ascii\n";
@@ -6861,7 +7398,7 @@ int main(int argc, char ** argv)
     { "render", testRender }, { "shapes", testShapes },
     { "transform", testTransform }, { "properties", testProperties },
     { "interpolators", testInterpolators },
-    { "faceset", testFaceSet }, { "trianglesets", testTriangleSets },
+    { "faceset", testFaceSet }, { "trianglesets", testTriangleSets }, { "quadsets", testQuadSets }, { "cad", testCAD }, { "shaders", testShaders }, { "shaderfields", testShaderFields }, { "vertexattributes", testVertexAttributes },
     { "lines", testLines }, { "shapenode", testShapeNode },
     { "rendershapes", testRenderShapes },
     { "textures", testTextures }, { "texcoords", testTexCoords },

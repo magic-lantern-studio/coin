@@ -77,6 +77,7 @@
 #include <Inventor/SoPath.h>
 #include <Inventor/X3Dnodes/SoX3DAnchor.h>
 #include <Inventor/X3Dnodes/SoX3DBackgroundNode.h>
+#include <Inventor/X3Dnodes/SoX3DCADLayer.h>
 #include <Inventor/X3Dnodes/SoX3DCollision.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentalSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DFog.h>
@@ -389,7 +390,7 @@ SoX3DSceneP::updateCamera(void)
   wanted->unref();
 }
 
-// Whether a node is not in a part of a switch or LOD which is not used.
+// Whether a node is not in a part of a switch, LOD or layer which is not used.
 SbBool
 SoX3DSceneP::isUsed(const Chain & chain) const
 {
@@ -397,6 +398,8 @@ SoX3DSceneP::isUsed(const Chain & chain) const
   for (size_t i = 0; i < chain.size(); i++) {
     if (node->isOfType(SoX3DSelectorNode::getClassTypeId()) &&
         static_cast<const SoX3DSelectorNode *>(node)->getCurrentChoice() != chain[i]) return FALSE;
+    if (node->isOfType(SoX3DCADLayer::getClassTypeId()) &&
+        !static_cast<const SoX3DCADLayer *>(node)->isChildVisible(chain[i])) return FALSE;
     node = (*node->getChildren())[chain[i]];
   }
   return TRUE;
@@ -429,7 +432,7 @@ SoX3DSceneP::renderBackground(SoGLRenderAction * action)
   SoX3DBackgroundNode * background =
     static_cast<SoX3DBackgroundNode *>(this->stacks[BACKGROUND].getBound());
   // Transparent objects are rendered later, when it has already been drawn.
-  if (!background || action->isRenderingDelayedPaths()) return;
+  if (!background || action->isRenderingDelayedPaths() || action->isRenderingTranspPaths()) return;
   SoState * state = action->getState();
   state->push();
   SoModelMatrixElement::mult(state, background, this->getMatrix(this->chains[background]));

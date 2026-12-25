@@ -451,7 +451,8 @@ SbBool
 SoX3DBrowser::isProfileSupported(const char * profile)
 {
   if (strcmp(profile, "Immersive") == 0) return SoX3DScriptEngine::isSupported("ecmascript:");
-  return strcmp(profile, "Core") == 0 || strcmp(profile, "Interchange") == 0 || strcmp(profile, "Interactive") == 0;
+  return strcmp(profile, "Core") == 0 || strcmp(profile, "Interchange") == 0 || strcmp(profile, "CADInterchange") == 0 ||
+    strcmp(profile, "Interactive") == 0;
 }
 
 /*!

@@ -45,11 +45,16 @@
 #include <Inventor/X3Dnodes/SoX3DBooleanToggle.h>
 #include <Inventor/X3Dnodes/SoX3DBooleanTrigger.h>
 #include <Inventor/X3Dnodes/SoX3DBox.h>
+#include <Inventor/X3Dnodes/SoX3DCADAssembly.h>
+#include <Inventor/X3Dnodes/SoX3DCADFace.h>
+#include <Inventor/X3Dnodes/SoX3DCADLayer.h>
+#include <Inventor/X3Dnodes/SoX3DCADPart.h>
 #include <Inventor/X3Dnodes/SoX3DCollision.h>
 #include <Inventor/X3Dnodes/SoX3DColor.h>
 #include <Inventor/X3Dnodes/SoX3DColorInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DColorRGBA.h>
 #include <Inventor/X3Dnodes/SoX3DComposedGeometryNode.h>
+#include <Inventor/X3Dnodes/SoX3DComposedShader.h>
 #include <Inventor/X3Dnodes/SoX3DCone.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinateInterpolator.h>
@@ -60,6 +65,7 @@
 #include <Inventor/X3Dnodes/SoX3DElevationGrid.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentalSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DExtrusion.h>
+#include <Inventor/X3Dnodes/SoX3DFloatVertexAttribute.h>
 #include <Inventor/X3Dnodes/SoX3DFog.h>
 #include <Inventor/X3Dnodes/SoX3DFontStyle.h>
 #include <Inventor/X3Dnodes/SoX3DGeometryNode.h>
@@ -68,6 +74,7 @@
 #include <Inventor/X3Dnodes/SoX3DImageTexture.h>
 #include <Inventor/X3Dnodes/SoX3DIndexedFaceSet.h>
 #include <Inventor/X3Dnodes/SoX3DIndexedLineSet.h>
+#include <Inventor/X3Dnodes/SoX3DIndexedQuadSet.h>
 #include <Inventor/X3Dnodes/SoX3DIndexedTriangleFanSet.h>
 #include <Inventor/X3Dnodes/SoX3DIndexedTriangleSet.h>
 #include <Inventor/X3Dnodes/SoX3DIndexedTriangleStripSet.h>
@@ -83,6 +90,8 @@
 #include <Inventor/X3Dnodes/SoX3DLineSet.h>
 #include <Inventor/X3Dnodes/SoX3DLoadSensor.h>
 #include <Inventor/X3Dnodes/SoX3DMaterial.h>
+#include <Inventor/X3Dnodes/SoX3DMatrix3VertexAttribute.h>
+#include <Inventor/X3Dnodes/SoX3DMatrix4VertexAttribute.h>
 #include <Inventor/X3Dnodes/SoX3DMeshGeometryNode.h>
 #include <Inventor/X3Dnodes/SoX3DMetadataBoolean.h>
 #include <Inventor/X3Dnodes/SoX3DMetadataDouble.h>
@@ -99,6 +108,7 @@
 #include <Inventor/X3Dnodes/SoX3DNormal.h>
 #include <Inventor/X3Dnodes/SoX3DNormalInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DOrientationInterpolator.h>
+#include <Inventor/X3Dnodes/SoX3DPackagedShader.h>
 #include <Inventor/X3Dnodes/SoX3DPixelTexture.h>
 #include <Inventor/X3Dnodes/SoX3DPlaneSensor.h>
 #include <Inventor/X3Dnodes/SoX3DPointLight.h>
@@ -107,7 +117,9 @@
 #include <Inventor/X3Dnodes/SoX3DPolyline2D.h>
 #include <Inventor/X3Dnodes/SoX3DPolypoint2D.h>
 #include <Inventor/X3Dnodes/SoX3DPositionInterpolator.h>
+#include <Inventor/X3Dnodes/SoX3DProgramShader.h>
 #include <Inventor/X3Dnodes/SoX3DProximitySensor.h>
+#include <Inventor/X3Dnodes/SoX3DQuadSet.h>
 #include <Inventor/X3Dnodes/SoX3DRectangle2D.h>
 #include <Inventor/X3Dnodes/SoX3DScalarInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DScene.h>
@@ -115,6 +127,9 @@
 #include <Inventor/X3Dnodes/SoX3DScriptNode.h>
 #include <Inventor/X3Dnodes/SoX3DSelectorNode.h>
 #include <Inventor/X3Dnodes/SoX3DSequencerNode.h>
+#include <Inventor/X3Dnodes/SoX3DShaderNode.h>
+#include <Inventor/X3Dnodes/SoX3DShaderPart.h>
+#include <Inventor/X3Dnodes/SoX3DShaderProgram.h>
 #include <Inventor/X3Dnodes/SoX3DShape.h>
 #include <Inventor/X3Dnodes/SoX3DSound.h>
 #include <Inventor/X3Dnodes/SoX3DSoundSourceNode.h>
@@ -140,6 +155,7 @@
 #include <Inventor/X3Dnodes/SoX3DTriangleSet2D.h>
 #include <Inventor/X3Dnodes/SoX3DTriangleStripSet.h>
 #include <Inventor/X3Dnodes/SoX3DUnlitGeometryNode.h>
+#include <Inventor/X3Dnodes/SoX3DVertexAttributeNode.h>
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>
 #include <Inventor/X3Dnodes/SoX3DViewpointNode.h>
 #include <Inventor/X3Dnodes/SoX3DVisibilitySensor.h>
