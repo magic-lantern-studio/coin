@@ -39,6 +39,7 @@
 #include <Inventor/fields/SoSFString.h>
 
 class SbMatrix;
+class SbVec3f;
 class SoCamera;
 
 class COIN_DLL_API SoX3DViewpointNode : public SoX3DBindableNode {
@@ -58,6 +59,8 @@ public:
 protected:
   SoX3DViewpointNode(void);
   virtual ~SoX3DViewpointNode();
+
+  void placeCamera(SoCamera * camera, const SbMatrix & matrix, const SbVec3f & position, const SbVec3f & center) const;
 };
 
 #endif // !COIN_SOX3DVIEWPOINTNODE_H

@@ -50,10 +50,54 @@
 
 #include <Inventor/X3Dnodes/SoX3DGeometryNode.h>
 
+#include <Inventor/SbBox3f.h>
+#include <Inventor/SbVec4f.h>
+#include <Inventor/actions/SoGLRenderAction.h>
+#include <Inventor/elements/SoGLMultiTextureCoordinateElement.h>
 #include <Inventor/elements/SoOverrideElement.h>
 #include <Inventor/elements/SoShapeHintsElement.h>
+#include <Inventor/system/gl.h>
 
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DPerThreadP.h"
+#include "x3d/SoX3DTextureUnitsP.h"
+
+// Texture coordinates for textures with three dimensions, from the box around a shape.
+class SoX3DGeometryNodeP {
+public:
+  struct Setup {
+    SbVec3f factor, offset;
+    SbVec4f result;
+  };
+  SoX3DPerThread<Setup> setup;
+
+  static const SbVec4f & generate(void * userdata, const SbVec3f & point, const SbVec3f &) {
+    Setup * setup = static_cast<Setup *>(userdata);
+    for (int i = 0; i < 3; i++) setup->result[i] = point[i] * setup->factor[i] + setup->offset[i];
+    setup->result[3] = 1.0f;
+    return setup->result;
+  }
+  // Has OpenGL compute the same.
+  static void texgen(void * userdata);
+};
+
+void
+SoX3DGeometryNodeP::texgen(void * userdata)
+{
+  static const GLenum axes[] = { GL_S, GL_T, GL_R, GL_Q };
+  const Setup * setup = static_cast<Setup *>(userdata);
+  for (int i = 0; i < 4; i++) {
+    GLfloat plane[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    if (i < 3) {
+      plane[i] = setup->factor[i];
+      plane[3] = setup->offset[i];
+    }
+    glTexGeni(axes[i], GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
+    glTexGenfv(axes[i], GL_OBJECT_PLANE, plane);
+  }
+}
+
+#define PRIVATE(obj) ((obj)->pimpl)
 
 SO_NODE_ABSTRACT_SOURCE(SoX3DGeometryNode);
 
@@ -71,6 +115,7 @@ SoX3DGeometryNode::initClass(void)
 */
 SoX3DGeometryNode::SoX3DGeometryNode(void)
 {
+  PRIVATE(this) = new SoX3DGeometryNodeP;
   SO_X3DNODE_INTERNAL_CONSTRUCTOR(SoX3DGeometryNode);
   SO_X3D_ADD_FIELDS_X3DNode();
 }
@@ -80,6 +125,7 @@ SoX3DGeometryNode::SoX3DGeometryNode(void)
 */
 SoX3DGeometryNode::~SoX3DGeometryNode()
 {
+  delete PRIVATE(this);
 }
 
 /*!
@@ -97,5 +143,51 @@ SoX3DGeometryNode::setupShapeHints(SoState * state, const SbBool ccw, const SbBo
                            SoShapeHintsElement::UNKNOWN_SHAPE_TYPE,
                            SoShapeHintsElement::FACE_TYPE_AS_IS);
 }
+
+/*!
+  Sets up the texture coordinates for all textures with three dimensions. Call this
+  between a push and a pop of the state. It is for shapes which render coordinates with
+  two dimensions, as these are replaced by OpenGL.
+*/
+void
+SoX3DGeometryNode::setupTextures3(SoGLRenderAction * action)
+{
+  SoState * state = action->getState();
+  const int last = SoX3DTextureUnits::getLast(state);
+  for (int unit = 0; unit <= last; unit++) {
+    if (SoX3DTextureUnits::is3D(state, unit)) this->setupTexture3(action, unit, TRUE);
+  }
+}
+
+/*!
+  Sets up the texture coordinates for a texture with three dimensions. They are computed
+  from the bounding box of the shape, by OpenGL if \a useopengl is \c TRUE, and by a
+  function in the state if not.
+*/
+void
+SoX3DGeometryNode::setupTexture3(SoAction * action, const int unit, const SbBool useopengl)
+{
+  SbBox3f box;
+  SbVec3f center;
+  this->computeBBox(action, box, center);
+  if (box.isEmpty()) return;
+  SoX3DGeometryNodeP::Setup * setup = PRIVATE(this)->setup.get();
+  const SbVec3f & lowest = box.getMin(), & highest = box.getMax();
+  for (int i = 0; i < 3; i++) {
+    const float size = highest[i] - lowest[i];
+    const SbBool reverse = i == 2; // from the front to the back
+    setup->factor[i] = size > 0.0f ? (reverse ? -1.0f : 1.0f) / size : 0.0f;
+    setup->offset[i] = -(reverse ? highest : lowest)[i] * setup->factor[i];
+  }
+  if (action->isOfType(SoGLRenderAction::getClassTypeId())) {
+    SoGLMultiTextureCoordinateElement::setTexGen(action->getState(), this, unit, useopengl ? SoX3DGeometryNodeP::texgen : NULL,
+                                                 setup, SoX3DGeometryNodeP::generate, setup);
+  }
+  else {
+    SoMultiTextureCoordinateElement::setFunction(action->getState(), this, unit, SoX3DGeometryNodeP::generate, setup);
+  }
+}
+
+#undef PRIVATE
 
 #endif // HAVE_X3D

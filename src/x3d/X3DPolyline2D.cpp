@@ -52,6 +52,7 @@
 
 #include <Inventor/X3Dnodes/SoX3DPolyline2D.h>
 
+#include "x3d/SoX3DArcP.h"
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DMeshP.h"
 #include "x3d/SoX3DOwnCoordinatesP.h"
@@ -98,12 +99,7 @@ SoX3DPolyline2D::getProperties(Properties & properties)
 void
 SoX3DPolyline2D::createLines(SoX3DPolylines & lines)
 {
-  std::vector<SoX3DPolylines::Vertex> vertices(lines.source.numcoords);
-  for (size_t i = 0; i < vertices.size(); i++) {
-    vertices[i].coord = int(i);
-    vertices[i].color = 0;
-  }
-  if (vertices.size() > 1) lines.add(&vertices[0], int(vertices.size()));
+  SoX3DArc::addLine(lines);
 }
 
 // Doc in parent

@@ -36,6 +36,8 @@
 #include <Inventor/nodes/SoShape.h>
 #include <Inventor/fields/SoSFNode.h>
 
+class SoX3DGeometryNodeP;
+
 class COIN_DLL_API SoX3DGeometryNode : public SoShape {
   typedef SoShape inherited;
   SO_NODE_ABSTRACT_HEADER(SoX3DGeometryNode);
@@ -50,6 +52,11 @@ protected:
   virtual ~SoX3DGeometryNode();
 
   void setupShapeHints(SoState * state, const SbBool ccw, const SbBool solid);
+  void setupTextures3(SoGLRenderAction * action);
+  void setupTexture3(SoAction * action, const int unit, const SbBool useopengl);
+
+private:
+  SoX3DGeometryNodeP * pimpl;
 };
 
 #endif // !COIN_SOX3DGEOMETRYNODE_H

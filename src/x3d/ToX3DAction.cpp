@@ -66,9 +66,8 @@
 
   \li Engines and other connections between fields of Inventor nodes. The current
   values are used.
-  \li Callbacks, shaders, clip planes, and textures with other than two dimensions.
+  \li Callbacks, shaders and textures for the surroundings.
   \li SoText2 and SoImage, as their size is in pixels.
-  \li Orthographic cameras, which become a Viewpoint.
 
   Colors of materials are not used in X3D for surfaces with a texture which has
   colors, while Inventor multiplies them.
@@ -207,7 +206,7 @@ struct Primitives {
     int32_t coord, normal, texcoord, material;
   };
   Values<3> coords, normals;
-  Values<2> texcoords;
+  Values<3> texcoords;
   std::vector<Vertex> triangles, lines, points;
 };
 
@@ -269,6 +268,7 @@ private:
   void openTransform(const SoNode * node);
   void addLight(const SoLight * node);
   void addCamera(const SoCamera * node);
+  void openClipPlane(const SoClipPlane * node);
   void addFog(const SoEnvironment * node);
   void checkSupport(const SoNode * node);
 
@@ -286,6 +286,8 @@ private:
   SoNode * createAppearance(const int material, const SbBool surface, const SbBool hascolors);
   SoNode * createTexture(SoNode *& transform);
   const SoNode * getTexture(void);
+  SbBool hasTexture3(void);
+  SoNode * createTexture3(const SoTexture3 * source, SoNode *& transform);
   const SoNode * getTextureFunction(void);
   void getColor(const int index, SbColor & color, float & transparency) const;
   int getNumColors(void) const;
@@ -657,7 +659,7 @@ SoToX3DActionP::pre(const SoNode * node)
     else {
       const Property property = { node, depth };
       this->textures.push_back(property);
-      if (!node->isOfType(SoTexture2::getClassTypeId())) {
+      if (!node->isOfType(SoTexture2::getClassTypeId()) && !node->isOfType(SoTexture3::getClassTypeId())) {
         this->warn("Textures of type " + get_type_name(node) + " can not be converted.");
       }
     }
@@ -703,6 +705,10 @@ SoToX3DActionP::pre(const SoNode * node)
     this->muted.push_back(node);
   }
   else if (node->isOfType(SoCamera::getClassTypeId())) this->addCamera(static_cast<const SoCamera *>(node));
+  else if (node->isOfType(SoClipPlane::getClassTypeId())) {
+    this->openClipPlane(static_cast<const SoClipPlane *>(node));
+    this->muted.push_back(node); // a manipulator has children
+  }
   else if (node->isOfType(SoLOD::getClassTypeId()) && !this->isInPath()) {
     const SoLOD * lod = static_cast<const SoLOD *>(node);
     this->addLevels(node, lod->center.getValue(),
@@ -994,26 +1000,49 @@ SoToX3DActionP::addLight(const SoLight * node)
 void
 SoToX3DActionP::addCamera(const SoCamera * node)
 {
-  SoX3DViewpoint * target = this->create<SoX3DViewpoint>();
   const float distance = node->focalDistance.getValue();
   SbVec3f direction;
   node->orientation.getValue().multVec(SbVec3f(0.0f, 0.0f, -1.0f), direction);
-  target->position = node->position;
-  target->orientation = node->orientation;
-  target->centerOfRotation = node->position.getValue() + direction * distance;
-  if (node->isOfType(SoPerspectiveCamera::getClassTypeId())) {
-    target->fieldOfView = static_cast<const SoPerspectiveCamera *>(node)->heightAngle;
+  const SbVec3f center = node->position.getValue() + direction * distance;
+  SoX3DViewpointNode * target;
+  if (node->isOfType(SoOrthographicCamera::getClassTypeId())) {
+    SoX3DOrthoViewpoint * viewpoint = this->create<SoX3DOrthoViewpoint>();
+    const float half = static_cast<const SoOrthographicCamera *>(node)->height.getValue() * 0.5f;
+    const float extent[4] = { -half, -half, half, half };
+    if (half > 0.0f) viewpoint->fieldOfView.setValues(0, 4, extent);
+    viewpoint->position = node->position;
+    viewpoint->centerOfRotation = center;
+    target = viewpoint;
   }
   else {
-    this->warn("The camera of type " + get_type_name(node) + " is converted to a Viewpoint, which has perspective.");
-    if (node->isOfType(SoOrthographicCamera::getClassTypeId()) && distance > 0.0f) {
-      const float height = static_cast<const SoOrthographicCamera *>(node)->height.getValue();
-      if (height > 0.0f) target->fieldOfView = 2.0f * float(atan(height * 0.5f / distance));
+    SoX3DViewpoint * viewpoint = this->create<SoX3DViewpoint>();
+    if (node->isOfType(SoPerspectiveCamera::getClassTypeId())) {
+      viewpoint->fieldOfView = static_cast<const SoPerspectiveCamera *>(node)->heightAngle;
     }
+    else this->warn("The camera of type " + get_type_name(node) + " is converted to a Viewpoint, which has another projection.");
+    viewpoint->position = node->position;
+    viewpoint->centerOfRotation = center;
+    target = viewpoint;
   }
+  target->orientation = node->orientation;
   copyName(node, target);
   target->description = node->getName().getString();
   this->add(this->share(node, target));
+}
+
+// All that follows in the group of the node is cut.
+void
+SoToX3DActionP::openClipPlane(const SoClipPlane * node)
+{
+  if (!node->on.getValue()) return;
+  const SbPlane & plane = node->plane.getValue();
+  const SbVec3f & normal = plane.getNormal();
+  SoX3DClipPlane * target = this->create<SoX3DClipPlane>();
+  target->plane = SbVec4f(normal[0], normal[1], normal[2], -plane.getDistanceFromOrigin());
+  copyName(node, target);
+  SoNode * shared = this->share(node, target);
+  this->open(Open::TRANSFORM, this->create<SoX3DGroup>(), NULL, this->getState()->getDepth());
+  this->add(shared);
 }
 
 void
@@ -1037,7 +1066,7 @@ void
 SoToX3DActionP::checkSupport(const SoNode * node)
 {
   const SoType types[] = {
-    SoClipPlane::getClassTypeId(), SoShaderProgram::getClassTypeId(), SoCallback::getClassTypeId(),
+    SoShaderProgram::getClassTypeId(), SoCallback::getClassTypeId(),
     SoEventCallback::getClassTypeId(), SoBumpMap::getClassTypeId()
   };
   for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
@@ -1101,6 +1130,13 @@ SoToX3DActionP::getTexture(void)
 {
   if (this->textures.empty()) return NULL;
   const SoNode * node = this->textures.back().node;
+  if (node->isOfType(SoTexture3::getClassTypeId())) {
+    const SoTexture3 * texture = static_cast<const SoTexture3 *>(node);
+    SbVec3s size;
+    int components;
+    const unsigned char * bytes = texture->images.getValue(size, components);
+    return (bytes && size[0] > 0 && size[1] > 0 && size[2] > 0) || texture->filenames.getNum() > 0 ? node : NULL;
+  }
   if (!node->isOfType(SoTexture2::getClassTypeId())) return NULL;
   const SoTexture2 * texture = static_cast<const SoTexture2 *>(node);
   SbVec2s size;
@@ -1108,6 +1144,59 @@ SoToX3DActionP::getTexture(void)
   const unsigned char * bytes = texture->image.getValue(size, components);
   const SbBool hasimage = bytes && size[0] > 0 && size[1] > 0;
   return hasimage || texture->filename.getValue().getLength() > 0 ? node : NULL;
+}
+
+// Whether the texture has three dimensions.
+SbBool
+SoToX3DActionP::hasTexture3(void)
+{
+  const SoNode * node = this->getTexture();
+  return node && node->isOfType(SoTexture3::getClassTypeId());
+}
+
+SoNode *
+SoToX3DActionP::createTexture3(const SoTexture3 * source, SoNode *& transform)
+{
+  SoX3DTexture3DNode * texture;
+  if (source->filenames.getNum() > 0 && source->filenames[0].getLength() > 0) {
+    SoX3DComposedTexture3D * target = this->create<SoX3DComposedTexture3D>();
+    for (int i = 0; i < source->filenames.getNum(); i++) {
+      SoX3DImageTexture * image = this->create<SoX3DImageTexture>();
+      image->url = source->filenames[i];
+      target->texture.set1Value(i, image);
+    }
+    texture = target;
+  }
+  else {
+    SoX3DPixelTexture3D * target = this->create<SoX3DPixelTexture3D>();
+    SbVec3s size;
+    int components;
+    const unsigned char * bytes = source->images.getValue(size, components);
+    const int num = int(size[0]) * int(size[1]) * int(size[2]);
+    std::vector<int32_t> values;
+    values.reserve(size_t(num) + 4);
+    values.push_back(components);
+    for (int i = 0; i < 3; i++) values.push_back(size[i]);
+    for (int i = 0; i < num; i++) {
+      uint32_t pixel = 0;
+      for (int c = 0; c < components; c++) pixel = (pixel << 8) | *bytes++;
+      values.push_back(int32_t(pixel));
+    }
+    target->image.setValues(0, int(values.size()), &values[0]);
+    texture = target;
+  }
+  texture->repeatS = source->wrapS.getValue() == SoTexture3::REPEAT;
+  texture->repeatT = source->wrapT.getValue() == SoTexture3::REPEAT;
+  texture->repeatR = source->wrapR.getValue() == SoTexture3::REPEAT;
+  copyName(source, texture);
+
+  const SbMatrix & matrix = this->action.getTextureMatrix();
+  if (!(matrix == SbMatrix::identity())) {
+    SoX3DTextureTransformMatrix3D * target = this->create<SoX3DTextureTransformMatrix3D>();
+    target->matrix = matrix;
+    transform = this->unique(target);
+  }
+  return this->share(source, texture);
 }
 
 // Returns the node which makes texture coordinates, if there is one.
@@ -1123,6 +1212,7 @@ SoToX3DActionP::getTextureFunction(void)
 SoNode *
 SoToX3DActionP::createTexture(SoNode *& transform)
 {
+  if (this->hasTexture3()) return this->createTexture3(static_cast<const SoTexture3 *>(this->getTexture()), transform);
   const SoTexture2 * source = static_cast<const SoTexture2 *>(this->getTexture());
   if (!source) return NULL;
   SoX3DTexture2DNode * texture;
@@ -1238,7 +1328,7 @@ SbBool
 SoToX3DActionP::addSolid(const SoShape * node)
 {
   if (this->action.getDrawStyle() != SoDrawStyle::FILLED || !this->isPlain(SoMaterialBinding::PER_PART) ||
-      this->getTextureFunction()) return FALSE;
+      this->getTextureFunction() || this->hasTexture3()) return FALSE;
   SoNode * geometry = NULL;
   if (node->isOfType(SoCube::getClassTypeId())) {
     const SoCube * source = static_cast<const SoCube *>(node);
@@ -1333,7 +1423,7 @@ SoToX3DActionP::startShape(const SoShape * node)
     }
   }
   if (this->addSolid(node)) return SoCallbackAction::PRUNE;
-  if (node->isOfType(SoIndexedFaceSet::getClassTypeId()) && !this->getTextureFunction()) {
+  if (node->isOfType(SoIndexedFaceSet::getClassTypeId()) && !this->getTextureFunction() && !this->hasTexture3()) {
     this->addFaceSet(static_cast<const SoIndexedFaceSet *>(node));
     return SoCallbackAction::PRUNE;
   }
@@ -1584,7 +1674,7 @@ SoToX3DActionP::getVertex(const SoPrimitiveVertex * vertex)
   result.normal = p.normals.add(vertex->getNormal().getValue());
   const SbVec4f & texcoord = vertex->getTextureCoords();
   const float w = texcoord[3] != 0.0f ? texcoord[3] : 1.0f;
-  result.texcoord = p.texcoords.add(SbVec2f(texcoord[0] / w, texcoord[1] / w).getValue());
+  result.texcoord = p.texcoords.add(SbVec3f(texcoord[0] / w, texcoord[1] / w, this->hasTexture3() ? texcoord[2] / w : 0.0f).getValue());
   result.material = SbClamp(vertex->getMaterialIndex(), 0, SbMax(this->getNumColors() - 1, 0));
   return result;
 }
@@ -1695,9 +1785,14 @@ SoToX3DActionP::addPrimitives(const SoShape * node)
       generator->mode = "SPHERE";
       surface.texcoord = this->unique(generator);
     }
+    else if (this->hasTexture3()) {
+      surface.texcoord = this->createValues<SoX3DTextureCoordinate3D>(node, reinterpret_cast<const SbVec3f *>(&p.texcoords.list[0]),
+                                                                      int(p.texcoords.list.size()));
+    }
     else if (this->getTexture()) {
-      surface.texcoord = this->createValues<SoX3DTextureCoordinate>(node, reinterpret_cast<const SbVec2f *>(&p.texcoords.list[0]),
-                                                                    int(p.texcoords.list.size()));
+      std::vector<SbVec2f> values(p.texcoords.list.size());
+      for (size_t i = 0; i < values.size(); i++) values[i].setValue(p.texcoords.list[i][0], p.texcoords.list[i][1]);
+      surface.texcoord = this->createValues<SoX3DTextureCoordinate>(node, &values[0], int(values.size()));
     }
     surface.normal = this->createValues<SoX3DNormal>(node, reinterpret_cast<const SbVec3f *>(&p.normals.list[0]), int(p.normals.list.size()));
     for (size_t i = 0; i < p.triangles.size(); i++) {

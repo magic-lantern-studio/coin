@@ -50,6 +50,7 @@
 
 #include <Inventor/SoPrimitiveVertex.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTextureCoordinate.h>
+#include <Inventor/X3Dnodes/SoX3DTextureCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DTextureCoordinateGenerator.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
@@ -213,7 +214,10 @@ SoX3DMeshGeometryNode::setupTextureCoordinates(SoAction * action, const SoX3DMes
     // are computed are.
     const SbBool usenode = node && (mesh.source.numtexcoords > 0 ||
       node->isOfType(SoX3DTextureCoordinateGenerator::getClassTypeId()));
-    if (usenode) {
+    if ((!usenode || node->isOfType(SoX3DTextureCoordinate::getClassTypeId())) && SoX3DTextureUnits::is3D(state, unit)) {
+      this->setupTexture3(action, unit, FALSE); // two dimensions are not enough
+    }
+    else if (usenode) {
       SoX3DTextureUnits::set(state, this, unit);
       apply(action, node);
     }
@@ -323,7 +327,7 @@ SoX3DMeshGeometryNode::generatePrimitives(SoAction * action)
     if (action->isOfType(SoRayPickAction::getClassTypeId())) {
       pickcoords = SoMultiTextureCoordinateElement::getInstance(state);
       if (pickcoords->getType(0) != SoMultiTextureCoordinateElement::EXPLICIT ||
-          pickcoords->getDimension(0) != 2) pickcoords = NULL;
+          pickcoords->getNum(0) == 0) pickcoords = NULL;
     }
 
     this->beginShape(action, TRIANGLES, &facedetail);
@@ -343,8 +347,7 @@ SoX3DMeshGeometryNode::generatePrimitives(SoAction * action)
         vertex.setTextureCoords(tb.isFunction() ? tb.get(point, normal) : tb.get(corner.texcoord));
       }
       else if (pickcoords && corner.texcoord < pickcoords->getNum(0)) {
-        const SbVec2f & texcoord = pickcoords->get2(0, corner.texcoord);
-        vertex.setTextureCoords(SbVec4f(texcoord[0], texcoord[1], 0.0f, 1.0f));
+        vertex.setTextureCoords(pickcoords->get4(0, corner.texcoord));
       }
       this->shapeVertex(&vertex);
     }

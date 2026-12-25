@@ -33,53 +33,29 @@
 #ifndef COIN_SOX3DGROUPINGNODE_H
 #define COIN_SOX3DGROUPINGNODE_H
 
-#include <Inventor/nodes/SoSeparator.h>
+#include <Inventor/X3Dnodes/SoX3DChildrenNode.h>
 #include <Inventor/fields/SoMFNode.h>
-#include <Inventor/fields/SoSFNode.h>
 #include <Inventor/fields/SoSFVec3f.h>
 
 class SoSensor;
 class SoX3DGroupingNodeP;
 
-class COIN_DLL_API SoX3DGroupingNode : public SoSeparator {
-  typedef SoSeparator inherited;
+class COIN_DLL_API SoX3DGroupingNode : public SoX3DChildrenNode {
+  typedef SoX3DChildrenNode inherited;
   SO_NODE_ABSTRACT_HEADER(SoX3DGroupingNode);
 
 public:
   static void initClass(void);
 
-  SoSFNode metadata;
   SoMFNode addChildren;
   SoMFNode removeChildren;
-  SoMFNode children;
   SoSFVec3f bboxCenter;
   SoSFVec3f bboxSize;
-
-  void addChild(SoNode * child) override;
-  void insertChild(SoNode * child, int newchildindex) override;
-  SoNode * getChild(int index) const override;
-  int findChild(const SoNode * child) const override;
-  int getNumChildren(void) const override;
-  void removeChild(int childindex) override;
-  void removeChild(SoNode * child) override;
-  void removeAllChildren(void) override;
-  void replaceChild(int index, SoNode * newchild) override;
-  void replaceChild(SoNode * oldchild, SoNode * newchild) override;
-  SoChildList * getChildren(void) const override;
-
-  void callback(SoCallbackAction * action) override;
-  void GLRenderBelowPath(SoGLRenderAction * action) override;
-  void GLRenderInPath(SoGLRenderAction * action) override;
-  void getMatrix(SoGetMatrixAction * action) override;
-  void write(SoWriteAction * action) override;
-  void addWriteReference(SoOutput * out, SbBool isfromfield = FALSE) override;
-  void notify(SoNotList * list) override;
 
 protected:
   SoX3DGroupingNode(void);
   virtual ~SoX3DGroupingNode();
 
-  SbBool readInstance(SoInput * in, unsigned short flags) override;
   void copyContents(const SoFieldContainer * from, SbBool copyconnections) override;
 
 private:

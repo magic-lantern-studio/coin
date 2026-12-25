@@ -72,6 +72,11 @@ public:
     return last > 0 ? last : 0;
   }
 
+  static SbBool is3D(SoState * state, const int unit) {
+    return state->isElementEnabled(SoMultiTextureEnabledElement::getClassStackIndex()) &&
+      SoMultiTextureEnabledElement::getMode(state, unit) == SoMultiTextureEnabledElement::TEXTURE3D;
+  }
+
   // The number of components of the image in a unit, or 0 if there is none.
   static int getNumComponents(SoAction * action, const int unit) {
     SoState * state = action->getState();

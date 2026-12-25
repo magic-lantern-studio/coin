@@ -66,7 +66,7 @@
 #include <cmath>
 
 #include <Inventor/SbMatrix.h>
-#include <Inventor/nodes/SoPerspectiveCamera.h>
+#include <Inventor/X3Dnodes/SoX3DCamera.h>
 
 #include "x3d/SoX3DMacrosP.h"
 
@@ -101,16 +101,8 @@ SoX3DViewpoint::~SoX3DViewpoint()
 void
 SoX3DViewpoint::setupCamera(SoCamera * camera, const SbMatrix & matrix) const
 {
-  SbVec3f eye, center, translation, scale;
-  SbRotation rotation, scaleorientation;
-  matrix.multVecMatrix(this->position.getValue(), eye);
-  matrix.multVecMatrix(this->centerOfRotation.getValue(), center);
-  matrix.getTransform(translation, rotation, scale, scaleorientation);
-
-  camera->position = eye;
-  camera->orientation = this->orientation.getValue() * rotation;
-  const float distance = (center - eye).length();
-  camera->focalDistance = distance > 0.0f ? distance : 1.0f;
+  this->placeCamera(camera, matrix, this->position.getValue(), this->centerOfRotation.getValue());
+  if (camera->isOfType(SoX3DCamera::getClassTypeId())) static_cast<SoX3DCamera *>(camera)->orthographic = FALSE;
   if (camera->isOfType(SoPerspectiveCamera::getClassTypeId())) {
     // With the default viewportMapping, the camera uses this for the smaller
     // one of the angles.

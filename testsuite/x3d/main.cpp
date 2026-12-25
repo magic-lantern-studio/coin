@@ -10,6 +10,7 @@
 #include <map>
 #include <stdexcept>
 #include <functional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -147,7 +148,7 @@ void testNodes()
   for (int i = 0; i < types.getLength(); i++) {
     const std::string name = types[i].getName().getString();
     if (name.compare(0, 3, "X3D") != 0 || !types[i].canCreateInstance()) continue;
-    if (name == "X3DScene") continue; // not one of the standard
+    if (name == "X3DScene" || name == "X3DCamera") continue; // not of the standard
     const SoX3DTypeInfo::NodeInfo * info = SoX3DTypeInfo::find(name.c_str() + 3);
     check(info != NULL, name + " is not an X3D node");
     tested++;
@@ -3478,6 +3479,7 @@ void testReadFields()
     { "SFTime", "12.25" }, { "MFTime", "[1, 2.5]" },
     { "SFString", "\"a # b, c\"" }, { "MFString", "[\"first # one\", \"say \\\"hi\\\"\", \"\"]" },
     { "SFVec2f", "1 -2" }, { "MFVec2f", "[1 2, 3 4.5]" }, { "SFVec3f", "1 2 3" }, { "MFVec3f", "[1 2 3, 4 5 6]" },
+    { "SFVec4f", "1 2 3 4" }, { "MFVec4f", "[1 2 3 4, 5 6 7 8]" }, { "SFMatrix4f", "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16" },
     { "SFVec3d", "1 2 3" }, { "MFVec3d", "[1 2 3, 4 5 6]" },
     { "SFColor", "0.25 0.5 1" }, { "MFColor", "[0 0.5 1, 1 0 0]" }, { "SFColorRGBA", "1 0.5 0 0.25" }, { "MFColorRGBA", "[0 0.5 1 0.25, 1 0 0 1]" },
     { "SFRotation", "0 0 1 0.5" }, { "MFRotation", "[0 0 1 0.5, 1 0 0 -2]" },
@@ -3543,7 +3545,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 102, "number of node types: " + std::to_string(tested));
+  check(tested == 119, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3741,7 +3743,7 @@ void testReadErrors()
   expectError(c + "Script { inputOutput SFFoo x 1 }", "not a type");
   expectError(c + "Unknown { { }", "no \"}\"");
 
-  expectWarning(c + "Group { } Arc2D { radius 2 } Arc2D { }", "Arc2D (component Geometry2D, level 2) is not supported yet", 1);
+  expectWarning(c + "Group { } LayerSet { activeLayer 2 } LayerSet { }", "LayerSet (component Layering, level 1) is not supported yet", 1);
   expectWarning(c + "Group { } Foo { a [ { \"}\" } ] b 1 }", "There is no node type \"Foo\"");
   expectWarning(c + "Group { children [ Box { } ] }", "Box can not be in the field \"children\" of Group");
   expectWarning(c + "Box { } Group { }", "Box can not be a root node");
@@ -3775,7 +3777,7 @@ void testReadErrors()
   expectWarning(c + "PROTO P [ inputOnly SFBool a ] { Group { } } DEF X P { } DEF T TimeSensor { } ROUTE X.a TO T.loop", "can not send events", 2);
   expectWarning(c + "EXTERNPROTO P [ inputOutput SFFloat a ] \"p.x3dv\" P { a 1 } P { } Group { }", "prototype P could not be found");
   expectWarning(c + "Group { children [ EXTERNPROTO P [ ] [ \"p.x3dv\" ] P { } Group { } ] }", "prototype P could not be found");
-  expectWarning(c + "PROTO P [ ] { Arc2D { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "Arc2D (component", 2);
+  expectWarning(c + "PROTO P [ ] { LayerSet { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "LayerSet (component", 2);
   {
     // What is wrong in a prototype is only reported once.
     Messages once;
@@ -3796,7 +3798,7 @@ void testReadErrors()
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nGroup { }", "no PROFILE statement");
   expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 Group { }", "component NURBS is not supported yet");
-  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT Geometry2D:2 Group { }", "only supported at level");
+  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT EnvironmentalEffects:4 Group { }", "only supported at level");
   expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT Foo:1 Group { }", "no component \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nPROFILE Core UNIT foo f 1 Group { }", "no category \"foo\"");
   expectWarning("#X3D V3.3 utf8\r\nPROFILE Core\r\nGroup { }\r\n", "");
@@ -4042,7 +4044,7 @@ void writeFile(const std::string & name, const std::string & text)
 {
   FILE * file = fopen(("x3dprototest/" + name).c_str(), "wb");
   check(file != NULL, "file " + name);
-  fputs(text.c_str(), file);
+  fwrite(text.data(), 1, text.size(), file);
   fclose(file);
 }
 
@@ -5692,7 +5694,7 @@ void testScript()
       size.setValue(4, 5, 6);
       check(context.getField(box, "size").setValue(size), "size");
       box->unref();
-      check(context.createNode("Foo") == NULL && context.createNode("ClipPlane") == NULL, "types which can not be made");
+      check(context.createNode("Foo") == NULL && context.createNode("LayerSet") == NULL, "types which can not be made");
       const SoX3DRoute route = context.addRoute(node, "translation", node, "scale");
       check(route.isValid() && context.getNumRoutes() == 2, "addRoute");
       SbString problem;
@@ -7192,6 +7194,365 @@ void testVertexAttributes()
   scene->unref();
 }
 
+// Shows a scene through its own camera.
+struct CameraView : public ShaderView {
+  CameraView(const std::string & text) : ShaderView(text) {
+    SoCamera * camera = this->user.scene->getCamera();
+    camera->nearDistance = 1.0f;
+    camera->farDistance = 100.0f;
+    this->user.root->replaceChild(0, camera);
+  }
+  SbVec3f look(int x = 50, int y = 50) {
+    (void) this->user.scene->getCamera(); // has the current values
+    return ShaderView::look(x, y);
+  }
+};
+
+// The color of a pixel of a scene.
+SbVec3f getColor(const std::string & scene, int x = 50, int y = 50)
+{
+  static bool first = true; // the first context can have a warning
+  if (first) (void) CameraView("Group { }").look();
+  first = false;
+  Messages messages;
+  CameraView view(scene);
+  const SbVec3f color = view.look(x, y);
+  check(messages.warnings.empty() && messages.errors.empty(), "messages: " + messages.warnings + messages.errors);
+  return color;
+}
+
+void expectColor(const std::string & what, const std::string & scene, const SbVec3f & expected, int x = 50, int y = 50)
+{
+  const SbVec3f color = getColor(scene, x, y);
+  check(nearColor(color, expected), what + ": " + eventText(color));
+}
+
+const std::string orthoView = "OrthoViewpoint { }\n"; // -1 to 1
+// All corners have another color: x is red, y is green, back is blue.
+const std::string cornerImage = "[ 3 2 2 2 0x000000 0xff0000 0x00ff00 0xffff00 0x0000ff 0xff00ff 0x00ffff 0xffffff ]";
+
+std::string textured3(const std::string & geometry, const std::string & appearance = "", const std::string & mode = "CLAMP_TO_EDGE")
+{
+  return orthoView + "Shape { appearance Appearance { texture PixelTexture3D { image " + cornerImage +
+    " textureProperties TextureProperties { boundaryModeS \"" + mode + "\" boundaryModeT \"" + mode + "\" boundaryModeR \"" + mode + "\" minificationFilter \"NEAREST_PIXEL\" magnificationFilter \"NEAREST_PIXEL\" } } " + appearance + " } geometry " + geometry + " }";
+}
+
+void testTexture3D()
+{
+  const SbVec3f red(1, 0, 0), green(0, 1, 0), blue(0, 0, 1), black(0, 0, 0), yellow(1, 1, 0), white(1, 1, 1), magenta(1, 0, 1), cyan(0, 1, 1);
+  const char * const shapes[] = {
+    "Box { size 2 2 2 }", "Cylinder { height 2 }", "Cone { height 2 }", "Sphere { radius 1 }",
+    "IndexedFaceSet { coord Coordinate { point [ -1 -1 1 1 -1 1 1 1 1 -1 1 1 0 0 -1 ] } coordIndex [ 0 1 2 3 -1 0 1 4 -1 ] }",
+    "IndexedFaceSet { coord CoordinateDouble { point [ -1 -1 1 1 -1 1 1 1 1 -1 1 1 0 0 -1 ] } coordIndex [ 0 1 2 3 -1 0 1 4 -1 ] }"
+  };
+  for (const char * shape : shapes) {
+    // The coordinates are from the bounding box, and the front is the first image.
+    expectColor(std::string("left bottom of ") + shape, textured3(shape), black, 40, 30);
+    expectColor(std::string("right bottom of ") + shape, textured3(shape), red, 60, 30);
+    expectColor(std::string("left top of ") + shape, textured3(shape), green, 46, 60);
+    expectColor(std::string("right top of ") + shape, textured3(shape), yellow, 54, 60);
+  }
+  {
+    // From behind.
+    const std::string back = replaceAll(textured3("Box { size 2 2 2 }"), "OrthoViewpoint { }", "OrthoViewpoint { position 0 0 -10 orientation 0 1 0 3.14159265 }");
+    expectColor("back, left bottom", back, magenta, 30, 30);
+    expectColor("back, right top", back, cyan, 70, 70);
+  }
+
+  const std::string quad = "IndexedFaceSet { coord Coordinate { point [ -1 -1 0 1 -1 0 1 1 0 -1 1 0 ] } coordIndex [ 0 1 2 3 -1 ] ";
+  expectColor("coordinates", textured3(quad + "texCoord TextureCoordinate3D { point [ 0 0 0.75 1 0 0.75 1 1 0.75 0 1 0.75 ] } }"), white, 75, 75);
+  expectColor("coordinates 4D", textured3(quad + "texCoord TextureCoordinate4D { point [ 0 0 1.5 2 2 0 1.5 2 2 2 1.5 2 0 2 1.5 2 ] } }"), magenta, 75, 25);
+  expectColor("transform", textured3(quad + "texCoord TextureCoordinate3D { point [ 0 0 0 1 0 0 1 1 0 0 1 0 ] } }",
+                                     "textureTransform TextureTransform3D { translation 0 0 0.75 }"), blue, 25, 25);
+  // The matrix has the translation in the last row.
+  expectColor("matrix", textured3(quad + "texCoord TextureCoordinate3D { point [ 0 0 0 1 0 0 1 1 0 0 1 0 ] } }",
+                                  "textureTransform TextureTransformMatrix3D { matrix 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.75 1 }"), blue, 25, 25);
+  const std::string far = quad + "texCoord TextureCoordinate3D { point [ 1 0 1.25 2 0 1.25 2 1 1.25 1 1 1.25 ] } }";
+  expectColor("clamped", textured3(far), magenta, 25, 25);
+  expectColor("repeated", textured3(far, "", "REPEAT"), black, 25, 25);
+  // The fields of the texture are only used without properties.
+  const std::string same = "OrthoViewpoint { } Shape { appearance Appearance { texture PixelTexture3D { image " + cornerImage + " FIELDS } } geometry " + quad +
+    "texCoord TextureCoordinate3D { point [ 1.25 0.25 1.25 1.25 0.25 1.25 1.25 0.25 1.25 1.25 0.25 1.25 ] } } }";
+  expectColor("clamped, without properties", replaceAll(same, "FIELDS", ""), magenta);
+  expectColor("repeated S", replaceAll(same, "FIELDS", "repeatS TRUE"), blue);
+  expectColor("repeated R", replaceAll(same, "FIELDS", "repeatR TRUE"), red);
+
+  // The images of a composed texture are the layers.
+  const std::string composed = replaceAll(textured3(quad + "texCoord TextureCoordinate3D { point [ 0 0 DEPTH 1 0 DEPTH 1 1 DEPTH 0 1 DEPTH ] } }"),
+    "PixelTexture3D { image " + cornerImage, "ComposedTexture3D { texture [ PixelTexture { image 1 1 3 0xff0000 } PixelTexture { image 1 1 3 0x0000ff } ]");
+  expectColor("first layer", replaceAll(composed, "DEPTH", "0.25"), red);
+  expectColor("second layer", replaceAll(composed, "DEPTH", "0.75"), blue);
+  {
+    CameraView view(replaceAll(replaceAll(composed, "DEPTH", "0.25"), "PixelTexture { image 1 1 3 0xff0000 }", "DEF P PixelTexture { image 1 1 3 0xff0000 }"));
+    check(nearColor(view.look(), red), "before the change");
+    check(view.get<SoX3DPixelTexture>("P")->image.set("1 1 3 0x00ff00"), "image");
+    check(nearColor(view.look(), green), "changed layer");
+  }
+  expectWarning(std::string(classicHeader) + "COMPONENT Texturing3D:2\n" + "Group { }", "");
+
+  // Shaders can use them.
+  needShaders();
+  checkColor("sampler3D", shaderScene("initializeOnly SFNode volume PixelTexture3D { image " + cornerImage +
+    " textureProperties TextureProperties { minificationFilter \"NEAREST_PIXEL\" magnificationFilter \"NEAREST_PIXEL\" } }",
+    "uniform sampler3D volume;", "texture3D(volume, vec3(0.25, 0.75, 0.75)).rgb, 1.0"), cyan);
+}
+
+// ---- files with volumes
+
+void addBytes(std::string & file, unsigned int value, int num) { file += bytes(value, num); }
+
+std::string dicomElement(unsigned int group, unsigned int element, const std::string & vr, const std::string & value)
+{
+  std::string result = bytes(group, 2) + bytes(element, 2) + vr;
+  if (vr == "OB" || vr == "OW") result += bytes(0, 2) + bytes((unsigned int) value.size(), 4);
+  else result += bytes((unsigned int) value.size(), 2);
+  return result + value;
+}
+
+void checkVolume(const std::string & name, const std::string & file, const SbVec3s & size, int components, const std::vector<int> & expected)
+{
+  writeFile(name, file);
+  Messages messages;
+  SoX3DScene * scene = readClassic("Shape { appearance Appearance { texture DEF T ImageTexture3D { url \"x3dprototest/" + name + "\" } } }");
+  check(scene != NULL, name);
+  SbVec3s actual;
+  int num;
+  const unsigned char * data = static_cast<SoX3DTexture3DNode *>(scene->getNamedNode("T"))->getImage().getValue(actual, num);
+  if (expected.empty()) check(data == NULL && messages.warnings.find(name) != std::string::npos, name + " is not refused: " + messages.warnings);
+  else {
+    check(messages.warnings.empty(), messages.warnings);
+    check(data && actual == size && num == components, name + ": size " + std::to_string(actual[0]) + " " + std::to_string(actual[1]) + " " +
+          std::to_string(actual[2]) + ", " + std::to_string(num));
+    for (size_t i = 0; i < expected.size(); i++) {
+      check(std::abs(int(data[i]) - expected[i]) <= 1, name + ": byte " + std::to_string(i) + " is " + std::to_string(int(data[i])));
+    }
+  }
+  scene->unref();
+  remove(("x3dprototest/" + name).c_str());
+}
+
+void testVolumeFiles()
+{
+  check(system("mkdir -p x3dprototest") == 0, "directory");
+  const std::string values("\x00\x20\x40\x60\x80\xa0\xc0\xff", 8);
+  const std::vector<int> same = { 0, 0x20, 0x40, 0x60, 0x80, 0xa0, 0xc0, 0xff };
+  const std::vector<int> flipped = { 0x40, 0x60, 0, 0x20, 0xc0, 0xff, 0x80, 0xa0 }; // the first row of these files is the top one
+  const SbVec3s cube(2, 2, 2);
+  const std::string nrrd = "NRRD0004\n# comment\ntype: uchar\ndimension: 3\nsizes: 2 2 2\nencoding: ";
+  checkVolume("a.nrrd", nrrd + "raw\n\n" + values, cube, 1, same);
+  checkVolume("b.nrrd", nrrd + "ascii\n\n0 32 64 96 128 160 192 255\n", cube, 1, same);
+  checkVolume("c.nrrd", nrrd + "raw\n\nabc", cube, 1, std::vector<int>());
+  checkVolume("d.nrrd", nrrd + "unknown\n\n" + values, cube, 1, std::vector<int>());
+
+  std::string dds = "DDS " + bytes(124, 4) + bytes(0x801007, 4) + bytes(2, 4) + bytes(2, 4) + bytes(2, 4) + bytes(2, 4) + bytes(0, 4) + std::string(44, '\0') +
+    bytes(32, 4) + bytes(0x20000, 4) + bytes(0, 4) + bytes(8, 4) + bytes(0xff, 4) + std::string(12, '\0') +
+    bytes(0x401008, 4) + bytes(0x200000, 4) + std::string(12, '\0');
+  check(dds.size() == 128, "size of the header");
+  checkVolume("a.dds", dds + values, cube, 1, flipped);
+  checkVolume("b.dds", dds + "abc", cube, 1, std::vector<int>());
+
+  const std::string meta = std::string(128, '\0') + "DICM" + dicomElement(2, 0x10, "UI", std::string("1.2.840.10008.1.2.1\0", 20));
+  const std::string common = dicomElement(0x28, 2, "US", bytes(1, 2)) + dicomElement(0x28, 4, "CS", "MONOCHROME2 ") + dicomElement(0x28, 8, "IS", "2 ") +
+    dicomElement(0x28, 0x10, "US", bytes(2, 2)) + dicomElement(0x28, 0x11, "US", bytes(2, 2)) + dicomElement(0x28, 0x100, "US", bytes(8, 2)) +
+    dicomElement(0x28, 0x101, "US", bytes(8, 2)) + dicomElement(0x28, 0x102, "US", bytes(7, 2)) + dicomElement(0x28, 0x103, "US", bytes(0, 2));
+  checkVolume("a.dcm", meta + common + dicomElement(0x7fe0, 0x10, "OW", values), cube, 1, flipped);
+  checkVolume("b.dcm", meta + common, cube, 1, std::vector<int>());
+  checkVolume("a.xyz", "nothing", cube, 1, std::vector<int>());
+}
+
+void testClipPlanes()
+{
+  const SbVec3f white(1, 1, 1), black(0, 0, 0), blue(0, 0, 1);
+  const std::string box = "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 1 1 } } geometry Box { size 2 2 2 solid FALSE } } ";
+  const std::string plane = "ClipPlane { plane 1 0 0 0 } "; // keeps x > 0
+  struct { const char * what; std::string scene; bool left, right; } const cases[] = {
+    { "none", box, true, true },
+    { "root", box + plane, false, true },
+    { "disabled", box + "ClipPlane { enabled FALSE plane 1 0 0 0 }", true, true },
+    { "distance", box + "ClipPlane { plane 1 0 0 0.75 }", true, true },
+    { "distance beyond", box + "ClipPlane { plane 1 0 0 -0.75 }", false, false },
+    { "own group", "Group { children [ " + box + plane + "] }", false, true },
+    { "other group", "Group { children [ " + plane + "] } " + box, true, true },
+    { "static group", "StaticGroup { children [ " + box + plane + "] }", false, true },
+    { "transformed", "Transform { rotation 0 0 1 3.14159265 children [ " + plane + box + "] }", true, false },
+    { "below", "Group { children [ " + plane + "Transform { rotation 0 0 1 3.14159265 children [ " + box + "] } ] }", false, true },
+    { "two", box + plane + "ClipPlane { plane -1 0 0 0 }", false, false },
+    { "background", "Background { skyColor 1 1 1 } " + plane, false, true },
+    { "background of a group", "Group { children [ Background { skyColor 1 1 1 } " + plane + "] }", false, true },
+    { "background elsewhere", "Group { children [ " + plane + "] } Background { skyColor 1 1 1 } ", true, true }
+  };
+  for (const auto & c : cases) {
+    // The background is seen from the viewer.
+    const std::string scene = orthoView + c.scene;
+    const bool background = std::string(c.what).find("background") == 0;
+    const std::string used = background ? "Viewpoint { } " + c.scene : scene;
+    expectColor(std::string(c.what) + ", left", used, c.left ? white : black, 30, 50);
+    expectColor(std::string(c.what) + ", right", used, c.right ? white : black, 70, 50);
+    if (background) continue;
+    // What is not visible can not be picked.
+    Messages messages;
+    CameraView view(scene);
+    (void) view.look();
+    for (int side = 0; side < 2; side++) {
+      SoRayPickAction pick(SbViewportRegion(100, 100));
+      pick.setPoint(SbVec2s(side ? 70 : 30, 50));
+      pick.apply(view.user.root);
+      check((pick.getPickedPoint() != NULL) == (side ? c.right : c.left), std::string(c.what) + ": picking");
+    }
+  }
+  // The planes do not stay for what follows, and the event is used.
+  CameraView view(orthoView + box + "DEF C " + plane);
+  check(nearColor(view.look(30, 50), black), "before the event");
+  view.get<SoX3DClipPlane>("C")->plane = SbVec4f(-1, 0, 0, 0);
+  check(nearColor(view.look(30, 50), white) && nearColor(view.look(70, 50), black), "after the event");
+}
+
+void testFillProperties()
+{
+  const SbVec3f white(1, 1, 1), black(0, 0, 0), green(0, 1, 0), red(1, 0, 0);
+  const auto count = [&](const std::string & fields, const std::string & geometry, int numbers[3]) {
+    CameraView view(orthoView + "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 0 0 } fillProperties FillProperties { " +
+                    fields + " } } geometry " + geometry + " }");
+    (void) view.look();
+    numbers[0] = numbers[1] = numbers[2] = 0;
+    for (int y = 0; y < 100; y++) {
+      for (int x = 0; x < 100; x++) {
+        const SbVec3f color = pixel(view.renderer, x, y);
+        if (nearColor(color, red)) numbers[0]++;
+        else if (nearColor(color, green)) numbers[1]++;
+        else if (nearColor(color, black)) numbers[2]++;
+      }
+    }
+    check(numbers[0] + numbers[1] + numbers[2] == 10000, "other colors: " + fields);
+  };
+  const std::string box = "Box { size 4 4 4 }";
+  int n[3];
+  count("hatched FALSE", box, n);
+  check(n[0] == 10000, "filled: " + std::to_string(n[0]) + " " + std::to_string(n[2]));
+  count("hatched FALSE filled FALSE", box, n);
+  check(n[2] == 10000, "nothing");
+  std::set<int> different;
+  for (int style = 1; style <= 6; style++) {
+    count("hatchColor 0 1 0 hatchStyle " + std::to_string(style), box, n);
+    check(n[1] > 200 && n[1] < 6000 && n[2] == 0, "filled and hatched: " + std::to_string(n[1]));
+    const int lines = n[1];
+    count("hatchColor 0 1 0 filled FALSE hatchStyle " + std::to_string(style), box, n);
+    check(n[1] == lines && n[0] == 0, "only hatched: style " + std::to_string(style) + ", " + std::to_string(lines) + " " + std::to_string(n[1]) + " " + std::to_string(n[0]));
+    different.insert(lines);
+  }
+  check(different.size() >= 2, "styles");
+  // Colors of the vertices are not for the lines.
+  count("hatchColor 0 1 0 filled FALSE", "IndexedFaceSet { color Color { color [ 1 0 0 ] } colorPerVertex FALSE coord Coordinate { point [ -2 -2 0 2 -2 0 0 4 0 ] } coordIndex [ 0 1 2 -1 ] }", n);
+  check(n[1] > 200 && n[0] == 0, "with colors");
+  // There is nothing to fill for lines.
+  count("hatchColor 0 1 0", "IndexedLineSet { coord Coordinate { point [ -2 0 0 2 0 0 ] } coordIndex [ 0 1 -1 ] }", n);
+  check(n[0] >= 98 && n[1] == 0, "lines");
+}
+
+void testOrthoViewpoint()
+{
+  const SbVec3f white(1, 1, 1), black(0, 0, 0);
+  const std::string box = "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 1 1 } } geometry Box { } } ";
+  // The size does not depend on the distance.
+  for (const char * z : { "5", "10", "50" }) {
+    const std::string scene = std::string("OrthoViewpoint { position 0 0 ") + z + " fieldOfView [ -2 -2 2 2 ] } " + box;
+    expectColor("inside", scene, white, 27, 50);
+    expectColor("outside", scene, black, 22, 50);
+  }
+  // The extent does not need to be around the position.
+  expectColor("shifted, inside", "OrthoViewpoint { fieldOfView [ -1 -1 3 3 ] } " + box, white, 3, 3);
+  expectColor("shifted, outside", "OrthoViewpoint { fieldOfView [ -1 -1 3 3 ] } " + box, black, 53, 53);
+  expectColor("scaled", "Transform { scale 2 2 2 children OrthoViewpoint { } } " + box, black, 20, 50);
+  {
+    CameraView view("DEF A OrthoViewpoint { fieldOfView [ -2 -2 2 2 ] } DEF B Viewpoint { position 0 0 10 } " + box);
+    (void) view.look();
+    SoX3DCamera * camera = static_cast<SoX3DCamera *>(view.user.scene->getCamera());
+    check(camera->isOfType(SoX3DCamera::getClassTypeId()) && camera->orthographic.getValue(), "orthographic");
+    // All of the extent is visible with other windows.
+    for (float aspect : { 0.5f, 1.0f, 2.0f }) {
+      const SbViewVolume volume = camera->getViewVolume(aspect);
+      const float factor = aspect < 1.0f ? 1.0f / aspect : 1.0f; // as SoCamera does
+      check(std::fabs(volume.getHeight() * factor - (aspect < 1.0f ? 8.0f : 4.0f)) < 1e-4f, "height for the aspect ratio");
+      check(volume.getProjectionType() == SbViewVolume::ORTHOGRAPHIC, "type");
+    }
+    camera->scaleHeight(2.0f);
+    check(camera->extent.getValue() == SbVec4f(-4, -4, 4, 4), "scaleHeight");
+    camera->scaleHeight(0.5f);
+    const float extent[] = { -1, -1, 1, 1 };
+    view.get<SoX3DOrthoViewpoint>("A")->fieldOfView.setValues(0, 4, extent);
+    check(nearColor(view.look(5, 50), white), "changed field of view");
+    view.get<SoX3DViewpoint>("B")->set_bind.setValue(TRUE);
+    check(nearColor(view.look(5, 50), black) && !camera->orthographic.getValue(), "perspective");
+    check(view.user.scene->getCamera() == camera, "same camera");
+    view.get<SoX3DViewpoint>("B")->set_bind.setValue(FALSE);
+    check(nearColor(view.look(5, 50), white) && camera->orthographic.getValue(), "back");
+  }
+}
+
+void testViewpointGroups()
+{
+  const std::string scene = "DEF A Viewpoint { description \"a\" } DEF G ViewpointGroup { description \"group\" size 4 4 4 children [ DEF B Viewpoint { description \"b\" } "
+    "Transform { translation 1 0 0 children DEF C Viewpoint { description \"c\" } } ] } DEF D OrthoViewpoint { description \"d\" }";
+  User user(scene, true);
+  SoX3DViewpointGroup * group = user.get<SoX3DViewpointGroup>("G");
+  check(group->isUsable(SbVec3f(1.5f, 0, 0)) && !group->isUsable(SbVec3f(2.5f, 0, 0)), "inside");
+  group->size = SbVec3f(0, 0, 0);
+  check(group->isUsable(SbVec3f(200, 0, 0)), "no size");
+  // Viewpoints in the group can be bound in any case.
+  group->displayed = FALSE;
+  user.get<SoX3DViewpoint>("B")->set_bind.setValue(TRUE);
+  processSensors();
+  check(user.get<SoX3DViewpoint>("B")->isBound.getValue(), "bound");
+
+  // Those of a group are left out if it is not displayed, or if the viewer is not in its box.
+  const auto next = [](const std::string & fields) {
+    SoX3DBrowser browser;
+    SoX3DScene * scene = SoX3DBrowser::createX3DFromString(("DEF A Viewpoint { position 0 0 0 } Transform { translation 5 0 0 children ViewpointGroup { " + fields +
+      " children DEF B Viewpoint { } } } DEF C OrthoViewpoint { }").c_str());
+    check(scene != NULL, "scene with a group");
+    browser.replaceWorld(scene);
+    processSensors();
+    browser.nextViewpoint();
+    processSensors();
+    return std::string(scene->getExecutionContext().getNodeName(scene->getBoundViewpoint()).getString());
+  };
+  check(next("") == "B" && next("displayed FALSE") == "C", "displayed");
+  check(next("size 2 2 2") == "C" && next("size 2 2 2 center -5 0 0") == "B" && next("size 12 2 2") == "B", "size and center");
+}
+
+void testCurves2D()
+{
+  const auto shape = [](const std::string & text) { return readClassic("Shape { geometry DEF G " + text + " }"); };
+  struct { const char * text; SbVec3f min, max; int triangles, lines; } const cases[] = {
+    { "Arc2D { startAngle 0 endAngle 1.57079633 radius 2 }", SbVec3f(0, 0, 0), SbVec3f(2, 2, 0), 0, 1 },
+    { "Arc2D { startAngle 0 endAngle 0 radius 2 }", SbVec3f(-2, -2, 0), SbVec3f(2, 2, 0), 0, 1 },
+    { "Circle2D { radius 3 }", SbVec3f(-3, -3, 0), SbVec3f(3, 3, 0), 0, 1 },
+    { "ArcClose2D { startAngle 0 endAngle 1.57079633 radius 2 closureType \"PIE\" }", SbVec3f(0, 0, 0), SbVec3f(2, 2, 0), 1, 0 },
+    { "ArcClose2D { startAngle 0 endAngle 1.57079633 radius 2 closureType \"CHORD\" }", SbVec3f(0, 0, 0), SbVec3f(2, 2, 0), 1, 0 },
+    { "Disk2D { outerRadius 2 }", SbVec3f(-2, -2, 0), SbVec3f(2, 2, 0), 1, 0 },
+    { "Disk2D { innerRadius 1 outerRadius 2 }", SbVec3f(-2, -2, 0), SbVec3f(2, 2, 0), 1, 0 },
+    { "Disk2D { innerRadius 2 outerRadius 2 }", SbVec3f(-2, -2, 0), SbVec3f(2, 2, 0), 0, 1 }
+  };
+  for (const auto & c : cases) {
+    SoX3DScene * scene = shape(c.text);
+    check(scene != NULL, c.text);
+    const SbBox3f box = getBox(scene);
+    check(!box.isEmpty() && (box.getMin() - c.min).length() < 0.02f && (box.getMax() - c.max).length() < 0.02f,
+          std::string(c.text) + ": " + eventText(box.getMin()) + " to " + eventText(box.getMax()));
+    SoGetPrimitiveCountAction action;
+    action.apply(scene);
+    check((action.getTriangleCount() > 0) == (c.triangles > 0) && (action.getLineCount() > 0) == (c.lines > 0), std::string(c.text) + ": primitives");
+    scene->unref();
+  }
+  const SbVec3f white(1, 1, 1), black(0, 0, 0);
+  const std::string view = "OrthoViewpoint { fieldOfView [ -2 -2 2 2 ] } Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 1 1 } } geometry ";
+  expectColor("hole", view + "Disk2D { innerRadius 1 outerRadius 2 } }", black);
+  expectColor("ring", view + "Disk2D { innerRadius 1 outerRadius 2 } }", white, 88, 50);
+  expectColor("pie", view + "ArcClose2D { radius 2 closureType \"PIE\" } }", white, 55, 55);
+  expectColor("chord", view + "ArcClose2D { radius 2 closureType \"CHORD\" } }", black, 55, 55);
+  expectColor("chord, outside", view + "ArcClose2D { radius 2 closureType \"CHORD\" } }", white, 83, 83);
+}
+
 void testConvert()
 {
   const std::string header = "#Inventor V2.1 ascii\n";
@@ -7298,9 +7659,36 @@ void testConvert()
   scene->unref();
 
   std::string warnings;
-  scene = convert(header + "OrthographicCamera { } ClipPlane { } Text2 { string \"a\" }", &warnings);
-  check(warnings.find("OrthographicCamera") != std::string::npos && warnings.find("ClipPlane") != std::string::npos &&
-        warnings.find("Text2") != std::string::npos, "warnings: " + warnings);
+  scene = convert(header + "Text2 { string \"a\" }", &warnings);
+  check(warnings.find("Text2") != std::string::npos, "warnings: " + warnings);
+  scene->unref();
+
+  // The clip plane is for what follows it in the separator.
+  scene = convert(header + "OrthographicCamera { position 0 0 7 height 6 focalDistance 7 } Separator { Cube { } ClipPlane { plane 1 0 0 0.5 } Sphere { } } Cone { }");
+  {
+    const SoX3DOrthoViewpoint * viewpoint = find<SoX3DOrthoViewpoint>(scene);
+    check(viewpoint->fieldOfView.getNum() == 4 && viewpoint->fieldOfView[0] == -3.0f && viewpoint->fieldOfView[3] == 3.0f &&
+          viewpoint->position.getValue() == SbVec3f(0, 0, 7) && near(viewpoint->centerOfRotation.getValue(), SbVec3f(0, 0, 0)), "orthographic camera");
+    check(find<SoX3DClipPlane>(scene)->plane.getValue() == SbVec4f(1, 0, 0, -0.5f), "clip plane");
+    SoSearchAction search;
+    search.setType(SoX3DClipPlane::getClassTypeId());
+    search.apply(scene);
+    SoNode * group = search.getPath()->getNodeFromTail(1);
+    search.reset();
+    search.setType(SoX3DShape::getClassTypeId());
+    search.setInterest(SoSearchAction::ALL);
+    search.apply(group);
+    check(search.getPaths().getLength() == 1, "shapes which are cut: " + std::to_string(search.getPaths().getLength()));
+  }
+  scene->unref();
+  scene = convert(header + "Texture3 { images 1 1 2 3 0xff0000 0x0000ff wrapR CLAMP } Cube { }");
+  {
+    const SoX3DPixelTexture3D * texture = find<SoX3DPixelTexture3D>(scene);
+    const int32_t expected[] = { 3, 1, 1, 2, 0xff0000, 0x0000ff };
+    check(texture->image.getNum() == 6 && std::equal(expected, expected + 6, texture->image.getValues(0)) && texture->repeatS.getValue() &&
+          !texture->repeatR.getValue(), "texture with three dimensions");
+    check(find<SoX3DTextureCoordinate3D>(scene)->point.getNum() > 0, "texture coordinates");
+  }
   scene->unref();
 
   {
@@ -7399,6 +7787,7 @@ int main(int argc, char ** argv)
     { "transform", testTransform }, { "properties", testProperties },
     { "interpolators", testInterpolators },
     { "faceset", testFaceSet }, { "trianglesets", testTriangleSets }, { "quadsets", testQuadSets }, { "cad", testCAD }, { "shaders", testShaders }, { "shaderfields", testShaderFields }, { "vertexattributes", testVertexAttributes },
+    { "texture3d", testTexture3D }, { "volumefiles", testVolumeFiles }, { "clipplanes", testClipPlanes }, { "fillproperties", testFillProperties }, { "orthoviewpoint", testOrthoViewpoint }, { "viewpointgroups", testViewpointGroups }, { "curves2d", testCurves2D },
     { "lines", testLines }, { "shapenode", testShapeNode },
     { "rendershapes", testRenderShapes },
     { "textures", testTextures }, { "texcoords", testTexCoords },

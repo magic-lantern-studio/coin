@@ -127,6 +127,7 @@ SoX3DCone::GLRender(SoGLRenderAction * action)
   SoState * state = action->getState();
   state->push();
   this->setupShapeHints(state, TRUE, this->solid.getValue());
+  this->setupTextures3(action);
   {
     SoMaterialBundle mb(action);
     mb.sendFirst();

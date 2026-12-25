@@ -105,6 +105,7 @@ public:
   void GLRenderBelowPath(SoGLRenderAction * action) override;
   void GLRenderInPath(SoGLRenderAction * action) override;
   void handleEvent(SoHandleEventAction * action) override;
+  void rayPick(SoRayPickAction * action) override;
   void notify(SoNotList * list) override;
 
 protected:

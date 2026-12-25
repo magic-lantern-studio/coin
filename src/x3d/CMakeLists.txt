@@ -3,6 +3,9 @@ set(COIN_X3D_FILES
 	ToX3DAction.cpp
 	X3DAnchor.cpp
 	X3DAppearance.cpp
+	X3DArc.cpp
+	X3DArc2D.cpp
+	X3DArcClose2D.cpp
 	X3DAudioClip.cpp
 	X3DAudioData.cpp
 	X3DBackground.cpp
@@ -22,22 +25,29 @@ set(COIN_X3D_FILES
 	X3DCADFace.cpp
 	X3DCADLayer.cpp
 	X3DCADPart.cpp
+	X3DCamera.cpp
+	X3DChildrenNode.cpp
+	X3DCircle2D.cpp
 	X3DClassicEncoder.cpp
 	X3DClassicReader.cpp
+	X3DClipPlane.cpp
 	X3DCollision.cpp
 	X3DColor.cpp
 	X3DColorInterpolator.cpp
 	X3DColorRGBA.cpp
 	X3DComposedGeometryNode.cpp
 	X3DComposedShader.cpp
+	X3DComposedTexture3D.cpp
 	X3DCone.cpp
 	X3DContext.cpp
 	X3DCoordinate.cpp
+	X3DCoordinateDouble.cpp
 	X3DCoordinateInterpolator.cpp
 	X3DCylinder.cpp
 	X3DCylinderSensor.cpp
 	X3DDB.cpp
 	X3DDirectionalLight.cpp
+	X3DDisk2D.cpp
 	X3DDragSensorNode.cpp
 	X3DEcmaScript.cpp
 	X3DElementEncoder.cpp
@@ -52,6 +62,7 @@ set(COIN_X3D_FILES
 	X3DFieldRef.cpp
 	X3DFieldValue.cpp
 	X3DFields.cpp
+	X3DFillProperties.cpp
 	X3DFloatVertexAttribute.cpp
 	X3DFog.cpp
 	X3DFontStyle.cpp
@@ -60,6 +71,7 @@ set(COIN_X3D_FILES
 	X3DGroup.cpp
 	X3DGroupingNode.cpp
 	X3DImageTexture.cpp
+	X3DImageTexture3D.cpp
 	X3DIndexedFaceSet.cpp
 	X3DIndexedLineSet.cpp
 	X3DIndexedQuadSet.cpp
@@ -101,9 +113,11 @@ set(COIN_X3D_FILES
 	X3DNormal.cpp
 	X3DNormalInterpolator.cpp
 	X3DOrientationInterpolator.cpp
+	X3DOrthoViewpoint.cpp
 	X3DOwnCoordinates.cpp
 	X3DPackagedShader.cpp
 	X3DPixelTexture.cpp
+	X3DPixelTexture3D.cpp
 	X3DPlaneSensor.cpp
 	X3DPointLight.cpp
 	X3DPointSet.cpp
@@ -122,6 +136,7 @@ set(COIN_X3D_FILES
 	X3DScene.cpp
 	X3DSceneBuilder.cpp
 	X3DSceneWriter.cpp
+	X3DScoped.cpp
 	X3DScript.cpp
 	X3DScriptEngine.cpp
 	X3DScriptNode.cpp
@@ -137,14 +152,21 @@ set(COIN_X3D_FILES
 	X3DSphere.cpp
 	X3DSphereSensor.cpp
 	X3DSpotLight.cpp
+	X3DStaticGroup.cpp
 	X3DStringSensor.cpp
 	X3DSwitch.cpp
 	X3DText.cpp
 	X3DTexture2DNode.cpp
+	X3DTexture3DNode.cpp
 	X3DTextureCoordinate.cpp
+	X3DTextureCoordinate3D.cpp
+	X3DTextureCoordinate4D.cpp
 	X3DTextureCoordinateGenerator.cpp
 	X3DTextureProperties.cpp
+	X3DTextureSettings.cpp
 	X3DTextureTransform.cpp
+	X3DTextureTransform3D.cpp
+	X3DTextureTransformMatrix3D.cpp
 	X3DTimeDependentNode.cpp
 	X3DTimeSensor.cpp
 	X3DTimeTrigger.cpp
@@ -164,8 +186,10 @@ set(COIN_X3D_FILES
 	X3DVertexAttributeNode.cpp
 	X3DVertexAttributes.cpp
 	X3DViewpoint.cpp
+	X3DViewpointGroup.cpp
 	X3DViewpointNode.cpp
 	X3DVisibilitySensor.cpp
+	X3DVolumeFile.cpp
 	X3DWeakNode.cpp
 	X3DWorldInfo.cpp
 	X3DWriteAction.cpp

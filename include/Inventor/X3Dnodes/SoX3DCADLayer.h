@@ -65,7 +65,7 @@ protected:
   virtual ~SoX3DCADLayer();
 
 private:
-  template <class Action> void addLights(Action * action, void (SoNode::*method)(Action *));
+  template <class Action> void addScoped(Action * action, void (SoNode::*method)(Action *));
 };
 
 #endif // !COIN_SOX3DCADLAYER_H

@@ -46,9 +46,12 @@
 #include <Inventor/X3Dnodes/SoX3DColor.h>
 #include <Inventor/X3Dnodes/SoX3DColorRGBA.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinate.h>
+#include <Inventor/X3Dnodes/SoX3DCoordinateDouble.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTextureCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DNormal.h>
 #include <Inventor/X3Dnodes/SoX3DTextureCoordinate.h>
+#include <Inventor/X3Dnodes/SoX3DTextureCoordinate3D.h>
+#include <Inventor/X3Dnodes/SoX3DTextureCoordinate4D.h>
 #include <Inventor/errors/SoDebugError.h>
 
 static SbBool
@@ -75,6 +78,12 @@ count_texcoords(SoNode * node)
   if (node->isOfType(SoX3DTextureCoordinate::getClassTypeId())) {
     return static_cast<SoX3DTextureCoordinate *>(node)->point.getNum();
   }
+  if (node->isOfType(SoX3DTextureCoordinate3D::getClassTypeId())) {
+    return static_cast<SoX3DTextureCoordinate3D *>(node)->point.getNum();
+  }
+  if (node->isOfType(SoX3DTextureCoordinate4D::getClassTypeId())) {
+    return static_cast<SoX3DTextureCoordinate4D *>(node)->point.getNum();
+  }
   if (node->isOfType(SoX3DMultiTextureCoordinate::getClassTypeId())) {
     // The indices are used for all of them.
     const SoMFNode & nodes = static_cast<SoX3DMultiTextureCoordinate *>(node)->texCoord;
@@ -98,6 +107,11 @@ SoX3DMesh::Source::Source(SoNode * coord, SoNode * color, SoNode * normal, SoNod
     const SoMFVec3f & point = static_cast<SoX3DCoordinate *>(coord)->point;
     this->numcoords = point.getNum();
     this->coords = point.getValues(0);
+  }
+  else if (coord && coord->isOfType(SoX3DCoordinateDouble::getClassTypeId())) {
+    SoX3DCoordinateDouble * node = static_cast<SoX3DCoordinateDouble *>(coord);
+    this->numcoords = node->point.getNum();
+    this->coords = node->getPoints();
   }
   if (color && color->isOfType(SoX3DColor::getClassTypeId())) {
     this->numcolors = static_cast<SoX3DColor *>(color)->color.getNum();

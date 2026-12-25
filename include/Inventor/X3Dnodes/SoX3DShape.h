@@ -38,6 +38,7 @@
 #include <Inventor/fields/SoSFNode.h>
 #include <Inventor/fields/SoSFVec3f.h>
 
+class SoX3DFillProperties;
 class SoX3DShapeP;
 
 class COIN_DLL_API SoX3DShape : public SoSeparator {
@@ -73,6 +74,8 @@ protected:
 
 private:
   void setupUnlit(SoState * state);
+  SoX3DFillProperties * getFillProperties(void) const;
+  void renderHatch(SoGLRenderAction * action, const SoX3DFillProperties * properties);
 
   SoX3DShapeP * pimpl;
 };

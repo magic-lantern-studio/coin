@@ -70,15 +70,19 @@
 #include <utility>
 #include <vector>
 
+#include <Inventor/SbMatrix.h>
 #include <Inventor/SbTime.h>
+#include <Inventor/SbViewportRegion.h>
 #include <Inventor/SoDB.h>
 #include <Inventor/SoInput.h>
 #include <Inventor/X3Dnodes/SoX3DDB.h>
 #include <Inventor/X3Dnodes/SoX3DScene.h>
 #include <Inventor/X3Dnodes/SoX3DScriptEngine.h>
 #include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
+#include <Inventor/X3Dnodes/SoX3DViewpointGroup.h>
 #include <Inventor/X3Dnodes/SoX3DViewpointNode.h>
 #include <Inventor/actions/SoGLRenderAction.h>
+#include <Inventor/actions/SoGetMatrixAction.h>
 #include <Inventor/actions/SoSearchAction.h>
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/nodes/SoCallback.h>
@@ -101,6 +105,7 @@ public:
   void setScene(SoX3DScene * newscene);
   void send(const SoX3DBrowser::Event event);
   std::vector<SoX3DViewpointNode *> getViewpoints(void) const;
+  SbBool isListed(SoFullPath * path) const;
   void moveViewpoint(const int offset);
   void bind(SoX3DViewpointNode * node);
   static void replaceCB(void * closure, SoSensor * sensor);
@@ -206,6 +211,27 @@ SoX3DBrowserP::frameCB(void * closure, SoAction * action)
   thisp->startposition = position;
 }
 
+// Whether the groups which a viewpoint is in are displayed, and can be used from here.
+SbBool
+SoX3DBrowserP::isListed(SoFullPath * path) const
+{
+  for (int i = 0; i < path->getLength(); i++) {
+    if (!path->getNode(i)->isOfType(SoX3DViewpointGroup::getClassTypeId())) continue;
+    const SoX3DViewpointGroup * group = static_cast<SoX3DViewpointGroup *>(path->getNode(i));
+    if (!group->displayed.getValue()) return FALSE;
+    SoPath * part = path->copy(0, i + 1);
+    part->ref();
+    SoGetMatrixAction action(SbViewportRegion(100, 100));
+    action.apply(part);
+    part->unref();
+    SbVec3f position;
+    if (action.getMatrix().det4() == 0.0f) return FALSE;
+    action.getMatrix().inverse().multVecMatrix(this->scene->getCamera()->position.getValue(), position);
+    if (!group->isUsable(position)) return FALSE;
+  }
+  return TRUE;
+}
+
 std::vector<SoX3DViewpointNode *>
 SoX3DBrowserP::getViewpoints(void) const
 {
@@ -217,7 +243,8 @@ SoX3DBrowserP::getViewpoints(void) const
   action.apply(this->scene);
   const SoPathList & paths = action.getPaths();
   for (int i = 0; i < paths.getLength(); i++) {
-    result.push_back(static_cast<SoX3DViewpointNode *>(static_cast<SoFullPath *>(paths[i])->getTail()));
+    SoFullPath * path = static_cast<SoFullPath *>(paths[i]);
+    if (this->isListed(path)) result.push_back(static_cast<SoX3DViewpointNode *>(path->getTail()));
   }
   return result;
 }

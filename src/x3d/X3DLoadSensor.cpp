@@ -102,6 +102,7 @@
 #include <Inventor/X3Dnodes/SoX3DShaderProgram.h>
 #include <Inventor/X3Dnodes/SoX3DSoundSourceNode.h>
 #include <Inventor/X3Dnodes/SoX3DTexture2DNode.h>
+#include <Inventor/X3Dnodes/SoX3DTexture3DNode.h>
 #include <Inventor/fields/SoMFString.h>
 #include <Inventor/sensors/SoAlarmSensor.h>
 #include <Inventor/sensors/SoOneShotSensor.h>
@@ -150,6 +151,9 @@ SoX3DLoadSensorP::getStatus(SoNode * node)
   }
   if (node->isOfType(SoX3DTexture2DNode::getClassTypeId())) {
     return static_cast<SoX3DTexture2DNode *>(node)->getImage().hasData() ? LOADED : FAILED;
+  }
+  if (node->isOfType(SoX3DTexture3DNode::getClassTypeId())) {
+    return static_cast<SoX3DTexture3DNode *>(node)->getImage().hasData() ? LOADED : FAILED;
   }
   if (node->isOfType(SoX3DSoundSourceNode::getClassTypeId())) {
     return static_cast<SoX3DSoundSourceNode *>(node)->getDuration() > 0.0 ? LOADED : FAILED;

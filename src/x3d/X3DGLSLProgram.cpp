@@ -42,6 +42,7 @@
 #include <cstring>
 
 #include <Inventor/X3Dnodes/SoX3DTexture2DNode.h>
+#include <Inventor/X3Dnodes/SoX3DTexture3DNode.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/elements/SoGLCacheContextElement.h>
 #include <Inventor/elements/SoGLShaderProgramElement.h>
@@ -181,10 +182,12 @@ SoX3DGLSLProgram::setUniforms(SoGLRenderAction * action, SoNode * user, const So
           for (int k = 0; k < values->getNum(); k++) nodes.push_back((*values)[k]);
         }
         std::vector<GLint> units;
-        ok = uniform.type == GL_SAMPLER_2D_ARB;
+        const SbBool volume = uniform.type == GL_SAMPLER_3D_ARB;
+        ok = volume || uniform.type == GL_SAMPLER_2D_ARB;
+        const SoType wanted = volume ? SoX3DTexture3DNode::getClassTypeId() : SoX3DTexture2DNode::getClassTypeId();
         for (size_t k = 0; ok && k < nodes.size() && int(k) < uniform.size; k++) {
           units.push_back(next);
-          if (!nodes[k] || !nodes[k]->isOfType(SoX3DTexture2DNode::getClassTypeId())) continue;
+          if (!nodes[k] || !nodes[k]->isOfType(wanted)) continue;
           SoX3DTextureUnits::set(state, user, next);
           nodes[k]->GLRender(action);
           next++;
@@ -213,13 +216,13 @@ SoX3DGLSLProgram::setValue(const cc_glglue * glue, const Uniform & uniform, cons
     { GL_BOOL_ARB, WHOLE, 1 }, { GL_BOOL_VEC2_ARB, WHOLE, 2 }, { GL_BOOL_VEC3_ARB, WHOLE, 3 }, { GL_BOOL_VEC4_ARB, WHOLE, 4 },
     { GL_FLOAT_MAT3_ARB, MATRICES, 9 }, { GL_FLOAT_MAT4_ARB, MATRICES, 16 },
     // The number of a texture unit, for textures in a MultiTexture node.
-    { GL_SAMPLER_2D_ARB, WHOLE, 1 }
+    { GL_SAMPLER_2D_ARB, WHOLE, 1 }, { GL_SAMPLER_3D_ARB, WHOLE, 1 }
   };
   const size_t numtypes = sizeof(types) / sizeof(types[0]);
   size_t found = 0;
   while (found < numtypes && types[found].type != uniform.type) found++;
   if (found == numtypes) return FALSE;
-  if (uniform.type == GL_SAMPLER_2D_ARB && strcmp(type + 2, "Int32") != 0) return FALSE;
+  if ((uniform.type == GL_SAMPLER_2D_ARB || uniform.type == GL_SAMPLER_3D_ARB) && strcmp(type + 2, "Int32") != 0) return FALSE;
 
   const SoX3DFieldValue value(field, FALSE, 1.0, [](const std::string &) { });
   if (value.type == SoX3DFieldValue::STRINGS) return FALSE;

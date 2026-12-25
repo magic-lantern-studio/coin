@@ -59,7 +59,6 @@
 
 #include <Inventor/X3Dnodes/SoX3DCADLayer.h>
 
-#include <Inventor/X3Dnodes/SoX3DTypeInfo.h>
 #include <Inventor/actions/SoAudioRenderAction.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
@@ -73,6 +72,7 @@
 #include <Inventor/misc/SoState.h>
 
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DScopedP.h"
 
 SO_NODE_SOURCE(SoX3DCADLayer);
 
@@ -110,13 +110,13 @@ SoX3DCADLayer::isChildVisible(const int index) const
   return index >= this->visible.getNum() || this->visible[index];
 }
 
-// The lights are for all of the children, but only if they are not hidden.
+// Lights and clip planes are for all of the children, but only if they are not hidden.
 template <class Action> void
-SoX3DCADLayer::addLights(Action * action, void (SoNode::*method)(Action *))
+SoX3DCADLayer::addScoped(Action * action, void (SoNode::*method)(Action *))
 {
   const SoChildList & list = *this->getChildren();
   for (int i = 0; i < list.getLength(); i++) {
-    if (!this->isChildVisible(i) || !SoX3DTypeInfo::conformsTo(list[i]->getTypeId(), "X3DLightNode")) continue;
+    if (!this->isChildVisible(i) || !SoX3DScoped::isScoped(list[i])) continue;
     (list[i]->*method)(action);
   }
 }
@@ -144,7 +144,7 @@ SoX3DCADLayer::callback(SoCallbackAction * action)
 {
   SoState * state = action->getState();
   state->push();
-  this->addLights(action, &SoNode::callback);
+  this->addScoped(action, &SoNode::callback);
   SoX3DCADLayer::doAction(action);
   state->pop();
 }
@@ -155,7 +155,7 @@ SoX3DCADLayer::GLRenderBelowPath(SoGLRenderAction * action)
 {
   SoState * state = action->getState();
   state->push();
-  this->addLights(action, &SoNode::GLRender);
+  this->addScoped(action, &SoNode::GLRender);
   SoX3DCADLayer::doAction(action);
   state->pop();
 }
@@ -166,7 +166,7 @@ SoX3DCADLayer::GLRenderInPath(SoGLRenderAction * action)
 {
   SoState * state = action->getState();
   state->push();
-  this->addLights(action, &SoNode::GLRender);
+  this->addScoped(action, &SoNode::GLRender);
   SoX3DCADLayer::doAction(action);
   state->pop();
 }
@@ -207,7 +207,11 @@ SoX3DCADLayer::handleEvent(SoHandleEventAction * action)
 void
 SoX3DCADLayer::rayPick(SoRayPickAction * action)
 {
+  SoState * state = action->getState();
+  state->push();
+  this->addScoped(action, &SoNode::rayPick);
   SoX3DCADLayer::doAction(action);
+  state->pop();
 }
 
 // Doc in parent

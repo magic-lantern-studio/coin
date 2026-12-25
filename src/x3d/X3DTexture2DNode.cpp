@@ -71,10 +71,7 @@
 
 #include <Inventor/X3Dnodes/SoX3DTexture2DNode.h>
 
-#include <cstring>
-
 #include <Inventor/SbImage.h>
-#include <Inventor/X3Dnodes/SoX3DTextureProperties.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoRayPickAction.h>
@@ -84,7 +81,6 @@
 #include <Inventor/elements/SoGLMultiTextureImageElement.h>
 #include <Inventor/elements/SoTextureOverrideElement.h>
 #include <Inventor/elements/SoTextureQualityElement.h>
-#include <Inventor/errors/SoDebugError.h>
 #include <Inventor/misc/SoGLBigImage.h>
 #include <Inventor/misc/SoGLImage.h>
 
@@ -92,6 +88,7 @@
 #include "glue/glp.h"
 #include "rendering/SoGL.h"
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DTextureSettingsP.h"
 #include "x3d/SoX3DTextureUnitsP.h"
 
 #ifdef COIN_THREADSAFE
@@ -114,76 +111,6 @@ public:
 };
 
 #define PRIVATE(obj) ((obj)->pimpl)
-
-static SoGLImage::Wrap
-get_wrap(const SbString & mode)
-{
-  if (mode == "CLAMP") return SoGLImage::CLAMP;
-  if (mode == "CLAMP_TO_EDGE") return SoGLImage::CLAMP_TO_EDGE;
-  if (mode == "CLAMP_TO_BOUNDARY") return SoGLImage::CLAMP_TO_BORDER;
-  if (mode != "REPEAT") {
-    static SbBool first = TRUE;
-    if (first) {
-      first = FALSE;
-      SoDebugError::postWarning("SoX3DTexture2DNode",
-                                "Texture boundary mode \"%s\" is not supported, "
-                                "using \"REPEAT\".", mode.getString());
-    }
-  }
-  return SoGLImage::REPEAT;
-}
-
-static void
-get_wraps(const SoX3DTexture2DNode * node, SoGLImage::Wrap & s, SoGLImage::Wrap & t)
-{
-  SoNode * properties = node->textureProperties.getValue();
-  if (properties && properties->isOfType(SoX3DTextureProperties::getClassTypeId())) {
-    s = get_wrap(static_cast<SoX3DTextureProperties *>(properties)->boundaryModeS.getValue());
-    t = get_wrap(static_cast<SoX3DTextureProperties *>(properties)->boundaryModeT.getValue());
-  }
-  else {
-    s = node->repeatS.getValue() ? SoGLImage::REPEAT : SoGLImage::CLAMP_TO_EDGE;
-    t = node->repeatT.getValue() ? SoGLImage::REPEAT : SoGLImage::CLAMP_TO_EDGE;
-  }
-}
-
-// Without a properties node, the texture quality in the state decides.
-static uint32_t
-get_flags(const SoX3DTexture2DNode * node)
-{
-  SoNode * properties = node->textureProperties.getValue();
-  if (!properties || !properties->isOfType(SoX3DTextureProperties::getClassTypeId())) {
-    return SoGLImage::USE_QUALITY_VALUE;
-  }
-  const SoX3DTextureProperties * p = static_cast<SoX3DTextureProperties *>(properties);
-  uint32_t flags = 0;
-
-  const SbString & mag = p->magnificationFilter.getValue();
-  if (mag != "FASTEST" && mag != "NEAREST_PIXEL") flags |= SoGLImage::LINEAR_MAG_FILTER;
-
-  // SoGLImage uses LINEAR_MIPMAP_FILTER for the filter within a mipmap level
-  // and LINEAR_MIN_FILTER for the one between them. Without mipmaps, the latter
-  // is for the texture itself.
-  const SbString & min = p->minificationFilter.getValue();
-  const SbBool nearest =
-    min == "FASTEST" || strncmp(min.getString(), "NEAREST_PIXEL", 13) == 0;
-  if (!p->generateMipMaps.getValue() || min == "AVG_PIXEL" || min == "NEAREST_PIXEL") {
-    flags |= SoGLImage::NO_MIPMAP;
-    if (!nearest) flags |= SoGLImage::LINEAR_MIN_FILTER;
-  }
-  else {
-    if (!nearest) flags |= SoGLImage::LINEAR_MIPMAP_FILTER;
-    if (min != "FASTEST" && !strstr(min.getString(), "NEAREST_MIPMAP")) {
-      flags |= SoGLImage::LINEAR_MIN_FILTER;
-    }
-  }
-
-  const SbString & compression = p->textureCompression.getValue();
-  if (compression == "LOW" || compression == "MEDIUM" || compression == "HIGH") {
-    flags |= SoGLImage::COMPRESSED;
-  }
-  return flags;
-}
 
 SO_NODE_ABSTRACT_SOURCE(SoX3DTexture2DNode);
 
@@ -250,17 +177,12 @@ SoX3DTexture2DNode::doAction(SoAction * action)
   SoMultiTextureEnabledElement::set(state, this, unit, enable);
   if (!enable) return;
 
-  SoGLImage::Wrap wrap[2];
-  SoMultiTextureImageElement::Wrap elementwrap[2];
-  get_wraps(this, wrap[0], wrap[1]);
-  for (int i = 0; i < 2; i++) {
-    elementwrap[i] =
-      wrap[i] == SoGLImage::REPEAT ? SoMultiTextureImageElement::REPEAT :
-      wrap[i] == SoGLImage::CLAMP_TO_BORDER ? SoMultiTextureImageElement::CLAMP_TO_BORDER :
-      SoMultiTextureImageElement::CLAMP;
-  }
+  const SoX3DTextureSettings settings(this->textureProperties.getValue());
+  const SoGLImage::Wrap wraps = settings.getWrap(0, this->repeatS.getValue());
+  const SoGLImage::Wrap wrapt = settings.getWrap(1, this->repeatT.getValue());
   SoMultiTextureImageElement::set(state, this, unit, size, numcomponents, bytes,
-                                  elementwrap[0], elementwrap[1],
+                                  SoX3DTextureSettings::getElementWrap(wraps),
+                                  SoX3DTextureSettings::getElementWrap(wrapt),
                                   SoMultiTextureImageElement::MODULATE,
                                   SbColor(1.0f, 1.0f, 1.0f));
 }
@@ -292,13 +214,13 @@ SoX3DTexture2DNode::GLRender(SoGLRenderAction * action)
       PRIVATE(this)->glimage = type == SoGLBigImage::getClassTypeId() ?
         new SoGLBigImage : new SoGLImage;
 
-      uint32_t flags = get_flags(this);
+      const SoX3DTextureSettings settings(this->textureProperties.getValue());
+      uint32_t flags = settings.getFlags();
       if (policy == SoTextureScalePolicyElement::SCALE_DOWN) flags |= SoGLImage::SCALE_DOWN;
       PRIVATE(this)->glimage->setFlags(flags);
 
-      SoGLImage::Wrap wraps, wrapt;
-      get_wraps(this, wraps, wrapt);
-      PRIVATE(this)->glimage->setData(&image, wraps, wrapt, quality);
+      PRIVATE(this)->glimage->setData(&image, settings.getWrap(0, this->repeatS.getValue()),
+                                      settings.getWrap(1, this->repeatT.getValue()), quality);
       PRIVATE(this)->valid = TRUE;
 
       // Do not cache while creating a texture object.

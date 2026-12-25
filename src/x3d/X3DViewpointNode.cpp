@@ -68,7 +68,9 @@
 
 #include <Inventor/X3Dnodes/SoX3DViewpointNode.h>
 
+#include <Inventor/SbMatrix.h>
 #include <Inventor/SbVec3f.h>
+#include <Inventor/nodes/SoCamera.h>
 
 #include "x3d/SoX3DMacrosP.h"
 
@@ -105,5 +107,25 @@ SoX3DViewpointNode::~SoX3DViewpointNode()
   distances to the near and far planes. The \a matrix is the one of the coordinate
   system of the viewpoint, such as from SoGetMatrixAction.
 */
+
+/*!
+  Sets the position and orientation of \a camera, for a \a position and \a centerofrotation
+  in the coordinate system of the viewpoint.
+*/
+void
+SoX3DViewpointNode::placeCamera(SoCamera * camera, const SbMatrix & matrix, const SbVec3f & position,
+                                const SbVec3f & centerofrotation) const
+{
+  SbVec3f eye, center, translation, scale;
+  SbRotation rotation, scaleorientation;
+  matrix.multVecMatrix(position, eye);
+  matrix.multVecMatrix(centerofrotation, center);
+  matrix.getTransform(translation, rotation, scale, scaleorientation);
+
+  camera->position = eye;
+  camera->orientation = this->orientation.getValue() * rotation;
+  const float distance = (center - eye).length();
+  camera->focalDistance = distance > 0.0f ? distance : 1.0f;
+}
 
 #endif // HAVE_X3D

@@ -78,10 +78,12 @@
 #include <Inventor/X3Dnodes/SoX3DAnchor.h>
 #include <Inventor/X3Dnodes/SoX3DBackgroundNode.h>
 #include <Inventor/X3Dnodes/SoX3DCADLayer.h>
+#include <Inventor/X3Dnodes/SoX3DCamera.h>
+#include <Inventor/X3Dnodes/SoX3DChildrenNode.h>
+#include <Inventor/X3Dnodes/SoX3DClipPlane.h>
 #include <Inventor/X3Dnodes/SoX3DCollision.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentalSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DFog.h>
-#include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
 #include <Inventor/X3Dnodes/SoX3DInline.h>
 #include <Inventor/X3Dnodes/SoX3DKeyDeviceSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DLineGeometryNode.h>
@@ -97,6 +99,7 @@
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
 #include <Inventor/actions/SoHandleEventAction.h>
+#include <Inventor/actions/SoRayPickAction.h>
 #include <Inventor/elements/SoEnvironmentElement.h>
 #include <Inventor/elements/SoModelMatrixElement.h>
 #include <Inventor/elements/SoProjectionMatrixElement.h>
@@ -104,10 +107,10 @@
 #include <Inventor/events/SoKeyboardEvent.h>
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/fields/SoSFBool.h>
+#include <Inventor/fields/SoSFVec3f.h>
 #include <Inventor/lists/SoPickedPointList.h>
 #include <Inventor/misc/SoChildList.h>
 #include <Inventor/misc/SoState.h>
-#include <Inventor/nodes/SoPerspectiveCamera.h>
 #include <Inventor/sensors/SoOneShotSensor.h>
 
 #include "coindefs.h"
@@ -135,7 +138,7 @@ public:
 
   SoX3DSceneP(SoX3DScene * scene)
     : master(scene), sensor(syncCB, this), dirty(TRUE), syncing(FALSE), structureversion(0),
-      camera(NULL), lastviewpoint(NULL), haspointing(FALSE), hasposition(FALSE), hasview(FALSE), numinstances(0)
+      camera(NULL), lastviewpoint(NULL), lastangle(0.0f), lastextent(0.0f, 0.0f, 0.0f, 0.0f), haspointing(FALSE), hasposition(FALSE), hasview(FALSE), numinstances(0)
   {
     this->view.hasprevious = FALSE;
     this->context.reset(new SoX3DContext);
@@ -154,7 +157,7 @@ public:
   void updateCamera(void);
   SbMatrix getMatrix(const Chain & chain) const;
   SbBool isUsed(const Chain & chain) const;
-  template <class Action> void addLights(Action * action, void (SoNode::*method)(Action *));
+  template <class Action> void addScoped(Action * action, void (SoNode::*method)(Action *));
   void renderBackground(SoGLRenderAction * action);
   void applyFog(SoState * state);
   SbBool isCollidable(const Chain & chain) const;
@@ -192,16 +195,19 @@ public:
   std::vector<SoX3DBindableNode *> bindables[NUM_KINDS];
   std::map<const SoNode *, Chain> chains; // to the first instance of those
   std::vector<std::pair<SoNode *, Chain> > lights;
+  std::vector<SoNode *> clipplanes; // the root nodes, which are for all of the scene
   std::set<const SoNode *> single; // groups which only have to be searched once
   std::vector<SoX3DKeyDeviceSensorNode *> keysensors;
   Chain current;
 
   SoX3DBindingStack stacks[NUM_KINDS];
 
-  SoPerspectiveCamera * camera;
+  SoX3DCamera * camera;
   const SoX3DBindableNode * lastviewpoint;
   SbVec3f lastposition; // of the viewpoint
   SbRotation lastorientation;
+  float lastangle;
+  SbVec4f lastextent;
 
   SoX3DPointer pointer;
   SbBool haspointing; // whether there are nodes which need it
@@ -242,6 +248,10 @@ SoX3DSceneP::collect(SoNode * node)
     if (kind >= 0 && this->chains.insert(std::make_pair(node, this->current)).second) {
       this->bindables[kind].push_back(static_cast<SoX3DBindableNode *>(node));
     }
+    return FALSE;
+  }
+  if (node->isOfType(SoX3DClipPlane::getClassTypeId())) {
+    if (this->current.size() == 1) this->clipplanes.push_back(node);
     return FALSE;
   }
   if (SoX3DTypeInfo::conformsTo(node->getTypeId(), "X3DLightNode")) {
@@ -300,6 +310,7 @@ SoX3DSceneP::collect(void)
   for (int i = 0; i < NUM_KINDS; i++) this->bindables[i].clear();
   this->chains.clear();
   this->lights.clear();
+  this->clipplanes.clear();
   this->keysensors.clear();
   this->environmental.clear();
   this->collisions.clear();
@@ -356,7 +367,7 @@ SoX3DSceneP::updateCamera(void)
 {
   SoX3DViewpointNode * viewpoint =
     static_cast<SoX3DViewpointNode *>(this->stacks[VIEWPOINT].getBound());
-  SoPerspectiveCamera * wanted = new SoPerspectiveCamera;
+  SoX3DCamera * wanted = new SoX3DCamera;
   wanted->ref();
   if (viewpoint) viewpoint->setupCamera(wanted, this->getMatrix(this->chains[viewpoint]));
   else {
@@ -374,6 +385,8 @@ SoX3DSceneP::updateCamera(void)
     this->camera->orientation = orientation;
     this->camera->focalDistance = wanted->focalDistance.getValue();
     this->camera->heightAngle = wanted->heightAngle.getValue();
+    this->camera->orthographic = wanted->orthographic.getValue();
+    this->camera->extent = wanted->extent.getValue();
   }
   else if (!isnew && (position != this->lastposition || orientation != this->lastorientation)) {
     // Keep how the user has moved away from the viewpoint.
@@ -384,6 +397,13 @@ SoX3DSceneP::updateCamera(void)
     this->camera->position = position + offset;
     this->camera->orientation = this->camera->orientation.getValue() * inverse * orientation;
   }
+  if (!isnew) {
+    // The field of view can be animated also.
+    if (wanted->heightAngle.getValue() != this->lastangle) this->camera->heightAngle = wanted->heightAngle.getValue();
+    if (wanted->extent.getValue() != this->lastextent) this->camera->extent = wanted->extent.getValue();
+  }
+  this->lastangle = wanted->heightAngle.getValue();
+  this->lastextent = wanted->extent.getValue();
   this->lastviewpoint = viewpoint;
   this->lastposition = position;
   this->lastorientation = orientation;
@@ -405,12 +425,13 @@ SoX3DSceneP::isUsed(const Chain & chain) const
   return TRUE;
 }
 
-// Adds the lights for all of the scene: those which are root nodes, and those
-// which are global. They do nothing when they are traversed later.
+// Adds the clip planes and lights for all of the scene: those which are root nodes,
+// and lights which are global. They do nothing when they are traversed later.
 template <class Action> void
-SoX3DSceneP::addLights(Action * action, void (SoNode::*method)(Action *))
+SoX3DSceneP::addScoped(Action * action, void (SoNode::*method)(Action *))
 {
   SoState * state = action->getState();
+  for (size_t i = 0; i < this->clipplanes.size(); i++) (this->clipplanes[i]->*method)(action);
   for (size_t i = 0; i < this->lights.size(); i++) {
     SoNode * light = this->lights[i].first;
     const Chain & chain = this->lights[i].second;
@@ -435,8 +456,30 @@ SoX3DSceneP::renderBackground(SoGLRenderAction * action)
   if (!background || action->isRenderingDelayedPaths() || action->isRenderingTranspPaths()) return;
   SoState * state = action->getState();
   state->push();
+  const SbMatrix scenematrix = SoModelMatrixElement::get(state);
   SoModelMatrixElement::mult(state, background, this->getMatrix(this->chains[background]));
+  // Clip planes are also for the background.
+  SoNode * node = PUBLIC(this);
+  const Chain & chain = this->chains[background];
+  const SbMatrix model = SoModelMatrixElement::get(state);
+  for (size_t i = 0; i < chain.size(); i++) {
+    const SoChildList * children = node->getChildren();
+    SbBool found = FALSE;
+    for (int j = 0; j < children->getLength(); j++) {
+      if (!(*children)[j]->isOfType(SoX3DClipPlane::getClassTypeId())) continue;
+      if (!found) {
+        SoModelMatrixElement::set(state, background,
+                                  this->getMatrix(Chain(chain.begin(), chain.begin() + (i + 1))) * scenematrix);
+        found = TRUE;
+      }
+      (*children)[j]->GLRender(action);
+    }
+    node = (*children)[chain[i]];
+  }
+  SoModelMatrixElement::set(state, background, model);
+  SoX3DClipPlane::setInfinite(state, TRUE);
   background->render(action);
+  SoX3DClipPlane::setInfinite(state, FALSE);
   state->pop();
 }
 
@@ -552,10 +595,11 @@ SoX3DSceneP::updateSensors(void)
   this->view.hascenter = FALSE;
   SoX3DNavigationInfo * info = static_cast<SoX3DNavigationInfo *>(this->stacks[NAVIGATIONINFO].getBound());
   SoNode * viewpoint = this->stacks[VIEWPOINT].getBound();
-  if (info && viewpoint && viewpoint->isOfType(SoX3DViewpoint::getClassTypeId()) && info->type.find("LOOKAT") >= 0) {
+  // Both kinds of viewpoints have this field.
+  const SoField * center = viewpoint ? viewpoint->getField("centerOfRotation") : NULL;
+  if (info && center && center->isOfType(SoSFVec3f::getClassTypeId()) && info->type.find("LOOKAT") >= 0) {
     this->view.hascenter = TRUE;
-    this->getMatrix(this->chains[viewpoint]).multVecMatrix(
-      static_cast<SoX3DViewpoint *>(viewpoint)->centerOfRotation.getValue(), this->view.center);
+    this->getMatrix(this->chains[viewpoint]).multVecMatrix(static_cast<const SoSFVec3f *>(center)->getValue(), this->view.center);
   }
 
   SbVec3f position;
@@ -1108,7 +1152,7 @@ SoPerspectiveCamera *
 SoX3DScene::getCamera(void)
 {
   if (!PRIVATE(this)->camera) {
-    PRIVATE(this)->camera = new SoPerspectiveCamera;
+    PRIVATE(this)->camera = new SoX3DCamera;
     PRIVATE(this)->camera->ref();
     PRIVATE(this)->lastviewpoint = NULL;
     // The camera has the values of the standard viewpoint if none is bound.
@@ -1118,6 +1162,8 @@ SoX3DScene::getCamera(void)
     standard->unref();
     PRIVATE(this)->lastposition = PRIVATE(this)->camera->position.getValue();
     PRIVATE(this)->lastorientation = PRIVATE(this)->camera->orientation.getValue();
+    PRIVATE(this)->lastangle = PRIVATE(this)->camera->heightAngle.getValue();
+    PRIVATE(this)->lastextent = PRIVATE(this)->camera->extent.getValue();
   }
   PRIVATE(this)->sync();
   return PRIVATE(this)->camera;
@@ -1140,7 +1186,7 @@ SoX3DScene::callback(SoCallbackAction * action)
   PRIVATE(this)->sync();
   SoState * state = action->getState();
   state->push();
-  PRIVATE(this)->addLights(action, &SoNode::callback);
+  PRIVATE(this)->addScoped(action, &SoNode::callback);
   inherited::callback(action);
   state->pop();
 }
@@ -1155,7 +1201,7 @@ SoX3DScene::GLRenderBelowPath(SoGLRenderAction * action)
   SoState * state = action->getState();
   state->push();
   PRIVATE(this)->applyFog(state);
-  PRIVATE(this)->addLights(action, &SoNode::GLRender);
+  PRIVATE(this)->addScoped(action, &SoNode::GLRender);
   inherited::GLRenderBelowPath(action);
   state->pop();
 }
@@ -1170,7 +1216,7 @@ SoX3DScene::GLRenderInPath(SoGLRenderAction * action)
   SoState * state = action->getState();
   state->push();
   PRIVATE(this)->applyFog(state);
-  PRIVATE(this)->addLights(action, &SoNode::GLRender);
+  PRIVATE(this)->addScoped(action, &SoNode::GLRender);
   inherited::GLRenderInPath(action);
   state->pop();
 }
@@ -1195,6 +1241,18 @@ SoX3DScene::handleEvent(SoHandleEventAction * action)
 
 // Doc in parent
 void
+SoX3DScene::rayPick(SoRayPickAction * action)
+{
+  PRIVATE(this)->sync();
+  SoState * state = action->getState();
+  state->push();
+  PRIVATE(this)->addScoped(action, &SoNode::rayPick);
+  inherited::rayPick(action);
+  state->pop();
+}
+
+// Doc in parent
+void
 SoX3DScene::notify(SoNotList * list)
 {
   if (PRIVATE(this)) {
@@ -1202,7 +1260,7 @@ SoX3DScene::notify(SoNotList * list)
     const SoNotRec * record = list->getFirstRec();
     const SoBase * base = record ? record->getBase() : NULL;
     if (base && base->isOfType(SoGroup::getClassTypeId()) &&
-        (!base->isOfType(SoX3DGroupingNode::getClassTypeId()) ||
+        (!base->isOfType(SoX3DChildrenNode::getClassTypeId()) ||
          PRIVATE(this)->structureversion != so_x3d_structure_version)) {
       PRIVATE(this)->dirty = TRUE;
     }

@@ -79,17 +79,25 @@
 #include <Inventor/X3Dnodes/SoX3DShape.h>
 
 #include <Inventor/X3Dnodes/SoX3DAppearance.h>
+#include <Inventor/X3Dnodes/SoX3DFillProperties.h>
+#include <Inventor/X3Dnodes/SoX3DLineGeometryNode.h>
 #include <Inventor/actions/SoCallbackAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
+#include <Inventor/elements/SoGLLazyElement.h>
 #include <Inventor/elements/SoLazyElement.h>
+#include <Inventor/elements/SoMultiTextureEnabledElement.h>
 #include <Inventor/elements/SoOverrideElement.h>
 #include <Inventor/misc/SoState.h>
+#include <Inventor/system/gl.h>
 
 #include "x3d/SoX3DChildListP.h"
 #include "x3d/SoX3DMacrosP.h"
 
-class SoX3DShapeP : public SoX3DChildList { };
+class SoX3DShapeP : public SoX3DChildList {
+public:
+  uint32_t hatchcolor; // SoLazyElement keeps a pointer to it
+};
 
 #define PRIVATE(obj) ((obj)->pimpl)
 
@@ -143,6 +151,44 @@ SoX3DShape::setupUnlit(SoState * state)
   }
 }
 
+// Returns NULL if there are none, or if the shape has no surface.
+SoX3DFillProperties *
+SoX3DShape::getFillProperties(void) const
+{
+  SoNode * node = this->appearance.getValue();
+  SoNode * shape = this->geometry.getValue();
+  if (!node || !node->isOfType(SoX3DAppearance::getClassTypeId()) || !shape ||
+      shape->isOfType(SoX3DLineGeometryNode::getClassTypeId())) return NULL;
+  node = static_cast<SoX3DAppearance *>(node)->fillProperties.getValue();
+  return node && node->isOfType(SoX3DFillProperties::getClassTypeId()) ? static_cast<SoX3DFillProperties *>(node) : NULL;
+}
+
+// Draws the lines over the shape.
+void
+SoX3DShape::renderHatch(SoGLRenderAction * action, const SoX3DFillProperties * properties)
+{
+  // This must be in the same pass as the shape if that is transparent.
+  SoState * state = action->getState();
+  state->push();
+  const uint32_t overridden = SoOverrideElement::getFlags(state);
+  SoMultiTextureEnabledElement::disableAll(state);
+  if (!(overridden & SoOverrideElement::LIGHT_MODEL)) SoLazyElement::setLightModel(state, SoLazyElement::BASE_COLOR);
+  if (!(overridden & SoOverrideElement::DIFFUSE_COLOR)) {
+    PRIVATE(this)->hatchcolor = properties->hatchColor.getValue().getPackedValue(0.0f);
+    SoLazyElement::setPacked(state, this, 1, &PRIVATE(this)->hatchcolor, FALSE);
+    SoOverrideElement::setDiffuseColorOverride(state, this, TRUE); // the shape can have others
+  }
+  // This element uses the same for transparency, and sets it when it is sent first.
+  const SoGLLazyElement * lazy = SoGLLazyElement::getInstance(state);
+  lazy->send(state, SoLazyElement::ALL_MASK);
+  glPolygonStipple(properties->getPattern());
+  glEnable(GL_POLYGON_STIPPLE);
+  this->getChildren()->traverse(action, this->getChildren()->getLength() - 1);
+  glDisable(GL_POLYGON_STIPPLE);
+  lazy->reset(state, SoLazyElement::TRANSPARENCY_MASK);
+  state->pop();
+}
+
 // Doc in parent
 SoChildList *
 SoX3DShape::getChildren(void) const
@@ -188,8 +234,10 @@ SoX3DShape::GLRenderBelowPath(SoGLRenderAction * action)
   state->push();
   this->setupUnlit(state);
   (void) this->getChildren();
-  inherited::GLRenderBelowPath(action);
+  const SoX3DFillProperties * fill = this->getFillProperties();
+  if (!fill || fill->filled.getValue()) inherited::GLRenderBelowPath(action);
   state->pop();
+  if (fill && fill->hatched.getValue()) this->renderHatch(action, fill);
 }
 
 // Doc in parent
@@ -200,8 +248,10 @@ SoX3DShape::GLRenderInPath(SoGLRenderAction * action)
   state->push();
   this->setupUnlit(state);
   (void) this->getChildren();
-  inherited::GLRenderInPath(action);
+  const SoX3DFillProperties * fill = this->getFillProperties();
+  if (!fill || fill->filled.getValue()) inherited::GLRenderInPath(action);
   state->pop();
+  if (fill && fill->hatched.getValue()) this->renderHatch(action, fill);
 }
 
 // Doc in parent
