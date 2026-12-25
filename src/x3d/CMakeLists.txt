@@ -87,7 +87,19 @@ set(COIN_X3D_FILES
 	X3DFollowerNode.cpp
 	X3DFontStyle.cpp
 	X3DGeneratedCubeMapTexture.cpp
+	X3DGeo.cpp
+	X3DGeoCoordinate.cpp
+	X3DGeoElevationGrid.cpp
+	X3DGeoLocation.cpp
+	X3DGeoLOD.cpp
+	X3DGeoMetadata.cpp
 	X3DGeometryNode.cpp
+	X3DGeoOrigin.cpp
+	X3DGeoPositionInterpolator.cpp
+	X3DGeoProximitySensor.cpp
+	X3DGeoTouchSensor.cpp
+	X3DGeoTransform.cpp
+	X3DGeoViewpoint.cpp
 	X3DGLSLProgram.cpp
 	X3DGroup.cpp
 	X3DGroupingNode.cpp

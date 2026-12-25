@@ -44,6 +44,7 @@
 
 class SbLine;
 class SbName;
+class SbVec3d;
 class SoPath;
 class SbString;
 class SoPerspectiveCamera;
@@ -104,6 +105,8 @@ public:
   SoX3DBackgroundNode * getBoundBackground(void);
   SoX3DFog * getBoundFog(void);
   SoPerspectiveCamera * getCamera(void);
+  SbVec3d getGeoOrigin(void);
+  float getNavigationSpeed(void);
 
   void callback(SoCallbackAction * action) override;
   void getBoundingBox(SoGetBoundingBoxAction * action) override;
@@ -111,6 +114,9 @@ public:
   void GLRenderInPath(SoGLRenderAction * action) override;
   void handleEvent(SoHandleEventAction * action) override;
   void rayPick(SoRayPickAction * action) override;
+  void getMatrix(SoGetMatrixAction * action) override;
+  void getPrimitiveCount(SoGetPrimitiveCountAction * action) override;
+  void audioRender(SoAudioRenderAction * action) override;
   void notify(SoNotList * list) override;
 
 protected:

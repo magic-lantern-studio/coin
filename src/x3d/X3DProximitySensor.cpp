@@ -74,7 +74,7 @@
 #include <Inventor/SbMatrix.h>
 
 #include "x3d/SoX3DMacrosP.h"
-#include "x3d/SoX3DViewP.h"
+#include "x3d/SoX3DProximityP.h"
 
 // Turning the viewer changes the position a bit, because of rounding.
 static SbBool
@@ -111,53 +111,17 @@ SoX3DProximitySensor::~SoX3DProximitySensor()
 {
 }
 
-SbBool
-SoX3DProximitySensor::contains(const SbVec3f & point) const
-{
-  const SbVec3f & box = this->size.getValue();
-  const SbVec3f offset = point - this->center.getValue();
-  for (int i = 0; i < 3; i++) {
-    if (!(box[i] > 0.0f) || !(std::fabs(offset[i]) <= box[i] / 2)) return FALSE;
-  }
-  return TRUE;
-}
-
-// The time when the viewer passed the side of the box, if it moved in a straight
-// line since the last time.
-SbTime
-SoX3DProximitySensor::getTime(const SoX3DView & view, const SbMatrix & instance, const SbBool entering) const
-{
-  if (!view.hasprevious) return view.time;
-  const SbMatrix inverse = instance.inverse();
-  SbVec3f from, to;
-  inverse.multVecMatrix(view.previousposition, from);
-  view.cameratoscene.multVecMatrix(SbVec3f(0.0f, 0.0f, 0.0f), to);
-  inverse.multVecMatrix(to, to);
-  if (this->contains(from) == entering) return view.time; // the box has moved
-  // The part of the way which is in the box.
-  float first = 0.0f, last = 1.0f;
-  for (int i = 0; i < 3; i++) {
-    const float middle = this->center.getValue()[i], half = this->size.getValue()[i] / 2;
-    const float move = to[i] - from[i];
-    if (move == 0.0f) continue;
-    const float a = (middle - half - from[i]) / move, b = (middle + half - from[i]) / move;
-    first = SbMax(first, SbMin(a, b));
-    last = SbMin(last, SbMax(a, b));
-  }
-  const double part = SbClamp(entering ? first : last, 0.0f, 1.0f);
-  return view.previoustime + (view.time - view.previoustime) * part;
-}
-
 // Doc in parent
 void
 SoX3DProximitySensor::update(const SoX3DView & view, const SbMatrix * instances, const int numinstances)
 {
+  const SoX3DProximity box(this->center.getValue(), this->size.getValue());
   int found = -1;
   SbVec3f position;
   for (int i = 0; i < numinstances && found < 0 && this->enabled.getValue(); i++) {
     view.cameratoscene.multVecMatrix(SbVec3f(0.0f, 0.0f, 0.0f), position);
     instances[i].inverse().multVecMatrix(position, position);
-    if (this->contains(position)) found = i;
+    if (box.contains(position)) found = i;
   }
   const SbBool wasactive = this->isActive.getValue();
   const SbBool active = found >= 0;
@@ -165,7 +129,7 @@ SoX3DProximitySensor::update(const SoX3DView & view, const SbMatrix * instances,
   if (active) this->current = found;
   const SbBool exists = this->current < numinstances;
   if (active != wasactive) {
-    this->setActive(active, exists && this->enabled.getValue() ? this->getTime(view, instances[this->current], active) : view.time);
+    this->setActive(active, exists && this->enabled.getValue() ? box.getTime(view, instances[this->current], active) : view.time);
   }
   if (!exists || !this->enabled.getValue()) return;
 

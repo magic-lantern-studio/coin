@@ -47,6 +47,7 @@
 #include <Inventor/X3Dnodes/SoX3DColorRGBA.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinateDouble.h>
+#include <Inventor/X3Dnodes/SoX3DGeoCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTextureCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DNormal.h>
 #include <Inventor/X3Dnodes/SoX3DTextureCoordinate.h>
@@ -110,6 +111,11 @@ SoX3DMesh::Source::Source(SoNode * coord, SoNode * color, SoNode * normal, SoNod
   }
   else if (coord && coord->isOfType(SoX3DCoordinateDouble::getClassTypeId())) {
     SoX3DCoordinateDouble * node = static_cast<SoX3DCoordinateDouble *>(coord);
+    this->numcoords = node->point.getNum();
+    this->coords = node->getPoints();
+  }
+  else if (coord && coord->isOfType(SoX3DGeoCoordinate::getClassTypeId())) {
+    SoX3DGeoCoordinate * node = static_cast<SoX3DGeoCoordinate *>(coord);
     this->numcoords = node->point.getNum();
     this->coords = node->getPoints();
   }

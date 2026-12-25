@@ -39,6 +39,7 @@
 #include "x3d/SoX3DSceneBuilderP.h"
 
 #include <cstdarg>
+#include <cstdio>
 #include <cstring>
 
 #include <Inventor/SbName.h>
@@ -556,6 +557,7 @@ SoX3DSceneBuilder::begin(const int line, const NodeInfo * info, const PrototypeP
   else {
     // URLs in a prototype are relative to the file that is in.
     const SoX3DUrl::ReadScope readscope(this->scope->prototype ? this->scope->context : this->context);
+    if (strcmp(info->component, "Geospatial") == 0) this->checkGeospatial(line, info);
     node.node = static_cast<SoNode *>(nodetype.createInstance());
     node.node->ref();
     this->nodes.push_back(node.node);
@@ -565,6 +567,23 @@ SoX3DSceneBuilder::begin(const int line, const NodeInfo * info, const PrototypeP
     }
   }
   this->scope->open.push_back(node);
+}
+
+// These are only warnings, as there are many files with the first of them.
+void
+SoX3DSceneBuilder::checkGeospatial(const int line, const NodeInfo * info)
+{
+  int major = 0, minor = 0;
+  if (strcmp(info->name, "GeoOrigin") == 0 && sscanf(this->scene->getVersion().getString(), "%d.%d", &major, &minor) == 2 &&
+      (major > 3 || (major == 3 && minor >= 3)) && this->reported.insert("GeoOrigin").second) {
+    this->warning(line, "GeoOrigin is not allowed in X3D 3.3. It is used here.");
+  }
+  for (int i = 0; i < this->scene->getNumUnits(); i++) {
+    const SbString & category = this->scene->getUnitCategory(i);
+    if ((category == "angle" || category == "length") && this->reported.insert("units").second) {
+      this->warning(line, "Units are not used for geographic coordinates. They are in degrees and meters.");
+    }
+  }
 }
 
 const FieldInfo *

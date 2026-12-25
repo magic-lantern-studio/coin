@@ -202,6 +202,7 @@ private:
   const NodeInfo * getType(const int line, const PrototypePtr & prototype);
 
   void begin(const int line, const NodeInfo * info, const PrototypePtr & prototype);
+  void checkGeospatial(const int line, const SoX3DTypeInfo::NodeInfo * info);
   void declare(const std::shared_ptr<const SoX3DDeclaration> & field);
   void setValue(const FieldInfo * field, const FieldPtr & value);
   SbBool replay(const Commands & commands);

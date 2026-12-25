@@ -62,6 +62,9 @@ public:
   void GLRenderBelowPath(SoGLRenderAction * action) override;
   void GLRenderInPath(SoGLRenderAction * action) override;
   void getMatrix(SoGetMatrixAction * action) override;
+  void getBoundingBox(SoGetBoundingBoxAction * action) override;
+  void rayPick(SoRayPickAction * action) override;
+  void getPrimitiveCount(SoGetPrimitiveCountAction * action) override;
   void write(SoWriteAction * action) override;
   void addWriteReference(SoOutput * out, SbBool isfromfield = FALSE) override;
   void notify(SoNotList * list) override;
@@ -74,6 +77,7 @@ protected:
 
 private:
   void setupColor(SoState * state);
+  void applyOffset(SoState * state);
   SoX3DFillProperties * getFillProperties(void) const;
   SbBool hasBackMaterial(void) const;
   SbBool isLeftOut(void) const;

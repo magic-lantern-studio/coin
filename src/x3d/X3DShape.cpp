@@ -85,8 +85,11 @@
 #include <Inventor/X3Dnodes/SoX3DText.h>
 #include <Inventor/X3Dnodes/SoX3DTwoSidedMaterial.h>
 #include <Inventor/actions/SoCallbackAction.h>
+#include <Inventor/actions/SoGetBoundingBoxAction.h>
+#include <Inventor/actions/SoGetPrimitiveCountAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
+#include <Inventor/actions/SoRayPickAction.h>
 #include <Inventor/elements/SoCacheElement.h>
 #include <Inventor/elements/SoGLLazyElement.h>
 #include <Inventor/elements/SoLazyElement.h>
@@ -98,6 +101,7 @@
 
 #include "x3d/SoX3DCubeMapsP.h"
 #include "x3d/SoX3DChildListP.h"
+#include "x3d/SoX3DGeoP.h"
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DSidesP.h"
 
@@ -230,6 +234,7 @@ SoX3DShape::renderHatch(SoGLRenderAction * action, const SoX3DFillProperties * p
   // This must be in the same pass as the shape if that is transparent.
   SoState * state = action->getState();
   state->push();
+  this->applyOffset(state);
   const uint32_t overridden = SoOverrideElement::getFlags(state);
   SoMultiTextureEnabledElement::disableAll(state);
   if (!(overridden & SoOverrideElement::LIGHT_MODEL)) SoLazyElement::setLightModel(state, SoLazyElement::BASE_COLOR);
@@ -269,6 +274,7 @@ SoX3DShape::doAction(SoAction * action)
   SoState * state = action->getState();
   state->push();
   this->setupColor(state);
+  this->applyOffset(state);
   (void) this->getChildren();
   inherited::doAction(action);
   state->pop();
@@ -281,6 +287,7 @@ SoX3DShape::callback(SoCallbackAction * action)
   SoState * state = action->getState();
   state->push();
   this->setupColor(state);
+  this->applyOffset(state);
   (void) this->getChildren();
   inherited::callback(action);
   state->pop();
@@ -299,6 +306,7 @@ SoX3DShape::GLRenderBelowPath(SoGLRenderAction * action)
   SoState * state = action->getState();
   state->push();
   this->setupColor(state);
+  this->applyOffset(state);
   (void) this->getChildren();
   const SoX3DFillProperties * fill = this->getFillProperties();
   if (!fill || fill->filled.getValue()) this->renderChildren(action, FALSE);
@@ -319,6 +327,7 @@ SoX3DShape::GLRenderInPath(SoGLRenderAction * action)
   SoState * state = action->getState();
   state->push();
   this->setupColor(state);
+  this->applyOffset(state);
   (void) this->getChildren();
   const SoX3DFillProperties * fill = this->getFillProperties();
   if (!fill || fill->filled.getValue()) this->renderChildren(action, TRUE);
@@ -326,12 +335,64 @@ SoX3DShape::GLRenderInPath(SoGLRenderAction * action)
   if (fill && fill->hatched.getValue()) this->renderHatch(action, fill);
 }
 
+// Geographic coordinates are relative to a place near them, so that single precision is enough.
+void
+SoX3DShape::applyOffset(SoState * state)
+{
+  SbDPMatrix matrix;
+  if (SoX3DGeo::getOffset(this->geometry.getValue(), matrix)) SoX3DGeo::apply(state, this, matrix);
+}
+
 // Doc in parent
 void
 SoX3DShape::getMatrix(SoGetMatrixAction * action)
 {
   (void) this->getChildren();
+  SbDPMatrix matrix;
+  if (action->getCurPathCode() == SoAction::IN_PATH && SoX3DGeo::getOffset(this->geometry.getValue(), matrix)) {
+    SoX3DGeo::apply(action, matrix);
+  }
   inherited::getMatrix(action);
+}
+
+// Doc in parent
+void
+SoX3DShape::getBoundingBox(SoGetBoundingBoxAction * action)
+{
+  SbDPMatrix matrix;
+  if (!SoX3DGeo::getOffset(this->geometry.getValue(), matrix)) {
+    inherited::getBoundingBox(action);
+    return;
+  }
+  SoX3DGeo::extendBox(action, [&]() {
+    SoState * state = action->getState();
+    state->push();
+    SoX3DGeo::apply(state, this, matrix);
+    this->inherited::getBoundingBox(action);
+    state->pop();
+  });
+}
+
+// Doc in parent
+void
+SoX3DShape::rayPick(SoRayPickAction * action)
+{
+  SoState * state = action->getState();
+  state->push();
+  this->applyOffset(state);
+  inherited::rayPick(action);
+  state->pop();
+}
+
+// Doc in parent
+void
+SoX3DShape::getPrimitiveCount(SoGetPrimitiveCountAction * action)
+{
+  SoState * state = action->getState();
+  state->push();
+  this->applyOffset(state);
+  inherited::getPrimitiveCount(action);
+  state->pop();
 }
 
 // SoGroup reads, writes, counts and copies its child list. Here the children

@@ -61,6 +61,7 @@
 
 #include "x3d/SoX3DEcmaScriptP.h"
 #include "x3d/SoX3DEventsP.h"
+#include "x3d/SoX3DGeoP.h"
 #include "x3d/SoX3DLayoutElementP.h"
 
 /*!
@@ -78,6 +79,7 @@ so_x3d_init(void)
   SoMFImage::initClass();
 
   SoX3DEvents::init();
+  SoX3DGeoElement::initClass();
   SoX3DLayoutElement::initClass();
 #ifdef HAVE_X3D_SCRIPTING
   SoX3DEcmaScript::init();
@@ -172,6 +174,17 @@ so_x3d_init(void)
   SoX3DFogCoordinate::initClass();
   SoX3DFontStyle::initClass();
   SoX3DGeneratedCubeMapTexture::initClass();
+  SoX3DGeoCoordinate::initClass();
+  SoX3DGeoElevationGrid::initClass();
+  SoX3DGeoLOD::initClass();
+  SoX3DGeoLocation::initClass();
+  SoX3DGeoMetadata::initClass();
+  SoX3DGeoOrigin::initClass();
+  SoX3DGeoPositionInterpolator::initClass();
+  SoX3DGeoProximitySensor::initClass();
+  SoX3DGeoTouchSensor::initClass();
+  SoX3DGeoTransform::initClass();
+  SoX3DGeoViewpoint::initClass();
   SoX3DGroup::initClass();
   SoX3DImageCubeMapTexture::initClass();
   SoX3DImageTexture::initClass();

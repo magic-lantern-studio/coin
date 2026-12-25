@@ -302,6 +302,8 @@ SoX3DBackgroundNode::render(SoGLRenderAction * action)
   const SbMatrix model = get_rotation(SoModelMatrixElement::get(state));
   const SbMatrix viewing = get_rotation(SoViewingMatrixElement::get(state));
   SoProjectionMatrixElement::set(state, this, projection);
+  // The viewing matrix would take in the model matrix which is current when it is set.
+  SoModelMatrixElement::makeIdentity(state, this);
   SoViewingMatrixElement::set(state, this, viewing);
   SoModelMatrixElement::set(state, this, model);
 

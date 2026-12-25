@@ -128,7 +128,7 @@ public:
   void * loadclosure;
   std::vector<std::unique_ptr<SoX3DUpdates> > updates;
   SbTime starttime;
-  SbVec3f startposition;
+  SbVec3d startposition;
   int numframes; // since then
   float framerate, speed;
 };
@@ -201,7 +201,9 @@ SoX3DBrowserP::frameCB(void * closure, SoAction * action)
   if (!action->isOfType(SoGLRenderAction::getClassTypeId()) || !thisp->scene) return;
   if (SoX3DLayers::get().scene) return; // a layer is drawn, which is a part of the frame
   const SbTime now = SbTime::getTimeOfDay();
-  const SbVec3f position = thisp->scene->getCamera()->position.getValue();
+  // The origin can move.
+  const SbVec3f & camera = thisp->scene->getCamera()->position.getValue();
+  const SbVec3d position = thisp->scene->getGeoOrigin() + SbVec3d(camera[0], camera[1], camera[2]);
   if (thisp->numframes++ > 0) {
     const double seconds = (now - thisp->starttime).getValue();
     if (seconds < 0.25) return;

@@ -3523,7 +3523,8 @@ void testReadFields()
     }
     SoX3DScene * a = readClassic(classicnode), * b = readXml(xmlnode);
     check(a && b && messages.errors.empty(), std::string(info->name) + " is not read: " + messages.errors);
-    check(messages.warnings.empty(), messages.warnings);
+    // This one is not allowed in version 3.3.
+    check(messages.warnings.empty() || std::string(info->name) == "GeoOrigin", messages.warnings);
     SoNode * nodes[] = { a->getNamedNode("N"), b->getNamedNode("N") };
     check(nodes[0] && nodes[1], std::string(info->name) + " has no name");
     for (size_t j = 0; j < expected.size(); j++) {
@@ -3546,7 +3547,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 174, "number of node types: " + std::to_string(tested));
+  check(tested == 185, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -10030,6 +10031,635 @@ void testScreenText()
 }
 
 // ---- end layers
+// ---- begin geo
+double distance(const SbVec3d & a, const SbVec3d & b) { return (a - b).length(); }
+std::string text3(const SbVec3d & v) { char buffer[200]; snprintf(buffer, sizeof(buffer), "%.6f %.6f %.6f", v[0], v[1], v[2]); return buffer; }
+SbVec3d geocentric(const char * system, const SbVec3d & coords, SoNode * origin = NULL)
+{
+  SoX3DGeoViewpoint * node = new SoX3DGeoViewpoint;
+  node->ref();
+  SoInput in;
+  const std::string text = std::string("[ ") + system + " ]";
+  check(node->geoSystem.set(text.c_str()), "geoSystem");
+  node->geoOrigin = origin;
+  node->position = coords;
+  const SbVec3d result = node->getEye(SbMatrix::identity());
+  node->unref();
+  return result;
+}
+// Coordinates which have been calculated with another method, see also 25.2.4 in the standard.
+const struct GeoPlace { const char * gd; SbVec3d degrees; const char * utm; SbVec3d meters; } geoPlaces[] = {
+  { "\"GD\"", SbVec3d(37.4506, -122.1834, 20), "\"UTM\" \"Z10\"", SbVec3d(4145173.79137, 572227.50188, 20) },
+  { "\"GD\" \"WE\"", SbVec3d(-33.9, 18.4, 0), "\"UTM\" \"S\" \"Z34\"", SbVec3d(6245888.04544, 259583.22166, 0) },
+  { "\"GD\" \"IN\"", SbVec3d(60.5, 3, -5), "\"UTM\" \"Z32\" \"IN\"", SbVec3d(6722282.67903, 170691.06160, -5) },
+  { "\"GDC\" \"CC\"", SbVec3d(83.9, -177.1, 0), "\"UTM\" \"CC\" \"Z1\" \"N\"", SbVec3d(9316820.94283, 498813.55803, 0) },
+  { "\"GD\"", SbVec3d(0, -60.5, 1000), "\"UTM\" \"Z20\"", SbVec3d(0, 778276.31683, 1000) }
+};
+
+void testGeoSystem()
+{
+  Messages messages;
+  const SbVec3d menlo(-2700301.440783646, -4290762.334836368, 3857212.913065144);
+  check(distance(geocentric("\"GD\"", SbVec3d(37.4506, -122.1834, 0)), menlo) < 1e-6, "GD " + text3(geocentric("\"GD\"", SbVec3d(37.4506, -122.1834, 0))));
+  check(distance(geocentric("\"GD\" \"longitude_first\"", SbVec3d(-122.1834, 37.4506, 0)), menlo) < 1e-6, "longitude first");
+  check(distance(geocentric("\"GD\" \"latitude_first\" \"WE\"", SbVec3d(37.4506, 237.8166, 0)), menlo) < 1e-6, "latitude first, 0 to 360");
+  check(distance(geocentric("\"GC\"", menlo), menlo) == 0 && distance(geocentric("\"GCC\"", menlo), menlo) == 0, "GC");
+  check(distance(geocentric("", SbVec3d(0, 0, 1)), SbVec3d(6378138, 0, 0)) < 1e-6, "no system");
+  check(distance(geocentric("\"GD\" \"AA\"", SbVec3d(90, 0, 0)), SbVec3d(0, 0, 6377563.396 * (1 - 1 / 299.3249646))) < 1e-6, "Airy, pole");
+  for (const GeoPlace & place : geoPlaces) {
+    const SbVec3d a = geocentric(place.gd, place.degrees), b = geocentric(place.utm, place.meters);
+    check(distance(a, b) < 2e-5, std::string(place.utm) + " " + text3(a) + " " + text3(b));
+    const SbVec3d swapped(place.meters[1], place.meters[0], place.meters[2]);
+    check(distance(geocentric((std::string(place.utm) + " \"easting_first\"").c_str(), swapped), b) == 0, "easting first");
+  }
+  // The example of 25.2.5 has another point than what it calculates, but this is the distance of the two points in it.
+  const SbVec3d first = geocentric("\"UTM\" \"Z13\"", SbVec3d(4361550, 310385, 0)), second = geocentric("\"UTM\" \"Z13\"", SbVec3d(4361600, 310400, 0));
+  check(std::fabs(distance(first, second) - std::sqrt(50.0 * 50 + 15 * 15)) < 0.03, "distance");
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+
+  // With an origin, the coordinates are relative to it.
+  for (const bool rotate : { false, true }) {
+    SoX3DGeoOrigin * origin = new SoX3DGeoOrigin;
+    origin->ref();
+    origin->geoCoords.setValue(37.4506, -122.1834, 0);
+    origin->rotateYUp = rotate;
+    const SbVec3d up = geocentric("\"GD\"", SbVec3d(37.4506, -122.1834, 100), origin), north = geocentric("\"GD\"", SbVec3d(37.4516, -122.1834, 0), origin);
+    const SbVec3d wanted = rotate ? SbVec3d(0, 100, 0) : menlo / menlo.length() * 100;
+    check(distance(up, wanted) < (rotate ? 1e-6 : 0.4), "up from the origin: " + text3(up));
+    if (rotate) check(std::fabs(north[0]) < 1e-6 && std::fabs(north[1]) < 0.01 && std::fabs(north[2] + 111) < 0.1, "north from the origin: " + text3(north));
+    origin->unref();
+  }
+  const auto warned = [&](const char * system, const char * wanted) {
+    messages.warnings.clear();
+    (void) geocentric(system, SbVec3d(1, 1, 1));
+    const bool found = messages.warnings.find(wanted) != std::string::npos;
+    messages.warnings.clear();
+    (void) geocentric(system, SbVec3d(1, 1, 1));
+    return found && messages.warnings.empty();
+  };
+  check(warned("\"GX\"", "\"GX\" is not known"), "unknown system");
+  check(warned("\"UTM\"", "UTM needs a zone"), "no zone");
+  check(warned("\"UTM\" \"Z61\"", "") && warned("\"GD\" \"WGS84\"", "geoid") && warned("\"GD\" \"XX\"", "\"XX\" is not known") && warned("\"GC\" \"WE\"", "\"WE\" is not known"), "options");
+  // Nothing which is not a number may come out.
+  const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
+  for (const char * system : { "\"GD\"", "\"UTM\" \"Z5\"", "\"GC\"" }) {
+    for (const double value : { inf, -inf, nan, 1e300, -1e20, 1e9 }) {
+      const SbVec3d result = geocentric(system, SbVec3d(value, value, value));
+      check(std::isfinite(result[0]) && std::isfinite(result[1]) && std::isfinite(result[2]), "finite");
+    }
+  }
+}
+
+// Shows something near a place, which is looked at to the north from 10 meters above it.
+struct GeoView : public CameraView {
+  GeoView(const std::string & content, const std::string & coords = "37.4506 -122.1834 10", const std::string & system = "\"GD\"", const std::string & more = "")
+    : CameraView("DEF V GeoViewpoint { position " + coords + " centerOfRotation " + coords + " geoSystem [ " + system + " ] " + more + " }\n" + content) { }
+  std::string image(void)
+  {
+    (void) this->look();
+    return std::string(reinterpret_cast<const char *>(this->renderer.getBuffer()), 30000);
+  }
+  // Where the camera is in geocentric coordinates.
+  SbVec3d getPlace(void)
+  {
+    const SbVec3f position = this->user.scene->getCamera()->position.getValue();
+    return this->user.scene->getGeoOrigin() + SbVec3d(position[0], position[1], position[2]);
+  }
+};
+// Without the events which have been sent.
+void checkFresh(SoX3DScene * scene, const std::string & what)
+{
+  SoX3DScene * copy = readText(writeX3D(scene, SoX3DWriteAction::CLASSIC));
+  check(copy != NULL, what + " can be read");
+  checkWritten(copy, what);
+  copy->unref();
+}
+int countDifferent(const std::string & a, const std::string & b)
+{
+  int num = 0;
+  for (size_t i = 0; i < a.size(); i += 3) {
+    int difference = 0;
+    for (size_t j = i; j < i + 3; j++) difference = std::max(difference, std::abs(int(static_cast<unsigned char>(a[j])) - int(static_cast<unsigned char>(b[j]))));
+    if (difference > 8) num++;
+  }
+  return num;
+}
+// Something with a different color in each direction.
+const std::string geoObjects =
+  "Transform { translation 2 0 -10 children Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 1 0 0 } } geometry Box { size 1 1 1 } } }\n"
+  "Transform { translation 0 2 -10 children Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 0 1 0 } } geometry Box { size 1 1 1 } } }\n"
+  "Transform { translation 0 0 -20 children Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 0 0 1 } } geometry Cone { bottomRadius 1 height 2 } } }\n";
+
+void testGeoLocation()
+{
+  std::string wanted;
+  {
+    CameraView plain("Viewpoint { position 0 0 0 }\n" + geoObjects);
+    check(nearColor(plain.look(), SbVec3f(0, 0, 1)), "the scene without geographic coordinates");
+    wanted = std::string(reinterpret_cast<const char *>(plain.renderer.getBuffer()), 30000);
+  }
+  const auto location = [&](const std::string & coords, const std::string & system, const std::string & more) {
+    return "DEF L GeoLocation { geoCoords " + coords + " geoSystem [ " + system + " ] " + more + " children [ " + geoObjects + " ] }";
+  };
+  const auto expect = [&](GeoView & view, const std::string & what) {
+    const int num = countDifferent(view.image(), wanted);
+    check(num <= 6, what + ": " + std::to_string(num) + " different pixels");
+  };
+  const char * const places[][2] = {
+    { "37.4506 -122.1834 10", "\"GD\"" }, { "4145173.79137 572227.50188 10", "\"UTM\" \"Z10\"" }, { "0 0 0", "\"GD\"" }, { "-90 0 5", "\"GD\"" }, { "90 50 5", "\"GD\"" },
+    { "20 179.9999 400000", "\"GD\"" }, { "-2700301.440783646 -4290762.334836368 3857212.913065144", "\"GC\"" }
+  };
+  for (const auto & place : places) {
+    GeoView view(location(place[0], place[1], ""), place[0], place[1]);
+    expect(view, std::string("without GeoOrigin: ") + place[0]);
+    check(view.user.scene->getGeoOrigin().length() > 6e6 && view.user.scene->getCamera()->position.getValue().length() < 2, "origin near the camera");
+    checkFresh(view.user.scene, "GeoLocation");
+    // Nothing changes with the ways to draw it.
+    for (const char * around : { "Group", "Transform", "Collision", "StaticGroup" }) {
+      GeoView other(std::string(around) + " { children " + location(place[0], place[1], "") + " }", place[0], place[1]);
+      expect(other, std::string(around) + ": " + place[0]);
+      expect(other, std::string(around) + " again: " + place[0]);
+    }
+    for (const char * rotate : { "TRUE", "FALSE" }) {
+      Messages messages;
+      const std::string origin = "geoOrigin DEF O GeoOrigin { geoCoords " + std::string(place[0]) + " geoSystem [ " + place[1] + " ] rotateYUp " + rotate + " }";
+      GeoView other(location(place[0], place[1], "geoOrigin USE O"), place[0], place[1], origin);
+      expect(other, std::string("with GeoOrigin, rotateYUp ") + rotate + ": " + place[0]);
+      check(other.user.scene->getGeoOrigin().length() == 0, "no other origin");
+      check(messages.warnings.find("GeoOrigin is not allowed in X3D 3.3") != std::string::npos, "warning for GeoOrigin");
+    }
+  }
+  {
+    // Very small things, which single precision would not have.
+    const std::string small = "Transform { scale 0.001 0.001 0.001 children [ " + geoObjects + " ] }";
+    CameraView plain("Viewpoint { position 0 0 0 }\n" + small);
+    GeoView view("Group { children GeoLocation { geoCoords 37.4506 -122.1834 10 children " + small + " } }");
+    for (CameraView * i : { &plain, static_cast<CameraView *>(&view) }) {
+      i->user.scene->getCamera()->nearDistance = 0.005f;
+      i->user.scene->getCamera()->farDistance = 0.05f;
+      (void) i->look();
+    }
+    const int num = countDifferent(std::string(reinterpret_cast<const char *>(plain.renderer.getBuffer()), 30000), std::string(reinterpret_cast<const char *>(view.renderer.getBuffer()), 30000));
+    check(num <= 20, "millimeters: " + std::to_string(num));
+  }
+  {
+    // The box of a group may be larger, but not smaller.
+    GeoView view("DEF G Group { children GeoLocation { geoCoords 37.4506 -122.1834 10 children Shape { geometry Box { size 0.01 0.01 0.01 } } } }");
+    SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+    action.apply(view.user.scene);
+    const SbVec3f size = action.getBoundingBox().getMax() - action.getBoundingBox().getMin();
+    const SbVec3f camera = view.user.scene->getCamera()->position.getValue();
+    check(size.length() < 6 && size.length() > 0.01f && action.getBoundingBox().intersect(camera), "bounding box: " + eventText(action.getBoundingBox().getMin()) + " " + eventText(action.getBoundingBox().getMax()) + " " + eventText(camera));
+  }
+  {
+    GeoView view(location("37.4506 -122.1834 10", "\"GD\"", ""));
+    expect(view, "before");
+    view.get<SoX3DGeoLocation>("L")->geoCoords.setValue(37.4506, -122.1834, 12);
+    check(view.look(50, 50) != SbVec3f(0, 0, 1) && nearColor(view.look(50, 62), SbVec3f(0, 0, 1)) , "moved up: " + eventText(view.look(50, 62)));
+    view.get<SoX3DGeoLocation>("L")->geoCoords.setValue(38, -122.1834, 12);
+    check(view.look(50, 62) == SbVec3f(0, 0, 0), "moved far away");
+    view.get<SoX3DGeoViewpoint>("V")->position.setValue(38, -122.1834, 12);
+    expect(view, "with the viewpoint");
+    check(distance(view.getPlace(), geocentric("\"GD\"", SbVec3d(38, -122.1834, 12))) < 1e-3, "place of the camera");
+    // An angle, relative to the north.
+    view.get<SoX3DGeoViewpoint>("V")->orientation.setValue(SbVec3f(0, 1, 0), float(M_PI));
+    check(view.look() == SbVec3f(0, 0, 0), "to the south");
+  }
+  {
+    GeoView view("GeoTransform { geoCenter 37.4506 -122.1834 10 rotation 0 0 1 1.5708 translation 0 0 -1 scale 0.95 0.95 0.95 children " + location("37.4506 -122.1834 10", "\"GD\"", "") + " }");
+    CameraView plain("Viewpoint { position 0 0 0 }\nTransform { rotation 0 0 1 1.5708 translation 0 0 -1 scale 0.95 0.95 0.95 children [ " + geoObjects + " ] }");
+    (void) plain.look();
+    const int num = countDifferent(view.image(), std::string(reinterpret_cast<const char *>(plain.renderer.getBuffer()), 30000));
+    check(num <= 6, "GeoTransform: " + std::to_string(num));
+    checkFresh(view.user.scene, "GeoTransform");
+    GeoView same("GeoTransform { geoCenter 1 2 3 children " + location("37.4506 -122.1834 10", "\"GD\"", "") + " }");
+    expect(same, "GeoTransform without a change");
+  }
+}
+
+void testGeoOrigin()
+{
+  // The viewer moves away from the viewpoint, and the origin follows.
+  GeoView view("DEF L GeoLocation { geoCoords 37.4506 -122.1834 10 children [ " + geoObjects + " ] }\n"
+               "DEF F GeoLocation { geoCoords 38.4506 -122.1834 10 children [ " + geoObjects + " ] }\n"
+               "DEF P Viewpoint { position 0 0 7000000 }\nDEF W GeoViewpoint { position 38.4506 -122.1834 10 jump FALSE }");
+  const std::string wanted = view.image();
+  SoCamera * camera = view.user.scene->getCamera();
+  const SbVec3d start = view.getPlace(), origin = view.user.scene->getGeoOrigin();
+  const SbVec3d target = geocentric("\"GD\"", SbVec3d(38.4506, -122.1834, 10));
+  // A frame may only show the old or the new state.
+  const SbVec3f startposition = camera->position.getValue();
+  camera->position = startposition + SbVec3f(target - start);
+  const SbRotation turn(SbVec3f(0, 1, 0), 0.0f);
+  camera->orientation = camera->orientation.getValue() * turn;
+  SoOffscreenRenderer & renderer = view.renderer;
+  check(renderer.render(view.user.root), "render without processing sensors");
+  check(view.user.scene->getGeoOrigin() != origin, "the origin is moved later");
+  check(distance(view.getPlace(), target) < 0.02, "the camera stays where it is: " + std::to_string(distance(view.getPlace(), target)));
+  camera->orientation = SbRotation(SbVec3f(0, 0, -1), SbVec3f(0, 0, -1));
+  SoX3DGeoViewpoint * far = view.get<SoX3DGeoViewpoint>("W");
+  far->jump = TRUE;
+  far->set_bind = TRUE;
+  check(countDifferent(view.image(), wanted) <= 6, "the same at the other place");
+  far->set_bind = FALSE;
+  (void) view.image();
+  view.get<SoX3DViewpoint>("P")->set_bind = TRUE;
+  (void) view.image();
+  check(view.user.scene->getGeoOrigin().length() == 0 && near(camera->position.getValue(), SbVec3f(0, 0, 7000000)), "no origin for other viewpoints");
+  view.get<SoX3DGeoViewpoint>("V")->set_bind = TRUE;
+  check(countDifferent(view.image(), wanted) <= 6, "back at the first one");
+  // Without a jump, the place stays the same.
+  const SbVec3d place = view.getPlace();
+  far->jump = FALSE;
+  far->set_bind = TRUE;
+  (void) view.image();
+  check(distance(view.getPlace(), place) < 0.01, "no jump");
+
+  // From space, where the origin moves less often.
+  check(std::fabs(view.user.scene->getNavigationSpeed() - 1) < 0.01f, "speed: " + std::to_string(view.user.scene->getNavigationSpeed()));
+  view.get<SoX3DGeoViewpoint>("V")->position.setValue(10, 20, 2000000);
+  view.get<SoX3DGeoViewpoint>("V")->speedFactor = 2;
+  far->set_bind = FALSE;
+  (void) view.image();
+  view.get<SoX3DGeoViewpoint>("V")->set_bind = TRUE;
+  (void) view.image();
+  check(std::fabs(view.user.scene->getNavigationSpeed() / 400000 - 1) < 0.01f, "speed in space: " + std::to_string(view.user.scene->getNavigationSpeed()));
+
+  // Something without geographic coordinates is where it has to be: a sphere as large as the earth.
+  {
+    GeoView earth("Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 0 1 0 } } geometry Sphere { radius 6378137 } }", "0 90 6378137", "\"GD\"", "orientation 1 0 0 -1.5707963");
+    earth.user.scene->getCamera()->farDistance = 2e7f;
+    earth.user.scene->getCamera()->nearDistance = 1e5f;
+    // It is seen with an angle of 30 degrees at each side of the middle, and the window has 22.5.
+    check(nearColor(earth.look(), GREEN) && nearColor(earth.look(1, 50), GREEN), "earth");
+    earth.get<SoX3DGeoViewpoint>("V")->fieldOfView = 2 * 1.0471976f;
+    check(nearColor(earth.look(50 + 15, 50), GREEN) && earth.look(50 + 18, 50) == SbVec3f(0, 0, 0) && nearColor(earth.look(50, 50 - 15), GREEN) && earth.look(50, 50 - 18) == SbVec3f(0, 0, 0), "size of the earth");
+  }
+  // Clip planes, lights and backgrounds are at the same place too.
+  {
+    GeoView clip("ClipPlane { plane 1 0 0 0 }\nDirectionalLight { direction 0 1 0 }\nBackground { skyColor 0 0 1 }\n"
+                 "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 0 1 0 } } geometry Sphere { radius 6378137 } }", "0 90 6378137", "\"GD\"", "orientation 1 0 0 -1.5707963");
+    clip.user.scene->getCamera()->farDistance = 2e7f;
+    clip.user.scene->getCamera()->nearDistance = 1e5f;
+    // North is up in the picture and x, which has longitude 0, is on the left.
+    check(clip.look(45, 50)[1] > 0.9f && clip.look(55, 50) == SbVec3f(0, 0, 0), "clip plane: " + eventText(clip.look(45, 50)) + " " + eventText(clip.look(55, 50)));
+  }
+  // A background which is moved is seen as before, and clip planes beside its parents have their own coordinates.
+  {
+    const std::string sky = "Background { skyColor 0 0 1 }";
+    GeoView geo(sky);
+    check(nearColor(geo.look(5, 5), SbVec3f(0, 0, 1)) && nearColor(geo.look(95, 95), SbVec3f(0, 0, 1)), "background with a moved origin");
+    for (const char * distance : { "0", "3", "1000", "5000000" }) {
+      CameraView moved(std::string("Viewpoint { position 0 0 10 }\nTransform { translation ") + distance + " 0 0 children " + sky + " }");
+      check(nearColor(moved.look(5, 5), SbVec3f(0, 0, 1)) && nearColor(moved.look(95, 95), SbVec3f(0, 0, 1)), std::string("moved background: ") + distance);
+      CameraView clipped(std::string("Viewpoint { position 0 0 10 }\nClipPlane { plane 1 0 0 0 }\nTransform { rotation 0 1 0 3.1415927 translation ") + distance + " 0 0 children " + sky + " }");
+      check(nearColor(clipped.look(75, 50), SbVec3f(0, 0, 1)) && clipped.look(25, 50) == SbVec3f(0, 0, 0), std::string("clip plane beside a parent of the background: ") + distance);
+    }
+  }
+  // The scene is not moved if the application has its own camera.
+  {
+    User user("GeoViewpoint { position 10 20 30 }\nShape { geometry Box { } }", true);
+    SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+    action.apply(user.scene);
+    check(action.getBoundingBox().getCenter().length() < 1e-3f, "own camera");
+  }
+  // Layers have their own.
+  {
+    CameraView layers("LayerSet { activeLayer 1 order [ 1 2 ] layers [ Layer { children [ GeoViewpoint { position 37.4506 -122.1834 10 } GeoLocation { geoCoords 37.4506 -122.1834 10 children [ " + geoObjects +
+                      " ] } ] } Layer { viewport Viewport { clipBoundary [ 0 0.3 0 0.3 ] } children [ GeoViewpoint { position -20 40 10 } GeoLocation { geoCoords -20 40 10 children [ " + geoObjects + " ] } ] } ] }");
+    check(nearColor(layers.look(), SbVec3f(0, 0, 1)) && nearColor(layers.look(15, 15), SbVec3f(0, 0, 1)) && nearColor(layers.look(74, 50), SbVec3f(1, 0, 0)), "two layers " + eventText(layers.look()) + eventText(layers.look(15, 15)) + eventText(layers.look(74, 50)));
+    SoRayPickAction pick(SbViewportRegion(100, 100));
+    pick.setPoint(SbVec2s(15, 15));
+    pick.apply(layers.user.root);
+    check(pick.getPickedPoint() != NULL, "pick in the second layer");
+    SbVec3f local;
+    pick.getPickedPoint()->getWorldToObject().multVecMatrix(pick.getPickedPoint()->getPoint(), local);
+    check(std::fabs(local[2]) < 1.01f && std::fabs(local[1]) < 1.01f && std::fabs(local[0]) < 0.1f, "point in the second layer: " + eventText(local));
+  }
+}
+
+void testGeoGeometry()
+{
+  const std::string look = "appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 0 1 0 } }";
+  // A square of 4 x 4 meters, 10 meters to the north.
+  const std::string north = "4145183.79137";
+  const std::string points = "coord DEF C GeoCoordinate { geoSystem [ \"UTM\" \"Z10\" ] point [ " + north + " 572225.50188 8 " + north + " 572229.50188 8 " + north + " 572229.50188 12 " + north + " 572225.50188 12 ] }";
+  const auto at = [](CameraView & view, int x, int y) { return view.look(x, y)[1] > 0.5f; };
+  for (const std::string & shape : { "IndexedFaceSet { coordIndex [ 0 1 2 3 -1 ] " + points + " }", "QuadSet { " + points + " }", "TriangleFanSet { fanCount 4 " + points + " }" }) {
+    for (const std::string & around : { std::string("%"), std::string("Group { children Transform { children % } }"), std::string("GeoTransform { children % }") }) {
+      GeoView view(replaceAll(around, "%", "Group { children [ DEF T GeoTouchSensor { geoSystem [ \"UTM\" \"Z10\" ] } Shape { " + look + " geometry " + shape + " } ] }"));
+      // 2 / (10 * tan(22.5 degrees)) of half of the window. UTM is turned a bit from the north.
+      for (int i = 0; i < 2; i++) {
+        check(at(view, 50, 50) && at(view, 28, 28) && at(view, 72, 72) && !at(view, 22, 50) && !at(view, 78, 50) && !at(view, 50, 22) && !at(view, 50, 78), "square " + shape + " " + around);
+      }
+      checkFresh(view.user.scene, "GeoCoordinate");
+      SoRayPickAction pick(SbViewportRegion(100, 100));
+      pick.setPoint(SbVec2s(50, 50));
+      pick.apply(view.user.root);
+      check(pick.getPickedPoint() != NULL, "picked");
+      const SbVec3f picked = pick.getPickedPoint()->getPoint();
+      const SbVec3d place = view.user.scene->getGeoOrigin() + SbVec3d(picked[0], picked[1], picked[2]);
+      const SbVec3d wanted = geocentric("\"UTM\" \"Z10\"", SbVec3d(4145183.79137, 572227.50188, 10));
+      check(distance(place, wanted) < 0.15, "place which is picked: " + std::to_string(distance(place, wanted)));
+      // The matrix of the path has the same translation.
+      SbVec3f local, back;
+      pick.getPickedPoint()->getWorldToObject().multVecMatrix(picked, local);
+      pick.getPickedPoint()->getObjectToWorld().multVecMatrix(local, back);
+      check(local.length() < 5 && (back - picked).length() < 1e-3f, "matrix of the shape");
+
+      SoX3DGeoTouchSensor * touch = view.get<SoX3DGeoTouchSensor>("T");
+      view.user.move(0, 0);
+      check(touch->isOver.getValue(), "touch");
+      const SbVec3d hit = touch->hitGeoCoord_changed.getValue();
+      check(std::fabs(hit[0] - 4145183.79137) < 0.002 && std::fabs(hit[1] - 572227.50188) < 0.15 && std::fabs(hit[2] - 10) < 0.11, "hitGeoCoord_changed " + text3(hit));
+      check((touch->hitPoint_changed.getValue() - SbVec3f(wanted)).length() < 1.5f, "hitPoint_changed");
+      check(std::fabs(touch->hitNormal_changed.getValue().length() - 1) < 1e-3f, "hitNormal_changed");
+      view.user.button(0, 0, true);
+      view.user.button(0, 0, false);
+      check(touch->touchTime.getValue() == SbTime(view.user.time), "touchTime");
+    }
+  }
+  {
+    // Lines and points use the same coordinates.
+    GeoView view("Shape { " + look + " geometry DEF S IndexedLineSet { coordIndex [ 0 2 -1 ] " + points + " } }");
+    SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+    action.apply(view.user.scene);
+    SbVec3f size = action.getBoundingBox().getMax() - action.getBoundingBox().getMin();
+    check(size.length() > 5 && size.length() < 8, "bounding box of lines " + std::to_string(size.length()));
+    int seen = 0;
+    for (int i = 0; i < 100; i++) seen += at(view, i, i) || at(view, i, std::min(i + 1, 99)) || at(view, i, std::max(i - 1, 0));
+    check(seen > 40 && seen < 56, "diagonal line: " + std::to_string(seen));
+    // The coordinates can be changed, also to others far away and back.
+    SoX3DGeoCoordinate * coord = view.get<SoX3DGeoCoordinate>("C");
+    const SbVec3d old = coord->point[2];
+    coord->point.set1Value(2, SbVec3d(4145183.79137, 572229.50188, 8));
+    check(!at(view, 50, 50) && (at(view, 50, 27) || at(view, 50, 26) || at(view, 50, 25) || at(view, 50, 24)), "changed coordinates");
+    coord->point.set1Value(2, SbVec3d(0, 500000, 0));
+    (void) view.look();
+    coord->point.set1Value(2, old);
+    check(coord->getPoints()[0].length() < 4 && coord->getOffset().length() > 6e6, "small coordinates");
+    coord->point.setNum(0);
+    check(coord->getPoints() == NULL && coord->getOffset().length() == 0 && !at(view, 50, 50), "no coordinates");
+  }
+  {
+    // A terrain from above: the corner in the south-west is at the viewpoint.
+    const std::string grid = "DEF E GeoElevationGrid { geoSystem [ \"UTM\" \"Z10\" ] geoGridOrigin 4145173.79137 572227.50188 0 xDimension 3 zDimension 2 xSpacing 2 zSpacing 3 height [ 0 1 0 0 1 0 ] % }";
+    const std::string down = "orientation 1 0 0 -1.5707963";
+    const auto terrain = [&](const std::string & fields) {
+      return "Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 0 1 0 } } geometry " + replaceAll(grid, "%", fields) + " }";
+    };
+    GeoView view(terrain(""), "37.4506 -122.1834 10", "\"GD\"", down);
+    // 12 pixels for a meter at the height 0, and north is up.
+    check(at(view, 60, 60) && at(view, 85, 75) && !at(view, 40, 60) && !at(view, 60, 40) && !at(view, 60, 92), "terrain");
+    checkFresh(view.user.scene, "GeoElevationGrid");
+    SoX3DGeoElevationGrid * node = view.get<SoX3DGeoElevationGrid>("E");
+    SoRayPickAction pick(SbViewportRegion(100, 100));
+    const auto height = [&]() {
+      pick.setPoint(SbVec2s(short(50 + 2 * 50 / (std::tan(M_PI / 8) * 9)), 65)); // the middle, where the height is 1
+      pick.apply(view.user.root);
+      check(pick.getPickedPoint() != NULL, "terrain is picked");
+      const SbVec3f point = pick.getPickedPoint()->getPoint();
+      SoX3DGeoViewpoint * v = view.get<SoX3DGeoViewpoint>("V");
+      return v->getSpeed(point, view.get<SoX3DGeoViewpoint>("V") ? [&]() { SbMatrix m; m.setTranslate(SbVec3f(SbVec3d(0, 0, 0) - view.user.scene->getGeoOrigin())); return m; }() : SbMatrix()) * 10;
+    };
+    check(std::fabs(height() - 1) < 0.1f, "height: " + std::to_string(height()));
+    node->yScale = 0.5f;
+    (void) view.look();
+    check(std::fabs(height() - 0.5f) < 0.1f, "yScale: " + std::to_string(height()));
+    node->yScale = 1;
+    const double heights[] = { 2, 2, 2, 2, 2, 2 };
+    node->set_height.setValues(0, 6, heights);
+    (void) view.look();
+    check(std::fabs(height() - 2) < 0.01f, "set_height: " + std::to_string(height()));
+    node->geoGridOrigin.setValue(4145173.79137, 572227.50188, 1);
+    (void) view.look();
+    check(std::fabs(height() - 3) < 0.01f, "height of the origin: " + std::to_string(height()));
+
+    // Only the front is seen, unless it is not solid. An image has its bottom in the south.
+    GeoView back(terrain("ccw FALSE"), "37.4506 -122.1834 10", "\"GD\"", down), both(terrain("ccw FALSE solid FALSE"), "37.4506 -122.1834 10", "\"GD\"", down);
+    check(!at(back, 60, 60) && at(both, 60, 60), "ccw and solid");
+    GeoView image(replaceAll(terrain(""), "material Material { diffuseColor 0 0 0 emissiveColor 0 1 0 }", "texture PixelTexture { image 2 2 3 0x000000 0xff0000 0x00ff00 0xffff00 }"), "37.4506 -122.1834 10", "\"GD\"", down);
+    const auto parts = [&](int x, int y) { const SbVec3f c = image.look(x, y); return std::string(c[0] > 0.7f ? "r" : c[0] < 0.3f ? "-" : "?") + (c[1] > 0.7f ? "g" : c[1] < 0.3f ? "-" : "?"); };
+    check(parts(62, 59) == "--" && parts(86, 59) == "r-" && parts(62, 77) == "-g" && parts(86, 77) == "rg", "image " + parts(62, 59) + " " + parts(86, 59) + " " + parts(62, 77) + " " + parts(86, 77));
+    // Large ones follow the curve of the earth.
+    GeoView globe("Shape { geometry DEF E GeoElevationGrid { geoGridOrigin -90 -180 0 xDimension 37 zDimension 19 xSpacing 10 zSpacing 10 height [ " + replaceAll(std::string(37 * 19, 'x'), "x", "0 ") + " ] } }");
+    SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+    action.apply(globe.user.scene);
+    const SbVec3f half = (action.getBoundingBox().getMax() - action.getBoundingBox().getMin()) / 2;
+    check(std::fabs(half[0] - 6378137) < 2 && std::fabs(half[1] - 6378137) < 2 && std::fabs(half[2] - 6356752.3f) < 2, "globe");
+    check(globe.get<SoX3DGeoElevationGrid>("E")->getOffset().length() == 0, "no translation for the globe");
+    Messages messages;
+    GeoView bad("Shape { geometry GeoElevationGrid { geoSystem \"GC\" xDimension 2 zDimension 2 height [ 0 0 0 0 ] } }\nShape { geometry GeoElevationGrid { xDimension 3 zDimension 3 height [ 0 0 0 0 0 0 0 ] } }\nShape { geometry GeoElevationGrid { } }");
+    (void) bad.look();
+    check(messages.warnings.find("must be \"GD\" or \"UTM\"") != std::string::npos && messages.warnings.find("There are only 7 heights") != std::string::npos, messages.warnings);
+  }
+}
+
+void testGeoSensors()
+{
+  const auto idle = []() { SoDB::getSensorManager()->processDelayQueue(TRUE); };
+  {
+    SoX3DGeoPositionInterpolator * node = new SoX3DGeoPositionInterpolator;
+    node->ref();
+    const float keys[] = { 0, 1 };
+    const SbVec3d values[] = { SbVec3d(10, 20, 0), SbVec3d(20, 40, 1000) };
+    node->key.setValues(0, 2, keys);
+    node->keyValue.setValues(0, 2, values);
+    node->set_fraction = 0.25f;
+    check(distance(node->geovalue_changed.getValue(), SbVec3d(12.5, 25, 250)) < 1e-9, "geovalue_changed");
+    check((node->value_changed.getValue() - SbVec3f(geocentric("\"GD\"", SbVec3d(12.5, 25, 250)))).length() == 0, "value_changed");
+    node->set_fraction = 2;
+    check(node->geovalue_changed.getValue() == values[1], "last value");
+    node->unref();
+  }
+  {
+    // A tour along a great distance, with everything near to the camera.
+    GeoView view("DEF I GeoPositionInterpolator { key [ 0 1 ] keyValue [ 37.4506 -122.1834 10 -20 60 10 ] }\nDEF L GeoLocation { geoCoords 37.4506 -122.1834 10 children [ " + geoObjects + " ] }\n"
+                 "ROUTE I.geovalue_changed TO V.position\nROUTE I.geovalue_changed TO L.geoCoords");
+    const std::string wanted = view.image();
+    for (int i = 1; i <= 20; i++) {
+      view.get<SoX3DGeoPositionInterpolator>("I")->set_fraction = i / 20.0f;
+      const int num = countDifferent(view.image(), wanted);
+      check(num <= 6, "tour " + std::to_string(i) + ": " + std::to_string(num));
+      check(view.user.scene->getCamera()->position.getValue().length() < 20000, "the origin follows");
+    }
+  }
+  {
+    GeoView view("DEF S GeoProximitySensor { center 37.4506 -122.1834 0 size 10 24 30 }\nDEF U GeoProximitySensor { geoCenter 4145173.79137 572227.50188 0 geoSystem [ \"UTM\" \"Z10\" ] size 10 24 30 }\n"
+                 "NavigationInfo { type \"LOOKAT\" }");
+    checkFresh(view.user.scene, "GeoProximitySensor");
+    SoX3DGeoProximitySensor * sensor = view.get<SoX3DGeoProximitySensor>("S"), * other = view.get<SoX3DGeoProximitySensor>("U");
+    (void) view.look();
+    idle();
+    check(sensor->isActive.getValue() && other->isActive.getValue(), "in the box");
+    check(distance(sensor->geoCoord_changed.getValue(), SbVec3d(37.4506, -122.1834, 10)) < 1e-6, "geoCoord_changed " + text3(sensor->geoCoord_changed.getValue()));
+    check(distance(other->geoCoord_changed.getValue(), SbVec3d(4145173.79137, 572227.50188, 10)) < 1e-5, "UTM " + text3(other->geoCoord_changed.getValue()));
+    const SbVec3d place = geocentric("\"GD\"", SbVec3d(37.4506, -122.1834, 10));
+    check((sensor->position_changed.getValue() - SbVec3f(place)).length() < 0.9f, "position_changed");
+    check((sensor->centerOfRotation_changed.getValue() - SbVec3f(place)).length() < 0.9f, "centerOfRotation_changed");
+    SbVec3f direction;
+    sensor->orientation_changed.getValue().multVec(SbVec3f(0, 1, 0), direction);
+    check(direction.dot(SbVec3f(place / place.length())) > 0.9999f, "orientation_changed");
+    // The camera moves in the direction it sees, to the north, and up. The box is larger in that direction.
+    SoCamera * camera = view.user.scene->getCamera();
+    const auto move = [&](const SbVec3f & offset) {
+      SbVec3f world;
+      camera->orientation.getValue().multVec(offset, world);
+      camera->position = camera->position.getValue() + world;
+      (void) view.look();
+      idle();
+    };
+    move(SbVec3f(0, 0, -14.5f));
+    check(sensor->isActive.getValue() && std::fabs((sensor->geoCoord_changed.getValue()[0] - 37.4506) * 111000 - 14.5) < 0.1, "to the north " + text3(sensor->geoCoord_changed.getValue()));
+    move(SbVec3f(0, 0.001f, 0));
+    check(std::fabs(sensor->geoCoord_changed.getValue()[2] - 10.001) < 2e-4, "a millimeter: " + text3(sensor->geoCoord_changed.getValue()));
+    move(SbVec3f(0, 0, -1));
+    check(!sensor->isActive.getValue() && !other->isActive.getValue(), "left to the north");
+    move(SbVec3f(0, 0, 3));
+    check(sensor->isActive.getValue(), "back");
+    move(SbVec3f(5.5f, 0, 0));
+    check(!sensor->isActive.getValue(), "left to the east");
+    move(SbVec3f(-2, 0, 0));
+    check(sensor->isActive.getValue(), "back again");
+    move(SbVec3f(0, 2.5f, 0));
+    check(!sensor->isActive.getValue(), "left upwards");
+    // Far away, which moves the origin.
+    move(SbVec3f(0, 0, -30000));
+    check(!sensor->isActive.getValue(), "far away");
+    sensor->center.setValue(4, 5, 6);
+    view.get<SoX3DGeoViewpoint>("V")->position.setValue(4, 5, 6);
+    (void) view.look();
+    camera->position = camera->position.getValue();
+    view.get<SoX3DGeoViewpoint>("V")->set_bind = FALSE;
+    view.get<SoX3DGeoViewpoint>("V")->set_bind = TRUE;
+    (void) view.look();
+    idle();
+    (void) view.look();
+    idle();
+    check(!other->isActive.getValue(), "other place");
+  }
+  {
+    // Other sensors are in the same coordinates.
+    GeoView view("GeoLocation { geoCoords 37.4506 -122.1834 10 children [ DEF P ProximitySensor { size 4 4 4 } DEF I VisibilitySensor { center 0 0 -10 size 1 1 1 } DEF B VisibilitySensor { center 0 0 10 size 1 1 1 }\n"
+                 "DEF T Transform { translation 0 0 -5 children Shape { geometry DEF O Box { size 1 1 1 } } } DEF X TransformSensor { targetObject USE T size 20 20 20 }\n"
+                 "DEF K PrimitivePickSensor { pickingGeometry Box { size 1 1 12 } pickTarget USE T } ] }");
+    (void) view.look();
+    idle();
+    (void) view.look();
+    idle();
+    check(view.get<SoX3DProximitySensor>("P")->isActive.getValue() && view.get<SoX3DProximitySensor>("P")->position_changed.getValue().length() < 1e-3f, "ProximitySensor");
+    check(view.get<SoX3DVisibilitySensor>("I")->isActive.getValue() && !view.get<SoX3DVisibilitySensor>("B")->isActive.getValue(), "VisibilitySensor");
+    check(view.get<SoX3DTransformSensor>("X")->isActive.getValue() && (view.get<SoX3DTransformSensor>("X")->position_changed.getValue() - SbVec3f(0, 0, -5)).length() < 1e-3f, "TransformSensor");
+    check(view.get<SoX3DPrimitivePickSensor>("K")->isActive.getValue(), "PrimitivePickSensor");
+  }
+}
+
+void testGeoLOD()
+{
+  check(system("mkdir -p x3dgeotest") == 0, "directory");
+  const auto write = [](const std::string & name, const std::string & text) {
+    FILE * file = fopen(("x3dgeotest/" + name).c_str(), "w");
+    check(file != NULL, "file");
+    fputs((classicHeader + text).c_str(), file);
+    fclose(file);
+  };
+  const std::string box = "GeoLocation { geoCoords 37.4506 -122.1834 10 children Transform { translation % -10 children Shape { appearance Appearance { material Material { diffuseColor 0 0 0 emissiveColor 0 1 0 } } geometry Box { size 1 1 1 } } } }";
+  write("root.x3dv", replaceAll(box, "%", "0 0"));
+  const char * const places[] = { "-2 -2", "2 -2", "-2 2", "2 2" };
+  for (int i = 0; i < 4; i++) write("c" + std::to_string(i + 1) + ".x3dv", replaceAll(box, "%", places[i]));
+  // It uses itself, so this ends only as that is not allowed.
+  write("loop.x3dv", "GeoLOD { center 37.4506 -122.1834 10 range 1000 rootNode Group { } child1Url \"loop.x3dv\" }");
+  const auto idle = []() { SoDB::getSensorManager()->processDelayQueue(TRUE); };
+  const auto at = [](CameraView & view, int x, int y) { return view.look(x, y)[1] > 0.5f; };
+  const std::string children = " child1Url \"x3dgeotest/c1.x3dv\" child2Url [ \"x3dgeotest/none.x3dv\" \"x3dgeotest/c2.x3dv\" ] child3Url \"x3dgeotest/c3.x3dv\" child4Url \"x3dgeotest/c4.x3dv\"";
+  for (const std::string & root : { std::string("rootUrl \"x3dgeotest/root.x3dv\""), "rootNode " + replaceAll(box, "%", "0 0") }) {
+    GeoView view("DEF D GeoLOD { center 37.4506 -122.1834 0 range 5 " + root + children + " }");
+    SoX3DGeoLOD * node = view.get<SoX3DGeoLOD>("D");
+    Events events;
+    Recorder<SoSFInt32> level(events, node->level_changed, "level");
+    check(at(view, 50, 50) && !at(view, 26, 26), "far away");
+    idle();
+    check(at(view, 50, 50) && node->children.getNum() == 1 && events.text.empty(), "still far away: " + events.text);
+    checkFresh(view.user.scene, "GeoLOD");
+    node->range = 20;
+    (void) view.look();
+    idle();
+    check(events.text == "level=1", "events: " + events.text);
+    check(!at(view, 50, 50) && at(view, 26, 26) && at(view, 74, 26) && at(view, 26, 74) && at(view, 74, 74) && node->children.getNum() == 4, "near");
+    checkFresh(view.user.scene, "GeoLOD, near");
+    // A copy, and the file format of Open Inventor.
+    SoNode * copy = node->copy();
+    copy->ref();
+    check(copy->isOfType(SoX3DGeoLOD::getClassTypeId()) && static_cast<SoX3DGeoLOD *>(copy)->child2Url == node->child2Url, "copy");
+    static_cast<SoX3DGeoLOD *>(copy)->update();
+    check(static_cast<SoX3DGeoLOD *>(copy)->children.getNum() == 1, "children of the copy");
+    copy->unref();
+    events.text.clear();
+    view.user.scene->getCamera()->position = view.user.scene->getCamera()->position.getValue() * 1.0f + SbVec3f(0, 0, 100);
+    (void) view.look();
+    idle();
+    check(events.text == "level=0" && node->children.getNum() == 1, "away again: " + events.text);
+    node->rootNode.setNum(0);
+    node->rootUrl.setNum(0);
+    idle();
+    check(node->children.getNum() == 0, "no root");
+  }
+  {
+    // One which does not exist.
+    Messages messages;
+    GeoView view("DEF D GeoLOD { center 37.4506 -122.1834 0 range 20 rootUrl \"x3dgeotest/root.x3dv\" child1Url \"x3dgeotest/c1.x3dv\" child2Url \"x3dgeotest/none.x3dv\" }");
+    (void) view.look();
+    idle();
+    check(at(view, 50, 50) && !at(view, 26, 26) && messages.warnings.find("none.x3dv") != std::string::npos, "the root is kept");
+    messages.warnings.clear();
+    (void) view.look();
+    idle();
+    check(messages.warnings.empty(), "only tried once: " + messages.warnings);
+  }
+  {
+    // The application has the file later.
+    static std::vector<SoX3DInline *> wanted;
+    SoX3DInline::setFetchURLCallBack([](const SbString &, void *, SoX3DInline * node) { wanted.push_back(node); }, NULL);
+    GeoView view("DEF D GeoLOD { center 37.4506 -122.1834 0 range 20 rootUrl \"x3dgeotest/root.x3dv\" child1Url \"http://localhost/a.x3dv\" child3Url \"http://localhost/b.x3dv\" }");
+    (void) view.look();
+    idle();
+    check(wanted.size() == 2 && at(view, 50, 50), "asked for two files");
+    for (int i = 0; i < 2; i++) {
+      SoX3DScene * scene = readClassic(replaceAll(box, "%", places[i * 2]));
+      wanted[size_t(i)]->setScene(scene);
+      scene->unref();
+      idle();
+      check(at(view, 50, 50) == (i == 0), "waits for all of them");
+    }
+    check(at(view, 26, 26) && at(view, 26, 74), "both");
+    SoX3DInline::setFetchURLCallBack(NULL, NULL);
+  }
+  {
+    Messages messages;
+    GeoView view("Inline { url \"x3dgeotest/loop.x3dv\" }");
+    for (int i = 0; i < 5; i++) {
+      (void) view.look();
+      idle();
+    }
+    check(messages.warnings.find("inside itself") != std::string::npos, "loop: " + messages.warnings);
+  }
+  check(system("rm -r x3dgeotest") == 0, "remove");
+
+  SoX3DScene * scene = readClassic("GeoMetadata { data DEF G GeoLocation { geoCoords 1 2 3 } summary [ \"title\" \"A\" ] url \"a\" }\nUSE G");
+  check(scene != NULL, "GeoMetadata");
+  checkWritten(scene, "GeoMetadata");
+  scene->unref();
+  Messages messages;
+  scene = readText("#X3D V3.3 utf8\nPROFILE Full\nUNIT angle degree 0.017453292519943295\nGeoLocation { }");
+  check(scene && messages.warnings.find("Units are not used") != std::string::npos, messages.warnings);
+  scene->unref();
+  messages.warnings.clear();
+  scene = readText("#X3D V3.2 utf8\nPROFILE Full\nGeoLocation { geoOrigin GeoOrigin { } }");
+  check(scene && messages.warnings.empty(), "GeoOrigin in version 3.2: " + messages.warnings);
+  checkWritten(scene, "GeoOrigin");
+  scene->unref();
+}
+// ---- end geo
 } // namespace
 
 int main(int argc, char ** argv)
@@ -10066,6 +10696,8 @@ int main(int argc, char ** argv)
     { "writescene", testWriteScene }, { "binary", testBinary }, { "convert", testConvert },
     { "convertvrml", testConvertVRML }, { "layers", testLayers }, { "layerevents", testLayerEvents }, { "viewport", testViewport },
     { "layout", testLayout }, { "screengroup", testScreenGroup }, { "screentext", testScreenText },
+    { "geosystem", testGeoSystem }, { "geolocation", testGeoLocation }, { "geoorigin", testGeoOrigin },
+    { "geogeometry", testGeoGeometry }, { "geosensors", testGeoSensors }, { "geolod", testGeoLOD },
 #ifdef HAVE_X3D_SCRIPTING
   { "ecmascript", testEcmaScript },
 #endif // HAVE_X3D_SCRIPTING

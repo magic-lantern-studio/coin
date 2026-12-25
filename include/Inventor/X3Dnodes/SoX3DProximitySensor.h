@@ -56,9 +56,6 @@ protected:
   void update(const SoX3DView & view, const SbMatrix * instances, const int numinstances) override;
 
 private:
-  SbBool contains(const SbVec3f & point) const;
-  SbTime getTime(const SoX3DView & view, const SbMatrix & instance, const SbBool entering) const;
-
   int current; // the instance the viewer is in
 };
 
