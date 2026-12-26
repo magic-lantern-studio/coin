@@ -1,5 +1,5 @@
 # Builds one configuration of X3D on Linux and Windows, and tests it if this is
-# asked for. The other x3d-*.yml workflows use it to build after each push. The
+# asked for. The continuous-integration-x3d*.yml workflows use it to build after each push. The
 # tests are only started by hand, with "Continuous Integration Build".
 name: X3D build
 

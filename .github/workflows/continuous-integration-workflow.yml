@@ -21,7 +21,7 @@ on:
   #  branches: [ master ]
 
 jobs:
-  # Only started by hand. After a push, x3d-*.yml build without running tests.
+  # Only started by hand. After a push, continuous-integration-x3d*.yml build without running tests.
   x3d-tests:
     name: ${{ matrix.option }}
     if: github.event_name == 'workflow_dispatch' && inputs.tests != 'Coin'
