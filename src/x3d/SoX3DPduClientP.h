@@ -102,6 +102,9 @@ protected:
   template <class Field, class Value> static void set(Field & field, const Value & value, const SbBool always = FALSE) {
     if ((always || field.getValue() != value) && SoX3DEvents::canSend(&field)) field.setValue(value);
   }
+  static void set(SoSFBool & field, const bool value, const SbBool always = FALSE) {
+    set<SoSFBool, SbBool>(field, value ? TRUE : FALSE, always);
+  }
 
   SoNode * const node;
   SoSFString & address, & relayhost, & networkmode;

@@ -570,10 +570,10 @@ get_images(JNIEnv * env, jobject array, std::vector<SbImage> & images)
 #define NATIVE(type, name, ...) type JNICALL name(JNIEnv * env, jclass, ##__VA_ARGS__)
 
 // Coin can only be used by the thread which is running a script.
-#define CHECK(result) \
+#define CHECK(...) \
   if (SoX3DJavaScriptEngine::thread.load() != std::this_thread::get_id()) { \
     throw_exception(env, "InvalidOperationTimingException", "This is only possible while the browser calls the script, and in the same thread."); \
-    return result; \
+    return __VA_ARGS__; \
   } \
   SoX3DJavaScriptEngine * engine = SoX3DJavaScriptEngine::running; \
   (void) engine
@@ -1485,11 +1485,11 @@ NATIVE(void, viewer_destroy, jlong viewer)
   delete destroyed;
 }
 
-#define VIEWER(result) \
-  CHECK(result); \
+#define VIEWER(...) \
+  CHECK(__VA_ARGS__); \
   if (!engine->viewer) { \
     throw_exception(env, "InvalidBrowserException", "The browser has been disposed."); \
-    return result; \
+    return __VA_ARGS__; \
   } \
   SoX3DJavaViewer * viewer = engine->viewer
 
@@ -1503,9 +1503,11 @@ NATIVE(jboolean, viewer_draw, jint width, jint height, jintArray pixels)
 {
   VIEWER(JNI_FALSE);
   if (width < 1 || height < 1 || width > 32767 || height > 32767 || env->GetArrayLength(pixels) < width * height) return JNI_FALSE;
-  std::vector<jint> values(size_t(width) * size_t(height));
+  std::vector<int32_t> values(size_t(width) * size_t(height));
   if (!viewer->draw(SbVec2s(short(width), short(height)), &values[0])) return JNI_FALSE;
-  env->SetIntArrayRegion(pixels, 0, width * height, &values[0]);
+  // On Windows, jint can be a long.
+  static_assert(sizeof(jint) == sizeof(int32_t), "jint has 32 bits");
+  env->SetIntArrayRegion(pixels, 0, width * height, reinterpret_cast<const jint *>(&values[0]));
   return JNI_TRUE;
 }
 
