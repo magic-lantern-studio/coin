@@ -154,6 +154,38 @@ SoX3DDB::isNetworkAllowed(const SbString & address, int port, SbBool writing)
   return numbers[0] == 127 && text[length] == '\0' && strspn(text, "0123456789.") == size_t(length);
 }
 
+static SoX3DDB::JavaCB * x3d_java_callback = NULL;
+static void * x3d_java_closure = NULL;
+
+/*!
+  \typedef SbBool SoX3DDB::JavaCB(const SbString & filename, void * closure)
+  Returns whether a Script node can use the class in the file.
+*/
+
+/*!
+  Sets the function which decides about the classes of Java that Script nodes use, or \c NULL.
+
+  Without a function, none are used. Unlike scripts in ECMAScript, a class can do everything the user of the application
+  can do, such as delete files, and the limits of setLimits() are not for it. So this should only be allowed for files
+  from someone who is trusted. Classes which are used already are not changed. Nothing is run if Coin was compiled
+  without \c HAVE_X3D_JAVA.
+*/
+void
+SoX3DDB::setJavaCallback(JavaCB * callback, void * closure)
+{
+  x3d_java_callback = callback;
+  x3d_java_closure = closure;
+}
+
+/*!
+  Returns whether a Script node can use the class in the file. See setJavaCallback().
+*/
+SbBool
+SoX3DDB::isJavaAllowed(const SbString & filename)
+{
+  return x3d_java_callback && x3d_java_callback(filename, x3d_java_closure);
+}
+
 /*!
   Returns whether \a in is at the start of a file which seems to be X3D. It is
   not changed by this.

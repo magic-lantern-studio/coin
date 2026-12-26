@@ -77,6 +77,7 @@ private:
 
   friend class SoX3DEcmaScriptEngine;
   friend class SoX3DExecutionContext;
+  friend class SoX3DJavaScriptEngine;
   friend class SoX3DScene;
   friend class SoX3DSceneBuilder;
   friend class SoX3DScriptP;

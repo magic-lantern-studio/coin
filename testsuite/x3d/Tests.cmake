@@ -44,6 +44,23 @@ if(HAVE_X3D_SCRIPTING)
   target_compile_definitions(CoinX3DTest PRIVATE HAVE_X3D_SCRIPTING)
   set(_x3d_scripting ecmascript)
 endif()
+set(_x3d_java)
+if(HAVE_X3D_JAVA)
+  set(_x3d_java java javaexamples javaevents)
+  set(_x3d_jar ${PROJECT_BINARY_DIR}/src/x3d/java/coin-x3d.jar)
+  set(_x3d_classes ${PROJECT_BINARY_DIR}/testsuite/x3djava)
+  file(GLOB_RECURSE _x3d_java_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/x3d/java/*.java)
+  file(MAKE_DIRECTORY ${_x3d_classes})
+  add_custom_command(OUTPUT ${_x3d_classes}/Check.class
+    COMMAND ${Java_JAVAC_EXECUTABLE} --release 8 -Xlint:-options -encoding UTF-8 -cp ${_x3d_jar} -d ${_x3d_classes} ${_x3d_java_files}
+    DEPENDS CoinX3DJar ${_x3d_jar} ${_x3d_java_files}
+    COMMENT "Building the Java classes of the tests"
+    VERBATIM)
+  add_custom_target(CoinX3DTestClasses DEPENDS ${_x3d_classes}/Check.class)
+  add_dependencies(CoinX3DTest CoinX3DTestClasses)
+  target_compile_definitions(CoinX3DTest PRIVATE HAVE_X3D_JAVA
+    COIN_X3D_TEST_JAR="${_x3d_jar}" COIN_X3D_TEST_CLASSES="${_x3d_classes}")
+endif()
 if(HAVE_X3D_PHYSICS)
   target_compile_definitions(CoinX3DTest PRIVATE HAVE_X3D_PHYSICS)
   set(_x3d_physics rigidbodies contacts collisionsensor joints physicserrors)
@@ -82,7 +99,7 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   collidables ${_x3d_physics}
                   disnodes ${_x3d_dis}
                   binary convert convertvrml
-                  ${_x3d_scripting})
+                  ${_x3d_scripting} ${_x3d_java})
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})
   set_tests_properties(X3D_${_x3d_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endforeach()

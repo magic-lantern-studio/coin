@@ -97,6 +97,7 @@ option(HAVE_X3D "Enable X3D 3.3 support (work in progress)." OFF)
 cmake_dependent_option(HAVE_X3D_SCRIPTING "Run ECMAScript in X3D scenes with QuickJS-ng, which must be installed." OFF "HAVE_X3D" OFF)
 cmake_dependent_option(HAVE_X3D_PHYSICS "Simulate rigid bodies in X3D scenes with the Open Dynamics Engine (ODE), which must be installed." OFF "HAVE_X3D" OFF)
 cmake_dependent_option(HAVE_X3D_DIS "Send and receive messages of distributed simulations (IEEE 1278) in X3D scenes. This uses the network." OFF "HAVE_X3D" OFF)
+cmake_dependent_option(HAVE_X3D_JAVA "Run scripts in Java in X3D scenes. This needs a Java Development Kit (11 or later)." OFF "HAVE_X3D" OFF)
 option(HAVE_NODEKITS "Enable NodeKit support." ON)
 cmake_dependent_option(HAVE_DRAGGERS "Enable Dragger support." ON "HAVE_NODEKITS" OFF)
 cmake_dependent_option(HAVE_MANIPULATORS "Enable Manipulator support." ON "HAVE_NODEKITS" OFF)
@@ -203,6 +204,7 @@ report_prepare(
   HAVE_X3D_SCRIPTING
   HAVE_X3D_PHYSICS
   HAVE_X3D_DIS
+  HAVE_X3D_JAVA
   HAVE_NODEKITS
   HAVE_DRAGGERS
   HAVE_MANIPULATORS
@@ -363,6 +365,21 @@ endif()
 
 if(HAVE_X3D_DIS AND WIN32)
   list(APPEND COIN_TARGET_LINK_LIBRARIES ws2_32)
+endif()
+
+if(HAVE_X3D_JAVA)
+  # Set JAVA_HOME if it is not found, or not the right one.
+  find_package(Java 11 REQUIRED COMPONENTS Development)
+  if(NOT JAVA_HOME AND NOT DEFINED ENV{JAVA_HOME})
+    # The library must not be older than the compiler.
+    get_filename_component(_x3d_java_home "${Java_JAVAC_EXECUTABLE}" REALPATH)
+    get_filename_component(_x3d_java_home "${_x3d_java_home}" DIRECTORY)
+    get_filename_component(JAVA_HOME "${_x3d_java_home}" DIRECTORY)
+  endif()
+  find_package(JNI)
+  if(NOT JAVA_INCLUDE_PATH OR NOT JAVA_INCLUDE_PATH2 OR NOT JAVA_JVM_LIBRARY)
+    message(FATAL_ERROR "HAVE_X3D_JAVA needs jni.h and the library of the Java virtual machine, which were not found.")
+  endif()
 endif()
 
 if(USE_EXTERNAL_EXPAT)

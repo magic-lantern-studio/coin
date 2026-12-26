@@ -118,6 +118,7 @@
 #include <Inventor/sensors/SoFieldSensor.h>
 #include <Inventor/sensors/SoNodeSensor.h>
 
+#include <Inventor/C/tidbits.h>
 #include <Inventor/X3Dfields/SoMFImage.h>
 #include <Inventor/X3Dfields/SoMFMatrix3d.h>
 #include <Inventor/X3Dfields/SoMFMatrix3f.h>
@@ -6225,6 +6226,18 @@ void testBrowser()
   check(browser.getCurrentScene() == empty && !strcmp(empty->getProfile().getString(), "Core"), "createScene");
   browser.replaceWorld(NULL);
   check(browser.getCurrentScene() == NULL, "no scene again");
+  const char * const texts[][2] = {
+    { "Group { }", "Immersive" }, { "PROFILE Interchange Group { }", "Interchange" }, { " # PROFILE Core\n#\n\n PROFILE Interactive Group { }", "Interactive" },
+    { "# only a comment", "Immersive" }, { "#", "Immersive" }, { "", "Immersive" }
+  };
+  for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+    Messages messages;
+    SoX3DScene * created = SoX3DBrowser::createX3DFromString(texts[i][0]);
+    check(created && created->getProfile() == texts[i][1] && messages.warnings.empty(),
+          std::string("createX3DFromString \"") + texts[i][0] + "\" " + messages.warnings + messages.errors);
+    created->ref();
+    created->unref();
+  }
   scene->unref();
 }
 
@@ -6491,6 +6504,255 @@ function initialize() {
   remove("x3dscript.js");
 }
 #endif // HAVE_X3D_SCRIPTING
+
+#ifdef HAVE_X3D_JAVA
+// Reads a scene with a script in Java, shows it for some frames, and returns what it prints.
+class JavaScene {
+public:
+  JavaScene(const std::string & nodes, const std::string & type, const std::string & fields, const std::string & after = "") {
+    static const SbBool found = coin_getenv("COIN_X3D_JAR") || coin_setenv("COIN_X3D_JAR", COIN_X3D_TEST_JAR, TRUE);
+    check(found, "COIN_X3D_JAR");
+    SoDB::setRealTimeInterval(SbTime::zero());
+    setTime(1000);
+    this->browser.setPrintCallBack([](const SbString & text, void * closure) {
+      *static_cast<std::string *>(closure) += text.getString();
+    }, &this->printed);
+    SoX3DScene * made = readText("#X3D V3.3 utf8\nPROFILE Immersive\nCOMPONENT Scripting:1\nMETA \"title\" \"test\"\n" + nodes +
+                                 " DEF SCRIPT Script { directOutput TRUE " + fields + " url [ " + getURL(type) + " ] } " + after);
+    check(made != NULL, type + " is not read: " + this->messages.errors);
+    this->browser.replaceWorld(made);
+    made->unref();
+    processSensors();
+  }
+  static std::string getURL(const std::string & type) { return "\"" COIN_X3D_TEST_CLASSES "/" + type + ".class\""; }
+  void frame(const double time) {
+    setTime(time);
+    processSensors();
+  }
+  SoNode * getNode(const char * name) {
+    SoNode * node = this->browser.getCurrentScene()->getExecutionContext().getNamedNode(name);
+    check(node != NULL, std::string("no node ") + name);
+    return node;
+  }
+  std::string takeText() {
+    std::string text;
+    text.swap(this->printed);
+    return text;
+  }
+  Messages messages;
+  std::string printed;
+  SoX3DBrowser browser;
+};
+
+const char JAVA_LABEL[] = "PROTO Label [ inputOutput SFFloat size 2 ] { Text { maxExtent IS size } } ";
+
+// The classes print "ok", or what failed.
+void runJava(const std::string & type, const std::string & nodes = "", const std::string & fields = "", const std::string & warning = "")
+{
+  JavaScene scene(nodes, type, fields);
+  scene.frame(1001);
+  const std::string text = scene.takeText();
+  scene.browser.replaceWorld(NULL);
+  check(text == "ok", type + ": " + text + "\n" + scene.messages.warnings);
+  std::string & warnings = scene.messages.warnings;
+  if (!warning.empty()) {
+    const size_t pos = warnings.find(warning);
+    check(pos != std::string::npos, type + " has no warning " + warning);
+    warnings.erase(0, warnings.find('\n', pos) + 1);
+  }
+  check(warnings.empty(), type + ": " + warnings);
+}
+
+void testJava()
+{
+  // An application must allow it.
+  const std::string script = JavaScene::getURL("inpackage/InPackage");
+  {
+    JavaScene scene("", "inpackage/InPackage", "");
+    check(scene.printed.empty() && scene.messages.warnings.find("SoX3DDB::setJavaCallback()") != std::string::npos,
+          "Java is not allowed: " + scene.printed + scene.messages.warnings);
+  }
+  std::string asked;
+  SoX3DDB::setJavaCallback([](const SbString & filename, void * closure) -> SbBool {
+    *static_cast<std::string *>(closure) += filename.getString();
+    return strstr(filename.getString(), "NoScript") == NULL;
+  }, &asked);
+  check(!SoX3DDB::isJavaAllowed("NoScript.class") && SoX3DDB::isJavaAllowed("a"), "isJavaAllowed");
+  asked.clear();
+  runJava("inpackage/InPackage");
+  check(asked == COIN_X3D_TEST_CLASSES "/inpackage/InPackage.class", "the callback gets " + asked);
+
+  std::string fields;
+  const char * const types[] = {
+    "Bool", "FALSE", "Int32", "0", "Float", "0", "Double", "0", "Time", "0", "String", "\"\"", "Node", "NULL", "Image", "0 0 0",
+    "Color", "0 0 0", "ColorRGBA", "0 0 0 0", "Rotation", "0 0 1 0", "Vec2f", "0 0", "Vec3f", "0 0 0", "Vec4f", "0 0 0 0",
+    "Vec2d", "0 0", "Vec3d", "0 0 0", "Vec4d", "0 0 0 0", "Matrix3f", "1 0 0 0 1 0 0 0 1", "Matrix4f", "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1",
+    "Matrix3d", "1 0 0 0 1 0 0 0 1", "Matrix4d", "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"
+  };
+  for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i += 2) {
+    const std::string name = types[i];
+    fields += "initializeOnly SF" + name + " SF" + name + " " + types[i + 1] + " initializeOnly MF" + name + " MF" + name + " [ ] ";
+  }
+  runJava("Values", "", fields);
+  runJava("Nodes", std::string(JAVA_LABEL) + "DEF SHAPE Shape { appearance Appearance { material DEF MATERIAL Material { diffuseColor 1 0 0 } } "
+          "geometry Box { } } DEF SOURCE Transform { } DEF TARGET Transform { } DEF GROUP Group { children Shape { } } "
+          "ROUTE SOURCE.translation_changed TO TARGET.set_translation");
+  runJava("Scenes", std::string(JAVA_LABEL) + "EXTERNPROTO Missing [ inputOutput SFFloat x ] \"missing.x3dv\" DEF A Transform { } DEF B Transform { }",
+          "", "Could not read the file \"missing.x3dv\"");
+
+  std::string names;
+  for (int i = 0; i < SoX3DTypeInfo::getNumNodes(); i++) names += std::string(" \"") + SoX3DTypeInfo::getNode(i)->name + "\"";
+  runJava("AllNodes", "", "initializeOnly MFString names [" + names + " ]", "GeoOrigin is not allowed in X3D 3.3");
+
+  SbMatrix matrix;
+  matrix.setTransform(SbVec3f(1, -2, 5), SbRotation(SbVec3f(0, 0.6f, 0.8f), 1.2f), SbVec3f(1, 2, 3), SbRotation(SbVec3f(1, 0, 0), 0.2f), SbVec3f(4, 5, 6));
+  std::string values;
+  for (int i = 0; i < 16; i++) {
+    char text[40];
+    snprintf(text, sizeof(text), "%.9g ", matrix[i / 4][i % 4]);
+    values += text;
+  }
+  runJava("Matrices", "", "initializeOnly SFVec3f translation 1 -2 5 initializeOnly SFRotation rotation 0 0.6 0.8 1.2 initializeOnly SFVec3f scale 1 2 3 "
+          "initializeOnly SFRotation orientation 1 0 0 0.2 initializeOnly SFVec3f center 4 5 6 initializeOnly SFMatrix4f expected " + values +
+          "initializeOnly SFVec3f t 0 0 0 initializeOnly SFRotation r 0 0 1 0 initializeOnly SFVec3f s 0 0 0 "
+          "initializeOnly SFVec2f translation2 7 8 initializeOnly SFVec3f angle 0 0 0.5 initializeOnly SFVec2f scale2 2 3 "
+          "initializeOnly SFVec2f t2 0 0 initializeOnly SFVec3f r2 0 0 0 initializeOnly SFVec2f s2 0 0");
+  SoX3DDB::setJavaCallback(NULL, NULL);
+}
+
+void allowJava(const SbBool on)
+{
+  SoX3DDB::setJavaCallback(on ? [](const SbString &, void *) -> SbBool { return TRUE; } : static_cast<SoX3DDB::JavaCB *>(NULL), NULL);
+}
+
+// The same as in the examples of ISO/IEC 19777-2.
+void testJavaExamples()
+{
+  allowJava(TRUE);
+  {
+    JavaScene scene("DEF MAT Material { diffuseColor 0 0 1 } DEF TS TouchSensor { }", "Touched",
+                    "inputOnly SFBool isOver outputOnly SFColor diffuseColor_changed", "ROUTE SCRIPT.diffuseColor_changed TO MAT.set_diffuseColor");
+    const SoX3DMaterial * material = static_cast<SoX3DMaterial *>(scene.getNode("MAT"));
+    SoX3DScript * script = static_cast<SoX3DScript *>(scene.getNode("SCRIPT"));
+    for (int i = 0; i < 2; i++) {
+      static_cast<SoSFBool *>(script->getField("isOver"))->setValue(i == 0);
+      scene.frame(1001 + i);
+      check(material->diffuseColor.getValue() == (i == 0 ? SbColor(1, 0, 0) : SbColor(0, 0, 1)), "color of the touched object " + scene.messages.warnings);
+    }
+  }
+  {
+    JavaScene scene("DEF HOLDER Transform { }", "Created", "outputOnly MFNode children", "ROUTE SCRIPT.children TO HOLDER.children");
+    scene.frame(1001);
+    const SoX3DTransform * holder = static_cast<SoX3DTransform *>(scene.getNode("HOLDER"));
+    const SoX3DExecutionContext context = scene.browser.getCurrentScene()->getExecutionContext();
+    check(holder->children.getNum() == 1 && holder->children[0]->isOfType(SoX3DShape::getClassTypeId()), "createX3DFromString " + scene.messages.warnings);
+    const SoNode * last = context.getRootNode(context.getNumRootNodes() - 1);
+    check(last->isOfType(SoX3DShape::getClassTypeId()) &&
+          static_cast<const SoX3DShape *>(last)->geometry.getValue()->isOfType(SoX3DBox::getClassTypeId()), "createNode");
+  }
+  {
+    JavaScene scene("", "Frames", "");
+    (void) scene.takeText();
+    for (int i = 0; i < 3; i++) scene.frame(1001 + i);
+    check(scene.printed == "frame frame frame ", "prepareEvents: " + scene.printed + scene.messages.warnings);
+  }
+  {
+    JavaScene scene("", "Routed", "inputOnly SFTime touchTime");
+    scene.frame(1001);
+    const SoX3DGroup * group = static_cast<SoX3DGroup *>(scene.getNode("GROUP"));
+    check(group->children.getNum() == 2 && scene.browser.getCurrentScene()->getExecutionContext().getNumRoutes() == 1, "addChild and addRoute");
+    static_cast<SoX3DTouchSensor *>(group->children[1])->touchTime.setValue(5.0);
+    scene.frame(1002);
+    check(scene.printed == "touched", "event of the added route: " + scene.printed + scene.messages.warnings);
+  }
+  {
+    JavaScene scene(JAVA_LABEL, "Instanced", "");
+    const SoX3DExecutionContext context = scene.browser.getCurrentScene()->getExecutionContext();
+    const SoX3DShape * shape = static_cast<SoX3DShape *>(context.getRootNode(context.getNumRootNodes() - 1));
+    check(shape->isOfType(SoX3DShape::getClassTypeId()) && !strcmp(context.getNodeTypeName(shape->geometry.getValue()).getString(), "Label"),
+          "instance of the prototype " + scene.messages.warnings);
+  }
+  allowJava(FALSE);
+}
+
+void testJavaEvents()
+{
+  allowJava(TRUE);
+  {
+    JavaScene scene("DEF OTHER Transform { }", "Events", "inputOnly SFInt32 input inputOutput SFInt32 both 0 outputOnly SFInt32 output initializeOnly SFInt32 fixed 0");
+    SoX3DScript * script = static_cast<SoX3DScript *>(scene.getNode("SCRIPT"));
+    SoX3DTransform * other = static_cast<SoX3DTransform *>(scene.getNode("OTHER"));
+    SoSFInt32 * input = static_cast<SoSFInt32 *>(script->getField("input")), * both = static_cast<SoSFInt32 *>(script->getField("both"));
+    const auto expect = [&](const std::string & expected, const std::string & what) {
+      const std::string text = scene.takeText();
+      check(text == expected, what + ": \"" + text + "\" instead of \"" + expected + "\"\n" + scene.messages.warnings);
+    };
+    expect("initialize ", "initialize");
+    scene.frame(1001);
+    expect("prepareEvents ", "first frame");
+    input->setValue(2);
+    scene.frame(1002);
+    expect("input=2 processed ", "input");
+    check(static_cast<SoSFInt32 *>(script->getField("output"))->getValue() == 4, "output");
+    both->setValue(7);
+    scene.frame(1003);
+    expect("both=7 processed ", "both");
+    check(both->getValue() == 107, "value set in the event");
+    other->translation.setValue(5, 0, 0);
+    scene.frame(1004);
+    expect("other=5.0extra ", "field of another node");
+    input->setValue(3);
+    scene.frame(1005);
+    expect("input=3 processed ", "input again");
+    other->translation.setValue(6, 0, 0);
+    scene.frame(1006);
+    expect("", "listener which was removed");
+    check(scene.messages.warnings.empty(), "warnings of events: " + scene.messages.warnings);
+    input->setValue(4);
+    scene.frame(1007);
+    expect("input=4 processed ", "an exception");
+    check(scene.messages.warnings.find("on purpose") != std::string::npos && scene.messages.warnings.find("Events.java") != std::string::npos,
+          "warning of an exception: " + scene.messages.warnings);
+    scene.browser.replaceWorld(NULL);
+    processSensors();
+    const std::string text = scene.takeText();
+    check(text.find("shutdown\n") != std::string::npos, "shutdown: " + text);
+  }
+  {
+    JavaScene scene("", "Listener", "inputOnly SFBool go");
+    static_cast<SoSFBool *>(static_cast<SoX3DScript *>(scene.getNode("SCRIPT"))->getField("go"))->setValue(TRUE);
+    scene.frame(1001);
+    scene.frame(1002);
+    check(scene.printed == "replaced" && scene.messages.warnings.empty(), "replaceWorld: " + scene.printed + scene.messages.warnings);
+    (void) scene.getNode("REPLACED");
+  }
+  for (int i = 0; i < 2; i++) {
+    SoNodeSensor sensor;
+    int destroyed = 0;
+    sensor.setDeleteCallback([](void * closure, SoSensor *) { ++*static_cast<int *>(closure); }, &destroyed);
+    {
+      JavaScene scene("DEF PARENT Transform { children", "Keeping", "", "}");
+      sensor.attach(scene.getNode("PARENT"));
+      scene.frame(1001);
+      check(scene.printed == "ok" && destroyed == 0, "nodes which Java keeps: " + scene.printed + scene.messages.warnings);
+      scene.browser.replaceWorld(NULL);
+      processSensors();
+    }
+    check(destroyed == 1, "the node is not destroyed as Java has it");
+  }
+  // The next URL is used if a class can not be.
+  const std::string next = "\" \"" COIN_X3D_TEST_CLASSES "/inpackage/InPackage";
+  const struct { const char * type; const char * warning; } wrong[] = {
+    { "Failing", "NullPointerException" }, { "NoScript", "does not implement" }, { "Check", "must be public" }, { "Missing", "" }
+  };
+  for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+    JavaScene scene("", std::string(wrong[i].type) + ".class" + next, "");
+    check(scene.printed == "ok" && scene.messages.warnings.find(wrong[i].warning) != std::string::npos,
+          std::string(wrong[i].type) + ": " + scene.printed + " " + scene.messages.warnings);
+  }
+  allowJava(FALSE);
+}
+#endif // HAVE_X3D_JAVA
 
 // A movie of 5 seconds with one pixel, whose red is 10 times the frame.
 int numdecoders;
@@ -14469,6 +14731,9 @@ int main(int argc, char ** argv)
 #ifdef HAVE_X3D_SCRIPTING
   { "ecmascript", testEcmaScript },
 #endif // HAVE_X3D_SCRIPTING
+#ifdef HAVE_X3D_JAVA
+  { "java", testJava }, { "javaexamples", testJavaExamples }, { "javaevents", testJavaEvents },
+#endif // HAVE_X3D_JAVA
 };
 
   SoDB::init();

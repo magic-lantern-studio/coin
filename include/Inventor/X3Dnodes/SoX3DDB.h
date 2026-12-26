@@ -62,6 +62,10 @@ public:
   typedef SbBool NetworkCB(const SbString & address, int port, SbBool writing, void * closure);
   static void setNetworkCallback(NetworkCB * callback, void * closure);
   static SbBool isNetworkAllowed(const SbString & address, int port, SbBool writing);
+
+  typedef SbBool JavaCB(const SbString & filename, void * closure);
+  static void setJavaCallback(JavaCB * callback, void * closure);
+  static SbBool isJavaAllowed(const SbString & filename);
 };
 
 #endif // !COIN_SOX3DDB_H

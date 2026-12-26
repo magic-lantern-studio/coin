@@ -415,7 +415,8 @@ SoX3DBrowser::createScene(const char * profile)
 
 /*!
   Returns a new scene from \a text, which is in the Classic VRML or XML encoding, or
-  \c NULL if it has errors. The first line of the Classic VRML encoding can be missing.
+  \c NULL if it has errors. The first line of the Classic VRML encoding can be missing,
+  and also the profile.
 */
 SoX3DScene *
 SoX3DBrowser::createX3DFromString(const SbString & text)
@@ -424,7 +425,11 @@ SoX3DBrowser::createX3DFromString(const SbString & text)
   const size_t start = data.find_first_not_of(" \t\r\n");
   data.erase(0, start == std::string::npos ? data.length() : start);
   if (data.compare(0, 1, "<") != 0 && data.compare(0, 4, "#X3D") != 0) {
-    data = "#X3D V3.3 utf8\nPROFILE Immersive\n" + data;
+    // There can be comments before the profile.
+    size_t pos = 0;
+    while (pos < data.length() && data[pos] == '#') pos = data.find_first_not_of(" \t\r\n", data.find('\n', pos));
+    const SbBool hasprofile = pos < data.length() && data.compare(pos, 7, "PROFILE") == 0;
+    data = std::string("#X3D V3.3 utf8\n") + (hasprofile ? "" : "PROFILE Immersive\n") + data;
   }
   SoInput in;
   in.setBuffer(data.data(), data.length());

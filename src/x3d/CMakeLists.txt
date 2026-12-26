@@ -176,6 +176,7 @@ set(COIN_X3D_FILES
 	X3DIntegerTrigger.cpp
 	X3DInterpolatorNode.cpp
 	X3DIsoSurfaceVolumeData.cpp
+	X3DJava.cpp
 	X3DKeyDeviceSensorNode.cpp
 	X3DKeySensor.cpp
 	X3DLayer.cpp
@@ -396,6 +397,7 @@ set(COIN_X3D_INTERNAL_FILES
 	SoX3DFieldRefP.h
 	SoX3DFieldValueP.h
 	SoX3DInputFieldsP.h
+	SoX3DJavaP.h
 	SoX3DLightsP.h
 	SoX3DMacrosP.h
 	SoX3DMeshP.h
@@ -418,13 +420,37 @@ set(COIN_X3D_INTERNAL_FILES
 	generated/SoX3DNodeFieldsP.h
 )
 
+# The library of the Java virtual machine is loaded when it is needed.
+if(HAVE_X3D_JAVA)
+	set(COIN_X3D_JAR_DIR "${CMAKE_INSTALL_DATADIR}/java")
+	file(TO_CMAKE_PATH "${JAVA_JVM_LIBRARY}" _x3d_jvm)
+	get_filename_component(_x3d_jvm "${_x3d_jvm}" REALPATH)
+	if(IS_ABSOLUTE "${COIN_X3D_JAR_DIR}")
+		set(_x3d_jar "${COIN_X3D_JAR_DIR}/coin-x3d.jar")
+	else()
+		set(_x3d_jar "${CMAKE_INSTALL_PREFIX}/${COIN_X3D_JAR_DIR}/coin-x3d.jar")
+	endif()
+	set(_x3d_java_definitions COIN_X3D_JAR="${_x3d_jar}" COIN_X3D_JVM="${_x3d_jvm}")
+	add_subdirectory(java)
+	install(FILES ${CMAKE_CURRENT_BINARY_DIR}/java/coin-x3d.jar DESTINATION ${COIN_X3D_JAR_DIR} COMPONENT runtime)
+endif()
+
 # build library
 if(COIN_BUILD_SINGLE_LIB)
 	foreach(SRCFILE ${COIN_X3D_FILES})
 		set(COIN_SOURCE ${COIN_SOURCE} x3d/${SRCFILE} CACHE INTERNAL "COIN_SOURCE")
 	endforeach(SRCFILE)
+	if(HAVE_X3D_JAVA)
+		# The properties of a source file are for the directory of the library.
+		set(COIN_X3D_JAVA_INCLUDES ${JAVA_INCLUDE_PATH} ${JAVA_INCLUDE_PATH2} CACHE INTERNAL "COIN_X3D_JAVA_INCLUDES")
+		set(COIN_X3D_JAVA_DEFINITIONS ${_x3d_java_definitions} CACHE INTERNAL "COIN_X3D_JAVA_DEFINITIONS")
+	endif()
 else()
 	add_library(x3d OBJECT ${COIN_X3D_FILES})
+	if(HAVE_X3D_JAVA)
+		set_property(SOURCE X3DJava.cpp APPEND PROPERTY INCLUDE_DIRECTORIES ${JAVA_INCLUDE_PATH} ${JAVA_INCLUDE_PATH2})
+		set_property(SOURCE X3DJava.cpp APPEND PROPERTY COMPILE_DEFINITIONS ${_x3d_java_definitions})
+	endif()
 endif()
 
 # define documentation

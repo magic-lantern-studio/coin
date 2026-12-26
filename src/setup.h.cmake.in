@@ -69,6 +69,18 @@
 #cmakedefine HAVE_X3D_DIS
 
 /***************************************************************************
+ * HAVE_X3D_JAVA
+ *
+ * If you want X3D scenes to have scripts in Java, set this define. It needs
+ * HAVE_X3D and a Java Development Kit. Scripts are only run if the application
+ * allows it.
+ *
+ * Default is to have this disabled.
+ */
+
+#cmakedefine HAVE_X3D_JAVA
+
+/***************************************************************************
  * HAVE_NODEKITS
  *
  * If you want to disable nodekits in Coin, do not set this define.

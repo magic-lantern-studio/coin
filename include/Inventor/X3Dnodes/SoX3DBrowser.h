@@ -96,6 +96,7 @@ public:
 private:
   friend class SoX3DBrowserP;
   friend class SoX3DEcmaScriptEngine;
+  friend class SoX3DJavaScriptEngine;
   static void addGlobalListener(EventCB * callback, void * closure);
   static void removeGlobalListener(EventCB * callback, void * closure);
 

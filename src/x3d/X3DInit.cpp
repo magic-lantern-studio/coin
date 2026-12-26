@@ -63,6 +63,7 @@
 #include "x3d/SoX3DEcmaScriptP.h"
 #include "x3d/SoX3DEventsP.h"
 #include "x3d/SoX3DGeoP.h"
+#include "x3d/SoX3DJavaP.h"
 #include "x3d/SoX3DLayoutElementP.h"
 
 /*!
@@ -85,6 +86,9 @@ so_x3d_init(void)
 #ifdef HAVE_X3D_SCRIPTING
   SoX3DEcmaScript::init();
 #endif // HAVE_X3D_SCRIPTING
+#ifdef HAVE_X3D_JAVA
+  SoX3DJava::init();
+#endif // HAVE_X3D_JAVA
 
   SoX3DBindableNode::initClass();
   SoX3DBackgroundNode::initClass();
