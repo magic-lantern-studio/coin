@@ -60,7 +60,7 @@ public:
     SbBool maxexclusive;
   };
 
-  struct NodeInfo {
+  struct COIN_DLL_API NodeInfo {
     const char * name;
     const char * component;
     int level;

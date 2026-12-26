@@ -1,0 +1,20 @@
+name: X3D physics
+
+on:
+  push:
+    branches: [ X3D-v3.3 ]
+
+permissions:
+  contents: read
+
+# A newer push replaces a build which is still running.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: HAVE_X3D_PHYSICS
+    uses: ./.github/workflows/x3d-build.yml
+    with:
+      option: 'HAVE_X3D_PHYSICS'

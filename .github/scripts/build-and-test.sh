@@ -14,13 +14,15 @@ esac
 readonly repository_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly build_dir="${COIN_CI_BUILD_DIR:-${repository_dir}/cmake_build_dir}"
 readonly install_dir="${COIN_CI_INSTALL_DIR:-${repository_dir}/cmake_install_dir}"
+# Set COIN_CI_TESTS to OFF to only build.
+readonly tests="${COIN_CI_TESTS:-ON}"
 readonly smoke_build_dir="${COIN_CI_SMOKE_BUILD_DIR:-${repository_dir}/installed-package-smoke}"
 
 cmake_options=(
   -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_INSTALL_PREFIX="${install_dir}"
   -DCOIN_BUILD_LEGACY_GL_RENDERER="${legacy_renderer}"
-  -DCOIN_BUILD_TESTS=ON
+  -DCOIN_BUILD_TESTS="${tests}"
   -DCOIN_STRICT_WARNINGS=ON
 )
 
@@ -29,7 +31,9 @@ cmake_options=(
 cmake -S "${repository_dir}" -B "${build_dir}" -G Ninja \
   "${cmake_options[@]}" ${COIN_CI_CMAKE_OPTIONS:-}
 cmake --build "${build_dir}" --target install --config Release --parallel
-if [[ "$(uname -s)" == "Linux" ]]; then
+if [[ "${tests}" == "OFF" ]]; then
+  echo "The tests are not run."
+elif [[ "$(uname -s)" == "Linux" ]]; then
   # Run the screen-space text regressions with a real GLX context on the
   # headless runner, using Mesa software rendering instead of requiring a GPU.
   # Mesa may report GLX_MAX_PBUFFER_PIXELS=0; exercise the existing pixmap

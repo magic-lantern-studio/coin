@@ -1655,7 +1655,12 @@ create_machine(void)
   JavaVM * vm = NULL;
   jsize num = 0;
   // The application can have one, and there can not be two.
+#ifdef _WIN32
+  // Without a path, this only finds it if it is loaded.
+  cc_libhandle process = cc_dl_open("jvm.dll");
+#else // !_WIN32
   cc_libhandle process = cc_dl_open(NULL);
+#endif // !_WIN32
   GetCreatedJavaVMs created = process ? reinterpret_cast<GetCreatedJavaVMs>(cc_dl_sym(process, "JNI_GetCreatedJavaVMs")) : NULL;
   if (created && created(&vm, 1, &num) == JNI_OK && num > 0) return vm;
 
@@ -1674,6 +1679,9 @@ create_machine(void)
   for (size_t i = 0; i < names.size() && !library; i++) {
     if (FILE * file = fopen(names[i].c_str(), "rb")) {
       fclose(file);
+#ifdef _WIN32
+      std::replace(names[i].begin(), names[i].end(), '/', '\\');
+#endif // _WIN32
       library = cc_dl_open(names[i].c_str());
     }
   }

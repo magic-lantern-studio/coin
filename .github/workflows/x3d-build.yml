@@ -1,0 +1,109 @@
+# Builds one configuration of X3D on Linux and Windows, and tests it if this is
+# asked for. The other x3d-*.yml workflows use it to build after each push. The
+# tests are only started by hand, with "Continuous Integration Build".
+name: X3D build
+
+on:
+  workflow_call:
+    inputs:
+      option:
+        description: 'CMake option to turn on, besides HAVE_X3D'
+        type: string
+        required: true
+      tests:
+        description: 'Build and run the tests'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux
+    if: github.repository == 'magic-lantern-studio/coin'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: |
+          sudo apt-get -y update
+          sudo apt-get -y install ninja-build freeglut3-dev xvfb xauth libgl1-mesa-dri libegl-dev \
+            ${{ inputs.option == 'HAVE_X3D_PHYSICS' && 'libode-dev' || '' }}
+      - name: Install Java
+        if: inputs.option == 'HAVE_X3D_JAVA'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build QuickJS-ng
+        if: inputs.option == 'HAVE_X3D_SCRIPTING'
+        run: |
+          git clone --depth 1 --branch v0.19.0 https://github.com/quickjs-ng/quickjs "$RUNNER_TEMP/quickjs"
+          cmake -S "$RUNNER_TEMP/quickjs" -B "$RUNNER_TEMP/quickjs-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/deps"
+          cmake --build "$RUNNER_TEMP/quickjs-build" --target install
+      - name: ${{ inputs.tests && 'Build and test' || 'Build' }}
+        env:
+          COIN_CI_CMAKE_OPTIONS: >-
+            -DHAVE_X3D=ON
+            -D${{ inputs.option }}=ON
+            -DCMAKE_PREFIX_PATH=${{ runner.temp }}/deps
+          COIN_CI_TESTS: ${{ inputs.tests && 'ON' || 'OFF' }}
+        run: .github/scripts/build-and-test.sh ON
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    if: github.repository == 'magic-lantern-studio/coin'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            java: x64
+            triplet: x64-windows-static-md
+          - arch: Win32
+            java: x86
+            triplet: x86-windows-static-md
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install Java
+        if: inputs.option == 'HAVE_X3D_JAVA'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: ${{ matrix.java }}
+      - name: Install ODE
+        if: inputs.option == 'HAVE_X3D_PHYSICS'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg" install "ode:${{ matrix.triplet }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "COIN_CI_DEPS=$env:VCPKG_INSTALLATION_ROOT/installed/${{ matrix.triplet }}" >> $env:GITHUB_ENV
+      - name: Build QuickJS-ng
+        if: inputs.option == 'HAVE_X3D_SCRIPTING'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git clone --depth 1 --branch v0.19.0 https://github.com/quickjs-ng/quickjs "$env:RUNNER_TEMP/quickjs"
+          cmake -S "$env:RUNNER_TEMP/quickjs" -B "$env:RUNNER_TEMP/quickjs-build" -G "Visual Studio 17 2022" -A ${{ matrix.arch }} "-DCMAKE_INSTALL_PREFIX=$env:RUNNER_TEMP/deps"
+          cmake --build "$env:RUNNER_TEMP/quickjs-build" --config Release --target INSTALL --parallel 2
+          "COIN_CI_DEPS=$env:RUNNER_TEMP/deps" >> $env:GITHUB_ENV
+      - name: ${{ inputs.tests && 'Build and test' || 'Build' }}
+        shell: pwsh
+        env:
+          COIN_CI_CMAKE_OPTIONS: >-
+            -DHAVE_X3D=ON
+            -D${{ inputs.option }}=ON
+          COIN_CI_TESTS: ${{ inputs.tests && 'ON' || 'OFF' }}
+        run: .github/scripts/build-and-test.ps1 -LegacyRenderer ON -Platform ${{ matrix.arch }}

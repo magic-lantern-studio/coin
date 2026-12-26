@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -136,7 +137,32 @@
 #include <Inventor/X3Dnodes/SoToX3DAction.h>
 #include <Inventor/X3Dnodes/SoX3DWriteAction.h>
 
+#ifdef _WIN32
+// Macros from the headers of Windows.
+#undef near
+#undef far
+#include <direct.h>
+#define RMDIR _rmdir
+#else // !_WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#define RMDIR rmdir
+#endif // !_WIN32
+
 namespace {
+
+// Also makes the directories which it is in. It can exist already.
+bool
+makeDirectory(const std::string & name)
+{
+  const size_t slash = name.rfind('/');
+  if (slash != std::string::npos && !makeDirectory(name.substr(0, slash))) return false;
+#ifdef _WIN32
+  return _mkdir(name.c_str()) == 0 || errno == EEXIST;
+#else // !_WIN32
+  return mkdir(name.c_str(), 0777) == 0 || errno == EEXIST;
+#endif // !_WIN32
+}
 
 struct Skip { };
 
@@ -4115,7 +4141,7 @@ SoX3DScene * readFile(const char * name)
 
 void testExternalFiles()
 {
-  check(system("mkdir -p x3dprototest/sub") == 0, "directory");
+  check(makeDirectory("x3dprototest/sub"), "directory");
   // Prototypes which use others, also in a loop, with files relative to each.
   writeFile("main.x3dv", std::string(classicHeader) +
     "EXTERNPROTO One [ inputOutput SFVec3f a inputOnly SFVec3f in ] [ \"none.x3d#One\" \"sub/protos.x3d#One\" ]\n"
@@ -4275,7 +4301,7 @@ void testExternalFiles()
 void testReadFiles()
 {
   // Through SoDB, with a texture next to the file.
-  check(system("mkdir -p x3dreadtest") == 0, "directory");
+  check(makeDirectory("x3dreadtest"), "directory");
   FILE * file = fopen("x3dreadtest/test image.x3dtest", "wb");
   fclose(file);
   file = fopen("x3dreadtest/scene.x3dv", "wb");
@@ -5936,7 +5962,7 @@ void testInlineBinding()
   setTime(1000);
   const std::string c = "#X3D V3.3 utf8\nPROFILE Full\n";
   const std::string nodes = "Viewpoint { position 0 0 50 } NavigationInfo { type \"FLY\" } Background { skyColor 1 0 0 } Fog { visibilityRange 5 }\n";
-  check(system("mkdir -p x3dprototest") == 0, "directory");
+  check(makeDirectory("x3dprototest"), "directory");
   writeFile("binding_inner.x3dv", c + "DEF V Viewpoint { description \"in\" position 0 0 50 } DEF N NavigationInfo { } DEF B Background { } DEF F Fog { } "
             "EXPORT V EXPORT N EXPORT B EXPORT F\n");
   writeFile("binding_outer.x3dv", c + "Inline { url \"binding_inner.x3dv\" }\n");
@@ -6058,7 +6084,7 @@ void testServices()
 {
   setTime(1000);
   const std::string c = "#X3D V3.3 utf8\nPROFILE Full\n";
-  check(system("mkdir -p x3dprototest") == 0, "directory");
+  check(makeDirectory("x3dprototest"), "directory");
   writeFile("services_inner.x3dv", c + "META \"title\" \"inner\" DEF T Transform { translation 1 2 3 } DEF G Group { } EXPORT T AS Out EXPORT G\n");
   writeFile("services_proto.x3dv", c + "PROTO P [ inputOutput SFFloat size 3 ] { Shape { geometry Sphere { } } }\n");
   writeFile("services.x3dv", c + "EXTERNPROTO P [ inputOutput SFFloat size ] \"services_proto.x3dv\" EXTERNPROTO Missing [ ] \"services_missing.x3dv\"\n"
@@ -7543,7 +7569,7 @@ void testShaders()
   // From files, whose names are in data URLs or relative to the scene.
   checkColor("data URL", "Shape { appearance Appearance { shaders DEF S ComposedShader { parts ShaderPart { type \"FRAGMENT\" url [ \"missing.glsl\" "
              "\"data:text/plain,void%20main()%7Bgl_FragColor=vec4(0.0,1.0,0.0,1.0);%7D\" ] } } } geometry Rectangle2D { size 20 20 } }", green);
-  check(system("mkdir -p x3dprototest") == 0, "directory");
+  check(makeDirectory("x3dprototest"), "directory");
   writeFile("x3dtest_shader.glsl", "void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }");
   writeFile("x3dtest_shader.x3dv", classicHeader + "Shape { appearance Appearance { shaders DEF S ComposedShader { parts DEF FP ShaderPart { type \"FRAGMENT\" "
             "url \"x3dtest_shader.glsl\" } } } geometry Rectangle2D { size 20 20 } }\nDEF L LoadSensor { watchList [ USE FP ] }");
@@ -8118,7 +8144,7 @@ void checkVolume(const std::string & name, const std::string & file, const SbVec
 
 void testVolumeFiles()
 {
-  check(system("mkdir -p x3dprototest") == 0, "directory");
+  check(makeDirectory("x3dprototest"), "directory");
   const std::string values("\x00\x20\x40\x60\x80\xa0\xc0\xff", 8);
   const std::vector<int> same = { 0, 0x20, 0x40, 0x60, 0x80, 0xa0, 0xc0, 0xff };
   const std::vector<int> flipped = { 0x40, 0x60, 0, 0x20, 0xc0, 0xff, 0x80, 0xa0 }; // the first row of these files is the top one
@@ -9006,7 +9032,7 @@ void testCubeMap()
   expectColor("the next shape", orthoView + "Transform { translation -9 0 0 children " + shape("Box { }", plain) + "} " + shape("Box { size 2 2 2 }", "PixelTexture { image 1 1 3 0xff00ff }"), magenta);
 
   // Files.
-  check(system("mkdir -p x3dprototest") == 0, "directory");
+  check(makeDirectory("x3dprototest"), "directory");
   for (int i = 0; i < 2; i++) {
     writeFile("x3dtest_cube.dds", ddsCube(i != 0));
     checkCube(i ? "file with mipmaps" : "file", "ImageCubeMapTexture { url [ \"x3dprototest/x3dtest_none.dds\" \"x3dprototest/x3dtest_cube.dds\" ] }");
@@ -10026,7 +10052,7 @@ void testPickTargets()
   }
   {
     // The same for a file. A sensor in it can find what is there.
-    check(system("mkdir -p x3dprototest") == 0, "directory");
+    check(makeDirectory("x3dprototest"), "directory");
     writeFile("picked.x3dv", classicHeader + "Shape { geometry Box { } } DEF K PrimitivePickSensor { pickTarget DEF Q Group { children DEF B Shape { geometry Box { } } } pickingGeometry Sphere { } } Group { children USE Q }");
     PickUser u("DEF T Group { children Transform { translation 0.5 0 0 children DEF I Inline { url \"x3dprototest/picked.x3dv\" } } } " + sensor);
     u.update();
@@ -10322,7 +10348,7 @@ void testLayers()
     check(first != std::string::npos && messages.warnings.find(only, first + 1) == std::string::npos, "one warning: " + messages.warnings);
   }
   {
-    check(system("mkdir -p x3dprototest") == 0, "directory");
+    check(makeDirectory("x3dprototest"), "directory");
     writeFile("layers.x3dv", "#X3D V3.3 utf8\nPROFILE Full\nLayerSet { order 1 layers Layer { children " + square("0 1 0", 4) + " } } " + at("3 0 0", square("1 0 0", 4)));
     Messages messages;
     CameraView view("Inline { url \"x3dprototest/layers.x3dv\" }");
@@ -11335,7 +11361,7 @@ void testGeoSensors()
 
 void testGeoLOD()
 {
-  check(system("mkdir -p x3dgeotest") == 0, "directory");
+  check(makeDirectory("x3dgeotest"), "directory");
   const auto write = [](const std::string & name, const std::string & text) {
     FILE * file = fopen(("x3dgeotest/" + name).c_str(), "w");
     check(file != NULL, "file");
@@ -11422,7 +11448,10 @@ void testGeoLOD()
     }
     check(messages.warnings.find("inside itself") != std::string::npos, "loop: " + messages.warnings);
   }
-  check(system("rm -r x3dgeotest") == 0, "remove");
+  for (const char * name : { "root", "c1", "c2", "c3", "c4", "loop" }) {
+    check(remove(("x3dgeotest/" + std::string(name) + ".x3dv").c_str()) == 0, "remove");
+  }
+  (void) RMDIR("x3dgeotest");
 
   SoX3DScene * scene = readClassic("GeoMetadata { data DEF G GeoLocation { geoCoords 1 2 3 } summary [ \"title\" \"A\" ] url \"a\" }\nUSE G");
   check(scene != NULL, "GeoMetadata");
@@ -14595,7 +14624,7 @@ void testDISManager()
   Messages messages;
   Events events;
   Udp udp;
-  check(system("mkdir -p x3dprototest") == 0, "directory");
+  check(makeDirectory("x3dprototest"), "directory");
   writeFile("tank.x3dv", std::string(classicHeader) + "Shape { geometry Box { } }");
   writeFile("other.x3dv", std::string(classicHeader) + "Shape { geometry Sphere { } }");
   {

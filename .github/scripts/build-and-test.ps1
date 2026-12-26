@@ -1,7 +1,10 @@
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("ON", "OFF")]
-    [string]$LegacyRenderer
+    [string]$LegacyRenderer,
+
+    [ValidateSet("x64", "Win32")]
+    [string]$Platform = "x64"
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,29 +26,44 @@ $smokeBuildDir = if ($env:COIN_CI_SMOKE_BUILD_DIR) {
     Join-Path $repositoryDir "installed-package-smoke"
 }
 
+# Set COIN_CI_TESTS to OFF to only build.
+$tests = if ($env:COIN_CI_TESTS) { $env:COIN_CI_TESTS } else { "ON" }
+
 $configureArguments = @(
     "-S", $repositoryDir,
     "-B", $buildDir,
     "-G", "Visual Studio 17 2022",
-    "-A", "x64",
+    "-A", $Platform,
     "-DCMAKE_INSTALL_PREFIX=$installDir",
     "-DCOIN_BUILD_LEGACY_GL_RENDERER=$LegacyRenderer",
-    "-DCOIN_BUILD_TESTS=ON"
+    "-DCOIN_BUILD_TESTS=$tests"
 )
+# COIN_CI_CMAKE_OPTIONS holds extra options, separated by spaces, and
+# COIN_CI_DEPS a directory with other libraries.
+if ($env:COIN_CI_CMAKE_OPTIONS) {
+    $configureArguments += -split $env:COIN_CI_CMAKE_OPTIONS
+}
+if ($env:COIN_CI_DEPS) {
+    $configureArguments += "-DCMAKE_PREFIX_PATH=$env:COIN_CI_DEPS"
+}
 cmake @configureArguments
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 cmake --build $buildDir --target INSTALL --config Release --parallel 2
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-ctest --test-dir $buildDir -C Release --output-on-failure
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($tests -eq "OFF") {
+    Write-Host "The tests are not run."
+} else {
+    ctest --test-dir $buildDir -C Release --output-on-failure
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 
 $smokeConfigureArguments = @(
     "-S", (Join-Path $repositoryDir "testsuite/installed-package-smoke"),
     "-B", $smokeBuildDir,
     "-G", "Visual Studio 17 2022",
-    "-A", "x64",
+    "-A", $Platform,
     "-DCMAKE_PREFIX_PATH=$installDir",
     "-DCOIN_EXPECT_LEGACY_GL_RENDERER=$LegacyRenderer"
 )

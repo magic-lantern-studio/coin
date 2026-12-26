@@ -354,7 +354,7 @@ endif()
 if(HAVE_X3D_PHYSICS)
   # Set CMAKE_PREFIX_PATH if it is not found.
   find_path(ODE_INCLUDE_DIR ode/ode.h)
-  find_library(ODE_LIBRARY NAMES ode ode_double)
+  find_library(ODE_LIBRARY NAMES ode ode_double ode_single ode_doubles ode_singles) # with s at the end: static, on Windows
   if(NOT ODE_INCLUDE_DIR OR NOT ODE_LIBRARY)
     message(FATAL_ERROR "HAVE_X3D_PHYSICS needs the Open Dynamics Engine (ODE), which was not found.")
   endif()
