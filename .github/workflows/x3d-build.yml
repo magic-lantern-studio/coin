@@ -103,7 +103,8 @@ jobs:
           cmake --build "$env:RUNNER_TEMP/quickjs-build" --config Release --target INSTALL --parallel 2
           "COIN_CI_DEPS=$env:RUNNER_TEMP/deps" >> $env:GITHUB_ENV
       # These computers have only OpenGL 1.1, so the tests use the software renderer
-      # of Mesa. Coin loads zlib when it is needed.
+      # of Mesa. Coin loads zlib when it is needed. Only the X3D tests use it, as a
+      # test of Coin itself can not read compressed files on Windows.
       - name: Install Mesa and zlib for the tests
         if: inputs.tests
         shell: pwsh
@@ -123,7 +124,7 @@ jobs:
           & "$env:VCPKG_INSTALLATION_ROOT/vcpkg" install "zlib:${{ matrix.vcpkg }}"
           $zlib = Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/${{ matrix.vcpkg }}/bin/*z*.dll" | Select-Object -First 1
           if (!$zlib) { throw "The DLL of zlib was not found." }
-          Copy-Item $zlib.FullName "$dlls/zlib1.dll"
+          Copy-Item $zlib.FullName "$dlls/x3dtestzlib.dll"
           Get-ChildItem $dlls
           "COIN_CI_TEST_DLLS=$dlls" >> $env:GITHUB_ENV
       - name: ${{ inputs.tests && 'Build and test' || 'Build' }}

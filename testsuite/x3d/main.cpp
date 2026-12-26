@@ -145,6 +145,8 @@
 #include <Inventor/X3Dnodes/SoX3DWriteAction.h>
 
 #ifdef _WIN32
+#include "WindowRenderer.h"
+#define SoOffscreenRenderer WindowRenderer
 // Macros from the headers of Windows.
 #undef near
 #undef far
@@ -14794,8 +14796,10 @@ int main(int argc, char ** argv)
       result = 0;
     }
     catch (const Skip &) {
-      std::cerr << "no OpenGL context, skipped\n";
-      result = 77;
+      // Where there must be one, this would hide that nothing is tested.
+      const bool needed = coin_getenv("COIN_X3D_TEST_NEEDS_OPENGL") != NULL;
+      std::cerr << "no OpenGL context, " << (needed ? "but there must be one" : "skipped") << '\n';
+      result = needed ? 1 : 77;
     }
     catch (const std::exception & e) {
       std::cerr << "FAILED: " << e.what() << '\n';
