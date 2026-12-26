@@ -55,11 +55,19 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($tests -eq "OFF") {
     Write-Host "The tests are not run."
 } else {
-    # Libraries which are only needed by the tests.
     if ($env:COIN_CI_TEST_DLLS) {
-        Copy-Item (Join-Path $env:COIN_CI_TEST_DLLS "*.dll") (Join-Path $buildDir "bin")
+        # The X3D tests need the OpenGL of Mesa. SoOffscreenRenderer can not make a
+        # context with it, so the other tests use the one of Windows.
+        $binDir = Join-Path $buildDir "bin"
+        Copy-Item (Join-Path $env:COIN_CI_TEST_DLLS "zlib1.dll") $binDir
+        ctest --test-dir $buildDir -C Release --output-on-failure -E "^X3D_"
+        $result = $LASTEXITCODE
+        Copy-Item (Join-Path $env:COIN_CI_TEST_DLLS "*.dll") $binDir
+        ctest --test-dir $buildDir -C Release --output-on-failure -R "^X3D_"
+        if ($result -ne 0) { exit $result }
+    } else {
+        ctest --test-dir $buildDir -C Release --output-on-failure
     }
-    ctest --test-dir $buildDir -C Release --output-on-failure
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

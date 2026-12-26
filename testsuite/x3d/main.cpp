@@ -604,6 +604,8 @@ void testInterpolator()
 
 // *************************************************************************
 
+std::string eventText(const SbVec3f & v);
+
 SbVec3f pixel(SoOffscreenRenderer & renderer, int x, int y)
 {
   const unsigned char * p = renderer.getBuffer() + 3 * (y * 100 + x);
@@ -663,7 +665,12 @@ void testRender()
   camera->nearDistance.setValue(0.1f);
   check(renderer.render(root) && near(pixel(renderer, 50, 50), black), "solid box from inside");
   box->solid.setValue(FALSE);
-  check(renderer.render(root) && near(pixel(renderer, 50, 50), red), "open box from inside");
+  check(renderer.render(root), "render an open box");
+  std::string colors;
+  for (int x = 42; x <= 58; x += 4) {
+    for (int y = 42; y <= 58; y += 4) colors += eventText(pixel(renderer, x, y));
+  }
+  check(near(pixel(renderer, 50, 50), red), "open box from inside: " + colors);
 
   // Same image as the Open Inventor equivalent.
   box->solid.setValue(TRUE);
