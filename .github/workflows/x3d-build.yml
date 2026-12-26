@@ -32,7 +32,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get -y update
-          sudo apt-get -y install ninja-build freeglut3-dev xvfb xauth libgl1-mesa-dri libegl-dev fonts-dejavu-core \
+          sudo apt-get -y install ninja-build freeglut3-dev xvfb xauth libgl1-mesa-dri libegl-dev \
+            fonts-dejavu-core libfontconfig-dev libfreetype-dev \
             ${{ inputs.option == 'HAVE_X3D_PHYSICS' && 'libode-dev' || '' }}
       - name: Install Java
         if: inputs.option == 'HAVE_X3D_JAVA'
@@ -67,9 +68,11 @@ jobs:
         include:
           - arch: x64
             java: x64
+            vcpkg: x64-windows
             triplet: x64-windows-static-md
           - arch: Win32
             java: x86
+            vcpkg: x86-windows
             triplet: x86-windows-static-md
     steps:
       - name: Checkout repository
@@ -99,9 +102,33 @@ jobs:
           cmake -S "$env:RUNNER_TEMP/quickjs" -B "$env:RUNNER_TEMP/quickjs-build" -G "Visual Studio 17 2022" -A ${{ matrix.arch }} "-DCMAKE_INSTALL_PREFIX=$env:RUNNER_TEMP/deps"
           cmake --build "$env:RUNNER_TEMP/quickjs-build" --config Release --target INSTALL --parallel 2
           "COIN_CI_DEPS=$env:RUNNER_TEMP/deps" >> $env:GITHUB_ENV
+      # These computers have only OpenGL 1.1, so the tests use the software renderer
+      # of Mesa. Coin loads zlib when it is needed.
+      - name: Install Mesa and zlib for the tests
+        if: inputs.tests
+        shell: pwsh
+        env:
+          MESA_VERSION: '26.3.3'
+          MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $file = "$env:RUNNER_TEMP/mesa.7z"
+          Invoke-WebRequest "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_VERSION/mesa3d-$env:MESA_VERSION-release-msvc.7z" -OutFile $file
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $env:MESA_SHA256) { throw "The checksum of Mesa is wrong." }
+          7z x $file "-o$env:RUNNER_TEMP/mesa" -y
+          $dlls = New-Item -ItemType Directory "$env:RUNNER_TEMP/test-dlls"
+          foreach ($name in "opengl32.dll", "libgallium_wgl.dll") {
+            Copy-Item "$env:RUNNER_TEMP/mesa/${{ matrix.java }}/$name" $dlls
+          }
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg" install "zlib:${{ matrix.vcpkg }}"
+          $zlib = Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/${{ matrix.vcpkg }}/bin/z*.dll" | Select-Object -First 1
+          Copy-Item $zlib.FullName "$dlls/zlib1.dll"
+          Get-ChildItem $dlls
+          "COIN_CI_TEST_DLLS=$dlls" >> $env:GITHUB_ENV
       - name: ${{ inputs.tests && 'Build and test' || 'Build' }}
         shell: pwsh
         env:
+          GALLIUM_DRIVER: llvmpipe
           COIN_CI_CMAKE_OPTIONS: >-
             -DHAVE_X3D=ON
             -D${{ inputs.option }}=ON

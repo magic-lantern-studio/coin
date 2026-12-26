@@ -73,8 +73,10 @@ public:
     static const GLenum others[] = { GL_FOG, GL_BLEND, GL_ALPHA_TEST, GL_SCISSOR_TEST, GL_STENCIL_TEST, GL_POLYGON_STIPPLE, GL_CULL_FACE };
     for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) glDisable(others[i]);
     static const GLenum targets[] = { GL_TEXTURE_2D, GL_TEXTURE_3D, GL_TEXTURE_CUBE_MAP, GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T, GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q };
-    for (int unit = cc_glglue_max_texture_units(glue) - 1; unit >= 0; unit--) {
-      cc_glglue_glActiveTexture(glue, GLenum(GL_TEXTURE0 + unit));
+    const int numunits = cc_glglue_max_texture_units(glue);
+    for (int unit = numunits - 1; unit >= 0; unit--) {
+      // OpenGL 1.1, as on Windows without a driver, does not have this function.
+      if (numunits > 1) cc_glglue_glActiveTexture(glue, GLenum(GL_TEXTURE0 + unit));
       for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) glDisable(targets[i]);
     }
     glEnable(GL_DEPTH_TEST);

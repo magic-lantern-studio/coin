@@ -485,6 +485,8 @@ SoX3DFastInfoset::decode(const int algorithm, const std::vector<std::string> & a
       error.clear();
       ok = decode_added(in, possible[i]);
       if (!ok && text.length() > limit) break;
+      // Otherwise, the bytes could be taken for something else.
+      if (!ok && !error.empty() && is_compressed(possible[i]) && !cc_zlibglue_available()) break;
     }
     break;
   }

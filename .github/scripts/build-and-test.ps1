@@ -55,6 +55,10 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($tests -eq "OFF") {
     Write-Host "The tests are not run."
 } else {
+    # Libraries which are only needed by the tests.
+    if ($env:COIN_CI_TEST_DLLS) {
+        Copy-Item (Join-Path $env:COIN_CI_TEST_DLLS "*.dll") (Join-Path $buildDir "bin")
+    }
     ctest --test-dir $buildDir -C Release --output-on-failure
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }

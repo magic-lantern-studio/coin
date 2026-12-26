@@ -4763,7 +4763,8 @@ void testText()
   Triangles t = getTriangles(text);
   check(t.points.size() >= 9, "text has triangles");
   for (size_t i = 0; i < t.points.size(); i++) {
-    check(near(t.normals[i], SbVec3f(0, 0, 1)) && t.points[i][2] == 0, "front of the text");
+    check(near(t.normals[i], SbVec3f(0, 0, 1)) && t.points[i][2] == 0,
+          "front of the text, corner " + std::to_string(i) + ": " + eventText(t.points[i]) + ", normal " + eventText(t.normals[i]));
     check(triangleNormal(t, i / 3)[2] > 0, "order of the triangles");
   }
   processSensors();
@@ -7268,6 +7269,16 @@ void testBinary()
   const std::string deltas = std::string("\1", 1) + bigEndian(5) + zlib(bigEndian({ 0, 1, -2, 301, -70300 }));
   const std::string olddeltas = bigEndian(5) + std::string("\1", 1) + zlib(bigEndian({ 1, 2, -1, 302, -70299 }));
   const std::string nodeltas = bigEndian(5) + std::string(1, '\0') + zlib(bigEndian({ 1, 2, 0, 301, -69999 }));
+  unsigned int nummethods = 0;
+  const SbName * methods = SoOutput::getAvailableCompressionMethods(nummethods);
+  if (std::find(methods, methods + nummethods, SbName("GZIP")) == methods + nummethods) {
+    // Coin loads this library when it is needed.
+    Messages messages;
+    expect(readValue(line, "coordIndex", 3, 33, deltas), "error", "without zlib");
+    check(messages.errors.find("needs the zlib library") != std::string::npos, "without zlib: " + messages.errors);
+    std::cerr << "no zlib, the other values are not tested\n";
+    return;
+  }
   // 5 bits for the exponent, 3 for the fraction and one for the sign.
   const std::vector<std::pair<unsigned int, int> > numbers = { { 0x84, 9 }, { 0x188, 9 }, { 0, 9 } };
   std::vector<std::pair<unsigned int, int> > quantized = { { 5, 3 }, { 3, 5 }, { 1, 1 } };

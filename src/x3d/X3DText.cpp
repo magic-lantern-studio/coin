@@ -474,7 +474,9 @@ SoX3DTextP::build(void)
         // The front is in the direction of the z axis.
         const SbVec2f ab = b - a, ac = c - a;
         const float area = ab[0] * ac[1] - ab[1] * ac[0];
-        if (area == 0.0f) continue; // the tessellator makes some of these
+        // The tessellator makes some triangles which are only a line, or almost. After
+        // rounding, these could have another direction.
+        if (std::fabs(area) <= 1e-5f * SbMax(ab.sqrLength(), ac.sqrLength())) continue;
         const SbBool turned = area < 0.0f;
         points.push_back(a + offset);
         points.push_back((turned ? c : b) + offset);
