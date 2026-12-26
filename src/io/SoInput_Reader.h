@@ -158,6 +158,7 @@ public:
 
 public:
   void * bzfp;
+  FILE * ownedfp; // closed together with the reader, or NULL
   SbString filename;
   SbBool readerror;
 };

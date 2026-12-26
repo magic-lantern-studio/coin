@@ -109,6 +109,8 @@ SoInput_Reader::createReader(FILE * fp, const SbString & fullname)
   }
   SoInput_Reader * reader = NULL;
   SbBool trycompression = FALSE;
+  // Only files which were opened by SoInput have a name.
+  const SbBool ownsfile = fullname.getLength() && fullname != "<stdin>";
 
 #ifdef HAVE_FSTAT
   // need to make sure stream is seekable to enable compression
@@ -143,7 +145,10 @@ SoInput_Reader::createReader(FILE * fp, const SbString & fullname)
         int bzerror = BZ_OK;
         void * bzfp = cc_bzglue_BZ2_bzReadOpen(&bzerror,  fp, 0, 0, NULL, 0);
         if ((bzerror == BZ_OK) && (bzfp != NULL)) {
-          reader = new SoInput_BZ2FileReader(fullname.getString(), bzfp);
+          SoInput_BZ2FileReader * bzreader = new SoInput_BZ2FileReader(fullname.getString(), bzfp);
+          // libbz2 does not close the file.
+          if (ownsfile) bzreader->ownedfp = fp;
+          reader = bzreader;
         }
         else {
           SoDebugError::postWarning("SoInput_Reader::createReader",
@@ -163,7 +168,7 @@ SoInput_Reader::createReader(FILE * fp, const SbString & fullname)
         int fd = fileno(fp);
         // need to use dup() if we didn't open the file since gzdclose
         // will close it
-        if (fd >= 0 && fullname.getLength() && fullname != "<stdin>")
+        if (fd >= 0 && ownsfile)
           fd = dup(fd);
         if (fd >= 0) {
           void * gzfp = 0;
@@ -184,6 +189,9 @@ SoInput_Reader::createReader(FILE * fp, const SbString & fullname)
 #endif
           if (gzfp) {
             reader = new SoInput_GZFileReader(fullname.getString(), gzfp);
+            // zlib has its own descriptor. On Windows, a file which is
+            // open can not be removed or written again.
+            if (ownsfile) fclose(fp);
           }
         }
         else {
@@ -402,6 +410,7 @@ SoInput_GZFileReader::getFilename(void)
 SoInput_BZ2FileReader::SoInput_BZ2FileReader(const char * const filenamearg, void * fp)
 {
   this->bzfp = fp;
+  this->ownedfp = NULL;
   this->filename = filenamearg;
   this->readerror = FALSE;
 }
@@ -412,6 +421,7 @@ SoInput_BZ2FileReader::~SoInput_BZ2FileReader()
     int bzerror = BZ_OK;
     cc_bzglue_BZ2_bzReadClose(&bzerror, this->bzfp);
   }
+  if (this->ownedfp) fclose(this->ownedfp);
 }
 
 SoInput_Reader::ReaderType
