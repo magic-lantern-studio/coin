@@ -57,6 +57,7 @@ set(COIN_X3D_FILES
 	X3DComposedVolumeStyle.cpp
 	X3DCone.cpp
 	X3DConeEmitter.cpp
+	X3DConnection.cpp
 	X3DContact.cpp
 	X3DContext.cpp
 	X3DContour2D.cpp
@@ -75,6 +76,8 @@ set(COIN_X3D_FILES
 	X3DDB.cpp
 	X3DDeformer.cpp
 	X3DDirectionalLight.cpp
+	X3DDISEntityManager.cpp
+	X3DDISEntityTypeMapping.cpp
 	X3DDisk2D.cpp
 	X3DDoubleAxisHingeJoint.cpp
 	X3DDragSensorNode.cpp
@@ -87,6 +90,7 @@ set(COIN_X3D_FILES
 	X3DEncoder.cpp
 	X3DEnvironmentalSensorNode.cpp
 	X3DEnvironmentTextureNode.cpp
+	X3DEspduTransform.cpp
 	X3DEvents.cpp
 	X3DExecutionContext.cpp
 	X3DExplosionEmitter.cpp
@@ -208,6 +212,8 @@ set(COIN_X3D_FILES
 	X3DParticlePhysicsModelNode.cpp
 	X3DParticles.cpp
 	X3DParticleSystem.cpp
+	X3DPdu.cpp
+	X3DPduClient.cpp
 	X3DPickableGroup.cpp
 	X3DPicker.cpp
 	X3DPickSensorNode.cpp
@@ -235,6 +241,8 @@ set(COIN_X3D_FILES
 	X3DProtoDeclaration.cpp
 	X3DProximitySensor.cpp
 	X3DQuadSet.cpp
+	X3DRadioPduNode.cpp
+	X3DReceiverPdu.cpp
 	X3DRectangle2D.cpp
 	X3DRigidBodies.cpp
 	X3DRigidBody.cpp
@@ -262,6 +270,7 @@ set(COIN_X3D_FILES
 	X3DShaderProgram.cpp
 	X3DShaderSource.cpp
 	X3DShape.cpp
+	X3DSignalPdu.cpp
 	X3DSilhouetteEnhancementVolumeStyle.cpp
 	X3DSingleAxisHingeJoint.cpp
 	X3DSliderJoint.cpp
@@ -301,6 +310,7 @@ set(COIN_X3D_FILES
 	X3DTransform.cpp
 	X3DTransformationNode.cpp
 	X3DTransformSensor.cpp
+	X3DTransmitterPdu.cpp
 	X3DTriangleFanSet.cpp
 	X3DTriangleSet.cpp
 	X3DTriangleSet2D.cpp

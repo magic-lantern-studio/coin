@@ -38,6 +38,7 @@
 
 #include "x3d/SoX3DEventsP.h"
 
+#include <deque>
 #include <map>
 #include <set>
 #include <utility>
@@ -74,7 +75,7 @@ public:
     }
     else if (!thisp->waiting.empty()) {
       const std::pair<SoX3DEvents::EndCB *, void *> next = thisp->waiting.front();
-      thisp->waiting.erase(thisp->waiting.begin());
+      thisp->waiting.pop_front();
       thisp->sensor.schedule();
       next.first(next.second);
     }
@@ -85,6 +86,7 @@ public:
       thisp->ended.clear();
       std::vector<SoNode *> nodes;
       nodes.swap(thisp->kept);
+      thisp->keptset.clear();
       for (size_t i = 0; i < nodes.size(); i++) nodes[i]->unref();
     }
   }
@@ -95,9 +97,10 @@ public:
   SbTime time;
   std::set<const void *> sent;
   std::map<const void *, int> numsets;
-  std::vector<std::pair<SoX3DEvents::EndCB *, void *> > waiting;
+  std::deque<std::pair<SoX3DEvents::EndCB *, void *> > waiting;
   std::set<const void *> ended; // or waiting
   std::vector<SoNode *> kept; // these have a reference
+  std::set<const SoNode *> keptset; // the same nodes
 };
 
 static SoX3DCascade * cascade = NULL;
@@ -155,9 +158,7 @@ void
 SoX3DEvents::keep(SoNode * node)
 {
   if (!cascade->active) SoX3DEvents::start(SbTime::getTimeOfDay());
-  for (size_t i = 0; i < cascade->kept.size(); i++) {
-    if (cascade->kept[i] == node) return;
-  }
+  if (!cascade->keptset.insert(node).second) return;
   node->ref();
   cascade->kept.push_back(node);
 }

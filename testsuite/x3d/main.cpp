@@ -17,6 +17,13 @@
 #include <thread>
 #include <vector>
 
+#if defined(HAVE_X3D_DIS) && !defined(_WIN32)
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif // HAVE_X3D_DIS && !_WIN32
 #include <Inventor/actions/SoHandleEventAction.h>
 #include <Inventor/events/SoKeyboardEvent.h>
 #include <Inventor/events/SoLocation2Event.h>
@@ -3554,7 +3561,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 227, "number of node types: " + std::to_string(tested));
+  check(tested == 233, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3752,7 +3759,6 @@ void testReadErrors()
   expectError(c + "Script { inputOutput SFFoo x 1 }", "not a type");
   expectError(c + "Unknown { { }", "no \"}\"");
 
-  expectWarning(c + "Group { } EspduTransform { entityID 2 } EspduTransform { }", "EspduTransform (component DIS, level 1) is not supported yet", 1);
   expectWarning(c + "Group { } Foo { a [ { \"}\" } ] b 1 }", "There is no node type \"Foo\"");
   expectWarning(c + "Group { children [ Box { } ] }", "Box can not be in the field \"children\" of Group");
   expectWarning(c + "Box { } Group { }", "Box can not be a root node");
@@ -3786,7 +3792,6 @@ void testReadErrors()
   expectWarning(c + "PROTO P [ inputOnly SFBool a ] { Group { } } DEF X P { } DEF T TimeSensor { } ROUTE X.a TO T.loop", "can not send events", 2);
   expectWarning(c + "EXTERNPROTO P [ inputOutput SFFloat a ] \"p.x3dv\" P { a 1 } P { } Group { }", "prototype P could not be found");
   expectWarning(c + "Group { children [ EXTERNPROTO P [ ] [ \"p.x3dv\" ] P { } Group { } ] }", "prototype P could not be found");
-  expectWarning(c + "PROTO P [ ] { EspduTransform { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "EspduTransform (component", 2);
   {
     // What is wrong in a prototype is only reported once.
     Messages once;
@@ -3799,20 +3804,16 @@ void testReadErrors()
   expectWarning(c + "DEF I Inline { } IMPORT I.a Group { children USE a }", "is imported, and can not be used with USE", 2);
   expectWarning(c + "Inline { url \"none.x3d\" }", "Could not read the file \"none.x3d\"");
   expectWarning(c + "PROTO P [ ] { Group { } IMPORT I.a } P { }", "IMPORT in a prototype is not supported yet");
-  // Fields in nodes which are not supported are still read.
-  expectWarning(c + "EspduTransform { translation 0 -1 0 children Transform { scale 2 1 1 children DEF G Shape { } } } Group { children USE G }",
-                "EspduTransform (component DIS, level 1)");
   expectWarning(c + "Script { inputOnly SFTime a inputOutput SFVec3f a 1 2 3 initializeOnly SFBool url TRUE }", "already has a field \"a\"");
   expectWarning("#X3D V4.0 utf8\nPROFILE Core Group { }", "only 3.0 to 3.3");
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nGroup { }", "no PROFILE statement");
   {
     Messages messages;
-    SoX3DScene * scene = readText("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 COMPONENT Geospatial:2 COMPONENT H-Anim:1 COMPONENT ParticleSystems:3 COMPONENT RigidBodyPhysics:2 Group { }");
+    SoX3DScene * scene = readText("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 COMPONENT Geospatial:2 COMPONENT H-Anim:1 COMPONENT ParticleSystems:3 COMPONENT RigidBodyPhysics:2 COMPONENT DIS:2 Group { }");
     if (scene) scene->unref();
     check(messages.warnings.empty(), "supported components: " + messages.warnings);
   }
-  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT DIS:1 Group { }", "component DIS is not supported yet");
   {
     Messages messages;
     User user("COMPONENT EnvironmentalEffects:4 COMPONENT CubeMapTexturing:3 Group { }");
@@ -5713,7 +5714,7 @@ void testScript()
       size.setValue(4, 5, 6);
       check(context.getField(box, "size").setValue(size), "size");
       box->unref();
-      check(context.createNode("Foo") == NULL && context.createNode("SignalPdu") == NULL, "types which can not be made");
+      check(context.createNode("Foo") == NULL && context.createNode("X3DGroupingNode") == NULL, "types which can not be made");
       const SoX3DRoute route = context.addRoute(node, "translation", node, "scale");
       check(route.isValid() && context.getNumRoutes() == 2, "addRoute");
       SbString problem;
@@ -12993,6 +12994,917 @@ void testPhysicsErrors()
 }
 #endif // HAVE_X3D_PHYSICS
 // ---- end physics
+
+// ---- begin dis
+// The fields and drawing do not need the network.
+std::string radioText(const char * type, const std::string & fields)
+{
+  return std::string("DEF R ") + type + " { siteID 1 applicationID 2 entityID 3 radioID 4 " + fields + " }";
+}
+SbBox3f sceneBox(User & user)
+{
+  SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+  action.apply(user.scene);
+  return action.getBoundingBox();
+}
+SbVec3f placeOf(User & user, const char * name)
+{
+  SoSearchAction search;
+  search.setNode(user.get<SoNode>(name));
+  search.apply(user.root);
+  check(search.getPath() != NULL, "path");
+  SoGetMatrixAction matrix(SbViewportRegion(100, 100));
+  matrix.apply(search.getPath());
+  SbVec3f point;
+  matrix.getMatrix().multVecMatrix(SbVec3f(0, 0, 0), point);
+  return point;
+}
+
+void testDISNodes()
+{
+  Messages messages;
+  Events events;
+  const auto expect = [&](const std::string & text, const std::string & what) {
+    check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+    events.text.clear();
+  };
+  {
+    User user("DEF E EspduTransform { translation 1 2 0 rotation 0 0 1 1.5707963 scale 2 2 2 center 1 0 0 fired1 TRUE collisionType 2 children "
+              "Transform { translation 1 1 0 children DEF S Shape { geometry Box { } } } }");
+    SoX3DEspduTransform * entity = user.get<SoX3DEspduTransform>("E");
+    check(near(placeOf(user, "S"), SbVec3f(2 - 2, 2, 0)), "matrix: " + eventText(placeOf(user, "S")));
+    Recorder<SoSFBool> r1(events, entity->isStandAlone, "alone"), r2(events, entity->isNetworkReader, "reader"), r3(events, entity->isNetworkWriter, "writer"),
+      r4(events, entity->isActive, "active"), r5(events, entity->isCollided, "collided"), r6(events, entity->isDetonated, "detonated");
+    Recorder<SoSFTime> r7(events, entity->firedTime, "fired"), r8(events, entity->collideTime, "collide"), r9(events, entity->detonateTime, "detonate");
+    Recorder<SoSFInt32> r10(events, entity->eventNumber, "number");
+    setTime(2000);
+    expect("alone=TRUE reader=FALSE writer=FALSE", "first frame, without events for the values in the file");
+    setTime(2001);
+    expect("", "second frame");
+    entity->fired1 = TRUE;
+    entity->detonationResult = 0; // also the same value
+    entity->collisionType = 1;
+    expect("", "events are done in the next frame");
+    setTime(2002);
+    expect("number=1 fired=2001", "fired");
+    setTime(2003);
+    expect("detonated=TRUE number=2 detonate=2001", "detonated");
+    setTime(2004);
+    expect("detonated=FALSE collided=TRUE number=3 collide=2001", "collided");
+    setTime(2005);
+    expect("collided=FALSE", "after the events");
+    entity->fired2 = FALSE;
+    entity->enabled = FALSE;
+    entity->fired2 = TRUE;
+    setTime(2006);
+    entity->enabled = TRUE;
+    setTime(2007);
+    expect("", "not enabled, or FALSE");
+    entity->eventNumber = 65535;
+    entity->fired2 = TRUE;
+    setTime(2008);
+    expect("number=65535 number=1 fired=2007", "the number starts again");
+    entity->networkMode = "foo";
+    setTime(2009);
+    expect("alone=TRUE reader=FALSE writer=FALSE", "unknown mode");
+    check(messages.warnings.find("networkMode \"foo\"") != std::string::npos, "warning: " + messages.warnings);
+    messages.warnings.clear();
+  }
+  {
+    // Articulation, with more than one input at the same time.
+    User user("DEF T TimeSensor { cycleInterval 10 loop TRUE startTime 1 } DEF E EspduTransform { articulationParameterArray [ 5 6 7 ] articulationParameterCount 3 articulationParameterChangeIndicatorArray 255 }"
+              "ROUTE T.fraction_changed TO E.set_articulationParameterValue0 ROUTE T.fraction_changed TO E.set_articulationParameterValue4");
+    SoX3DEspduTransform * entity = user.get<SoX3DEspduTransform>("E");
+    Recorder<SoSFFloat> r1(events, entity->articulationParameterValue0_changed, "0"), r2(events, entity->articulationParameterValue4_changed, "4");
+    setTime(2015);
+    const SoMFFloat & values = entity->articulationParameterArray;
+    check(entity->articulationParameterCount.getValue() == 5 && values.getNum() == 5, "number of values");
+    check(std::fabs(values[0] - values[4]) < 1e-6f && values[0] < 1 && values[1] == 6 && values[2] == 7 && values[3] == 0, "values");
+    check(entity->articulationParameterChangeIndicatorArray[0] == 0 && entity->articulationParameterChangeIndicatorArray[4] == 1 &&
+          entity->articulationParameterChangeIndicatorArray[1] == 0, "change indicators");
+    check(events.text.find("0=") != std::string::npos && events.text.find("4=") != std::string::npos, "events: " + events.text);
+    events.text.clear();
+    // A copy has the values, but gets no events.
+    SoX3DEspduTransform * copy = static_cast<SoX3DEspduTransform *>(entity->copy());
+    copy->ref();
+    check(copy->articulationParameterArray == entity->articulationParameterArray && copy->articulationParameterChangeIndicatorArray[4] == 1, "copy");
+    setTime(2016);
+    check(copy->articulationParameterChangeIndicatorArray[4] == 1, "copy without routes");
+    copy->unref();
+    events.text.clear();
+  }
+  {
+    // At latitude 0 and longitude 0, x is up, y the east and z the north.
+    User user("DEF E EspduTransform { geoCoords 0 0 100 translation 10 20 30 children DEF S Shape { geometry Box { } } }");
+    const SbVec3f place = placeOf(user, "S");
+    check((place - SbVec3f(6378137 + 120, 10, -30)).length() < 1, "geographic place: " + eventText(place));
+    check(!sceneBox(user).isEmpty(), "bounding box");
+  }
+  for (const char * type : { "ReceiverPdu", "SignalPdu", "TransmitterPdu" }) {
+    const std::string name = std::string(type) + ": ";
+    {
+      User user(radioText(type, ""));
+      const SbBox3f box = sceneBox(user);
+      check(!box.isEmpty() && box.getMin()[0] >= -0.501f && box.getMax()[1] <= 0.501f && box.getMax()[0] - box.getMin()[0] > 0.2f, name + "symbol");
+      SoX3DRadioPduNode * radio = user.get<SoX3DRadioPduNode>("R");
+      radio->whichGeometry = -1;
+      check(sceneBox(user).isEmpty(), name + "nothing");
+      radio->whichGeometry = 0;
+      const SbBox3f text = sceneBox(user);
+      check(!text.isEmpty() && text.getMax()[1] - text.getMin()[1] > 2, name + "text");
+      radio->radioID = 123456;
+      check(sceneBox(user).getMax()[0] >= text.getMax()[0], name + "text with another number");
+      radio->whichGeometry = 7;
+      check(!sceneBox(user).isEmpty() && !(sceneBox(user).getMax() == text.getMax()), name + "other values");
+      // The symbol is not written.
+      SoOutput out;
+      std::vector<char> buffer(20000);
+      out.setBuffer(buffer.data(), buffer.size(), NULL);
+      SoWriteAction write(&out);
+      write.apply(radio);
+      const std::string written(buffer.data());
+      check(written.find("Shape") == std::string::npos && written.find("whichGeometry") != std::string::npos, name + "written: " + written.substr(0, 1000));
+      SoX3DRadioPduNode * copy = static_cast<SoX3DRadioPduNode *>(radio->copy());
+      copy->ref();
+      check(copy->getChildren()->getLength() == 1 && (*copy->getChildren())[0] != (*radio->getChildren())[0], name + "copy");
+      copy->unref();
+    }
+    {
+      User user(radioText(type, "bboxCenter 5 0 0 bboxSize 2 4 1"));
+      const SbBox3f box = sceneBox(user);
+      check(box.getMin()[0] >= 3.99f && box.getMax()[0] <= 6.01f && box.getMax()[1] > 1 && box.getMax()[1] <= 2.01f, name + "in the box");
+    }
+    {
+      User user(radioText(type, "geoCoords 0 90 0"));
+      check((sceneBox(user).getCenter() - SbVec3f(0, 6378137, 0)).length() < 5, name + "geographic place");
+    }
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), "messages: " + messages.warnings + messages.errors);
+}
+
+#ifndef HAVE_X3D_DIS
+void testNoDIS()
+{
+  Messages messages;
+  {
+    User user("DEF E EspduTransform { networkMode \"networkWriter\" port 4000 } SignalPdu { networkMode \"networkReader\" port 4000 } DISEntityManager { port 4000 }");
+    setTime(3000);
+    setTime(3001);
+    check(user.get<SoX3DEspduTransform>("E")->isNetworkWriter.getValue(), "mode");
+    check(!user.get<SoX3DEspduTransform>("E")->isActive.getValue(), "active");
+  }
+  check(messages.warnings.find("HAVE_X3D_DIS") != std::string::npos && messages.warnings.find('\n') == messages.warnings.length() - 1,
+        "one warning: " + messages.warnings);
+}
+#endif // !HAVE_X3D_DIS
+
+#if defined(HAVE_X3D_DIS) && !defined(_WIN32)
+// The other side of the network. This does not use anything from Coin, so the messages are compared with the numbers in IEEE 1278.1.
+class Udp {
+public:
+  Udp(const char * host = "127.0.0.1") : handle(socket(AF_INET, SOCK_DGRAM, 0))
+  {
+    sockaddr_in address = make(host, 0);
+    check(this->handle >= 0 && bind(this->handle, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0, "socket for the test");
+    socklen_t length = sizeof(address);
+    getsockname(this->handle, reinterpret_cast<sockaddr *>(&address), &length);
+    this->port = ntohs(address.sin_port);
+  }
+  ~Udp() { close(this->handle); }
+  static sockaddr_in make(const char * host, int port)
+  {
+    sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons(uint16_t(port));
+    inet_pton(AF_INET, host, &address.sin_addr);
+    return address;
+  }
+  void send(const std::vector<unsigned char> & bytes, int to, const char * host = "127.0.0.1")
+  {
+    const sockaddr_in address = make(host, to);
+    check(sendto(this->handle, bytes.data(), bytes.size(), 0, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) == ssize_t(bytes.size()), "sending");
+  }
+  // Empty if there is none.
+  std::vector<unsigned char> receive(int wait = 0)
+  {
+    std::vector<unsigned char> bytes(65536);
+    pollfd ready = { this->handle, POLLIN, 0 };
+    if (poll(&ready, 1, wait) != 1) return std::vector<unsigned char>();
+    bytes.resize(size_t(recv(this->handle, bytes.data(), bytes.size(), 0)));
+    return bytes;
+  }
+  int handle;
+  int port;
+};
+// A port which is not used.
+int freePort() { return Udp().port; }
+
+double number(const std::vector<unsigned char> & bytes, size_t offset, int size, char type = 'u')
+{
+  check(offset + size <= bytes.size(), "length of a message: " + std::to_string(bytes.size()));
+  uint64_t value = 0;
+  for (int i = 0; i < size; i++) value = value << 8 | bytes[offset + i];
+  if (type == 'u') return double(value);
+  if (size == 8) {
+    double result;
+    memcpy(&result, &value, 8);
+    return result;
+  }
+  const uint32_t half = uint32_t(value);
+  float result;
+  memcpy(&result, &half, 4);
+  return result;
+}
+
+struct Bytes {
+  std::vector<unsigned char> b;
+  Bytes & u(uint64_t value, int size)
+  {
+    for (int i = size - 1; i >= 0; i--) this->b.push_back(i < 8 ? (unsigned char)(value >> (8 * i) & 0xff) : 0);
+    return *this;
+  }
+  Bytes & many(const std::vector<int> & values, int size)
+  {
+    for (int value : values) this->u(uint64_t(value), size);
+    return *this;
+  }
+  Bytes & f(const std::vector<double> & values)
+  {
+    for (double value : values) {
+      const float x = float(value);
+      uint32_t bits;
+      memcpy(&bits, &x, 4);
+      this->u(bits, 4);
+    }
+    return *this;
+  }
+  Bytes & d(const std::vector<double> & values)
+  {
+    for (double value : values) {
+      uint64_t bits;
+      memcpy(&bits, &value, 8);
+      this->u(bits, 8);
+    }
+    return *this;
+  }
+  // With the header.
+  std::vector<unsigned char> pdu(int type, int version = 6) const
+  {
+    Bytes result;
+    result.many({ version, 7, type, 1 }, 1).u(12345, 4).u(12 + this->b.size(), 2).u(0, 2);
+    result.b.insert(result.b.end(), this->b.begin(), this->b.end());
+    return result.b;
+  }
+};
+struct State {
+  State() : id({ 1, 2, 3 }), type({ 1, 2 }), location({ 0, 0, 0 }), angles({ 0, 0, 0 }), velocity({ 0, 0, 0 }), acceleration({ 0, 0, 0 }),
+    angular({ 0, 0, 0 }), algorithm(1), appearance(0) { }
+  std::vector<int> id, type;
+  std::vector<double> location, angles, velocity, acceleration, angular;
+  int algorithm;
+  unsigned int appearance;
+  std::vector<double> parameters;
+  std::vector<unsigned char> pdu() const
+  {
+    Bytes b;
+    b.many(this->id, 2).u(2, 1).u(this->parameters.size(), 1).many(this->type, 1).u(225, 2).many({ 3, 4, 5, 6 }, 1).u(0, 8);
+    b.f(this->velocity).d(this->location).f(this->angles).u(this->appearance, 4).u(this->algorithm, 1).u(0, 15).f(this->acceleration).f(this->angular);
+    b.u(1, 1).many({ 'T', 'a', 'n', 'k', 0, 'x', 0, 0, 0, 0, 0 }, 1).u(0, 4);
+    for (size_t i = 0; i < this->parameters.size(); i++) b.u(0, 1).u(9, 1).u(7, 2).u(4096 + i, 4).f({ this->parameters[i], 0 });
+    return b.pdu(1);
+  }
+};
+const std::string readerText(int port, const std::string & fields = "")
+{
+  return "networkMode \"networkReader\" address \"localhost\" port " + std::to_string(port) + " siteID 1 applicationID 2 entityID 3 " + fields;
+}
+const std::string writerText(int port, const std::string & fields = "")
+{
+  return "networkMode \"networkWriter\" address \"127.0.0.1\" port " + std::to_string(port) + " siteID 1 applicationID 2 entityID 3 " + fields;
+}
+double disTime = 5000;
+void frame(double seconds = 0.2) { setTime(disTime += seconds); }
+
+void testDISWriter()
+{
+  Messages messages;
+  Udp udp;
+  const auto next = [&](int type, size_t length, const std::string & what) {
+    const std::vector<unsigned char> b = udp.receive(200);
+    check(b.size() == length, what + ": length " + std::to_string(b.size()));
+    check(b[0] == 6 && b[1] == 1 && b[2] == type && number(b, 8, 2) == length && number(b, 12, 2) == 1 && number(b, 14, 2) == 2 && number(b, 16, 2) == 3, what + ": header");
+    return b;
+  };
+  const auto value = [&](const std::vector<unsigned char> & b, size_t offset, int size, char type, double wanted, const std::string & what) {
+    const double found = number(b, offset, size, type);
+    check(std::fabs(found - wanted) < 1e-5 * SbMax(1.0, std::fabs(wanted)), what + " at " + std::to_string(offset) + ": " + std::to_string(found) + " instead of " + std::to_string(wanted));
+  };
+  {
+    User user("DEF E EspduTransform { " + writerText(udp.port, "forceID 2 entityKind 1 entityDomain 3 entityCountry 225 entityCategory 4 entitySubCategory 5 entitySpecific 6 entityExtra 7 "
+              "translation 10 20 30 rotation 0 1 0 1 linearVelocity 1 2 3 linearAcceleration 4 5 6 deadReckoning 5 marking \"Long name \u00e4 long\" "
+              "articulationParameterCount 2 articulationParameterDesignatorArray [ 0 1 ] articulationParameterChangeIndicatorArray [ 8 ] articulationParameterIdPartAttachedToArray [ 0 300 ] "
+              "articulationParameterTypeArray [ 4107 -1 ] articulationParameterArray [ 1.5 2.5 9 ]") + " }");
+    SoX3DEspduTransform * entity = user.get<SoX3DEspduTransform>("E");
+    check(udp.receive().empty(), "nothing before the first frame");
+    frame();
+    std::vector<unsigned char> b = next(11, 28, "create");
+    check(b[3] == 5 && number(b, 18, 2) == 65535 && number(b, 22, 2) == 65535, "create: family and receiver");
+    b = next(1, 144 + 32, "state");
+    check(b[3] == 1 && b[18] == 2 && b[19] == 2, "state: family, force and number of parameters");
+    for (size_t start : { 20, 28 }) {
+      const int wanted[] = { 1, 3, 0, 225, 4, 5, 6, 7 };
+      for (int i = 0; i < 8; i++) check(b[start + i] == wanted[i], "state: type");
+    }
+    const double velocity[] = { 1, -3, 2 }, place[] = { 10, -30, 20 }, acceleration[] = { 4, -6, 5 };
+    for (int i = 0; i < 3; i++) {
+      value(b, 36 + 4 * i, 4, 'f', velocity[i], "velocity");
+      value(b, 48 + 8 * i, 8, 'f', place[i], "location");
+      value(b, 72 + 4 * i, 4, 'f', i == 0 ? 1 : 0, "orientation"); // y is up in the scene, and z in messages
+      value(b, 104 + 4 * i, 4, 'f', acceleration[i], "acceleration");
+      value(b, 116 + 4 * i, 4, 'f', 0, "angular velocity");
+    }
+    check(number(b, 84, 4) == 0 && b[88] == 5 && b[128] == 1, "state: appearance, algorithm and character set");
+    check(std::string(b.begin() + 129, b.begin() + 140) == "Long name ?", "state: marking");
+    check(b[144] == 0 && b[145] == 8 && number(b, 146, 2) == 0 && number(b, 148, 4) == 4107 && number(b, 152, 4, 'f') == 1.5 && number(b, 156, 4) == 0, "first parameter");
+    check(b[160] == 1 && b[161] == 0 && number(b, 162, 2) == 300 && number(b, 164, 4) == 4294967295.0 && number(b, 168, 4, 'f') == 2.5, "second parameter");
+    check(udp.receive().empty(), "one message");
+
+    frame(0.5);
+    check(udp.receive().empty(), "writeInterval");
+    entity->rotation.setValue(SbVec3f(0, 0, 1), 0.5f);
+    entity->deadReckoning = 9;
+    frame(0.5);
+    b = next(1, 176, "second state");
+    value(b, 72, 4, 'f', 0, "psi");
+    value(b, 76, 4, 'f', -0.5, "theta");
+    entity->writeInterval = 0.0;
+    entity->eventSiteID = 11;
+    entity->eventApplicationID = 12;
+    entity->eventEntityID = 13;
+    entity->munitionSiteID = 21;
+    entity->munitionApplicationID = 22;
+    entity->munitionEntityID = 23;
+    entity->warhead = 1000;
+    entity->fuse = 2000;
+    entity->munitionQuantity = 31;
+    entity->firingRate = 32;
+    entity->fireMissionIndex = 77;
+    entity->firingRange = 500.5f;
+    entity->munitionStartPoint.setValue(1, 2, 3);
+    entity->detonationLocation.setValue(4, 5, 6);
+    entity->detonationRelativeLocation.setValue(7, 8, 9);
+    frame(5);
+    check(udp.receive().empty(), "no state if the interval is 0");
+    entity->fired1 = TRUE;
+    entity->detonationResult = 5;
+    entity->collisionType = 1;
+    frame();
+    b = next(2, 96, "fire");
+    const int ids[] = { 11, 12, 13, 21, 22, 23, 1, 2, 1 };
+    for (int i = 0; i < 9; i++) check(number(b, 18 + 2 * i, 2) == ids[i], "fire: numbers");
+    check(b[3] == 2 && number(b, 36, 4) == 77 && number(b, 40, 8, 'f') == 1 && number(b, 48, 8, 'f') == -3 && number(b, 56, 8, 'f') == 2, "fire: place");
+    check(number(b, 72, 2) == 1000 && number(b, 74, 2) == 2000 && number(b, 76, 2) == 31 && number(b, 78, 2) == 32 && number(b, 92, 4, 'f') == 500.5, "fire: burst");
+    check(udp.receive().empty(), "one event in a frame");
+    frame();
+    b = next(3, 104, "detonation");
+    check(b[3] == 2 && number(b, 34, 2) == 2 && number(b, 48, 8, 'f') == 4 && number(b, 56, 8, 'f') == -6 && number(b, 64, 8, 'f') == 5, "detonation: place");
+    check(number(b, 80, 2) == 1000 && number(b, 86, 2) == 32 && number(b, 88, 4, 'f') == 7 && number(b, 92, 4, 'f') == -9 && number(b, 96, 4, 'f') == 8 && b[100] == 5 && b[101] == 0, "detonation: result");
+    frame();
+    b = next(4, 60, "collision");
+    check(b[3] == 1 && number(b, 18, 2) == 11 && number(b, 28, 2) == 3 && b[30] == 1, "collision");
+    // The velocity is that of the entity, which is rotated.
+    value(b, 32, 4, 'f', std::cos(0.5) - 2 * std::sin(0.5), "collision: velocity");
+    value(b, 36, 4, 'f', -3, "collision: velocity");
+    value(b, 40, 4, 'f', std::sin(0.5) + 2 * std::cos(0.5), "collision: velocity");
+    entity->entityID = 4;
+    frame();
+    b = udp.receive(200);
+    check(b.size() == 28 && b[2] == 12 && number(b, 16, 2) == 3, "the old number is removed");
+    b = udp.receive(200);
+    check(b.size() == 28 && b[2] == 11 && number(b, 16, 2) == 4, "the new number is created");
+    entity->entityID = 3;
+    frame();
+    while (!udp.receive().empty()) { }
+  }
+  next(12, 28, "remove");
+  {
+    // At latitude 0 and longitude 0, x of the message is up, y the east and z the north. The front of the entity shows to the east.
+    User user("DEF E EspduTransform { " + writerText(udp.port, "geoCoords 0 0 0.001 translation 10 20 30 linearVelocity 1 2 3") + " }");
+    frame();
+    next(11, 28, "create");
+    const std::vector<unsigned char> b = next(1, 144, "geographic state");
+    const double place[] = { 6378137 + 20.001, 10, -30 }, velocity[] = { 2, 1, -3 }, angles[] = { M_PI / 2, 0, -M_PI / 2 };
+    for (int i = 0; i < 3; i++) {
+      check(std::fabs(number(b, 48 + 8 * i, 8, 'f') - place[i]) < 1e-4, "geographic: place");
+      value(b, 36 + 4 * i, 4, 'f', velocity[i], "geographic: velocity");
+      value(b, 72 + 4 * i, 4, 'f', angles[i], "geographic: orientation");
+    }
+  }
+  next(12, 28, "remove");
+  check(messages.warnings.empty() && messages.errors.empty(), "messages: " + messages.warnings + messages.errors);
+}
+
+void testDISReader()
+{
+  Messages messages;
+  Events events;
+  Udp udp;
+  {
+    const int port = freePort();
+    User user("DEF E EspduTransform { " + readerText(port) + " }");
+    SoX3DEspduTransform * entity = user.get<SoX3DEspduTransform>("E");
+    Recorder<SoSFBool> r1(events, entity->isActive, "active"), r2(events, entity->isRtpHeaderHeard, "rtp"), r3(events, entity->fired1, "fired"),
+      r4(events, entity->isDetonated, "detonated"), r5(events, entity->isCollided, "collided");
+    Recorder<SoSFVec3f> r6(events, entity->translation, "place");
+    Recorder<SoSFFloat> r7(events, entity->articulationParameterValue1_changed, "one");
+    const auto expect = [&](const std::string & text, const std::string & what) {
+      check(events.text == text, what + ": \"" + events.text + "\" instead of \"" + text + "\"");
+      events.text.clear();
+    };
+    frame();
+    State state;
+    state.location = { 10, -30, 20 };
+    state.angles = { 1, 0, 0 };
+    state.velocity = { 1, -3, 2 };
+    state.acceleration = { 4, -6, 5 };
+    state.parameters = { 1.5, 2.5 };
+    udp.send(state.pdu(), port);
+    expect("", "before the next frame");
+    frame();
+    expect("one=2.5 active=TRUE place=(10 20 30)", "state");
+    check(near(entity->linearVelocity.getValue(), SbVec3f(1, 2, 3)) && near(entity->linearAcceleration.getValue(), SbVec3f(4, 5, 6)), "velocity");
+    check(entity->rotation.getValue().equals(SbRotation(SbVec3f(0, 1, 0), 1), 1e-5f), "rotation");
+    check(entity->forceID.getValue() == 2 && entity->entityKind.getValue() == 1 && entity->entityDomain.getValue() == 2 && entity->entityCountry.getValue() == 225 &&
+          entity->entityCategory.getValue() == 3 && entity->entitySubCategory.getValue() == 4 && entity->entitySpecific.getValue() == 5 && entity->entityExtra.getValue() == 6, "type");
+    check(entity->marking.getValue() == "Tank" && entity->deadReckoning.getValue() == 1, "marking");
+    check(entity->articulationParameterCount.getValue() == 2 && entity->articulationParameterTypeArray[1] == 4097 && entity->articulationParameterIdPartAttachedToArray[0] == 7 &&
+          entity->articulationParameterChangeIndicatorArray[0] == 9, "parameters");
+    check(entity->timestamp.getValue().getValue() == disTime, "timestamp");
+    // The same again, for another entity, and an update before the interval is over.
+    udp.send(state.pdu(), port);
+    frame();
+    expect("", "the same state");
+    state.id = { 1, 2, 4 };
+    state.location = { 0, 0, 0 };
+    udp.send(state.pdu(), port);
+    frame();
+    expect("", "other entity");
+    state.id = { 1, 2, 3 };
+    udp.send(state.pdu(), port);
+    state.location = { 1, 0, 0 };
+    udp.send(state.pdu(), port);
+    entity->readInterval = 1.0;
+    frame(0.1);
+    expect("", "readInterval");
+    frame(1);
+    expect("place=(1 0 0)", "the last state is used");
+    entity->readInterval = 0.0;
+    state.location = { 2, 0, 0 };
+    udp.send(state.pdu(), port);
+    frame(2);
+    expect("", "readInterval is 0");
+    entity->readInterval = 0.1;
+    frame();
+    expect("place=(2 0 0)", "readInterval is set again");
+
+    Bytes burst;
+    burst.many({ 1, 2, 3, 11, 12, 13, 21, 22, 23, 1, 2, 5 }, 2);
+    const std::vector<unsigned char> fire = Bytes(burst).u(77, 4).d({ 1, -3, 2 }).u(0, 8).many({ 1000, 2000, 31, 32 }, 2).f({ 0, 0, 0, 500.5 }).pdu(2);
+    const std::vector<unsigned char> detonation = Bytes(burst).f({ 0, 0, 0 }).d({ 4, -6, 5 }).u(0, 8).many({ 1000, 2000, 31, 32 }, 2).f({ 7, -9, 8 }).many({ 5, 0, 0, 0 }, 1).pdu(3);
+    const std::vector<unsigned char> collision = Bytes().many({ 1, 2, 3, 14, 15, 16, 1, 2, 6 }, 2).many({ 1, 0 }, 1).f({ 0, 0, 0, 1, 0, 0, 0 }).pdu(4);
+    // Several messages in one packet.
+    std::vector<unsigned char> all = collision;
+    all.insert(all.end(), detonation.begin(), detonation.end());
+    all.insert(all.end(), fire.begin(), fire.end());
+    udp.send(all, port);
+    frame();
+    expect("fired=TRUE", "fire");
+    check(entity->eventSiteID.getValue() == 11 && entity->eventApplicationID.getValue() == 12 && entity->eventEntityID.getValue() == 13 && entity->eventNumber.getValue() == 5 &&
+          entity->munitionSiteID.getValue() == 21 && entity->munitionApplicationID.getValue() == 22 && entity->munitionEntityID.getValue() == 23, "fire: numbers");
+    check(near(entity->munitionStartPoint.getValue(), SbVec3f(1, 2, 3)) && entity->firingRange.getValue() == 500.5f && entity->fireMissionIndex.getValue() == 77 &&
+          entity->warhead.getValue() == 1000 && entity->fuse.getValue() == 2000 && entity->munitionQuantity.getValue() == 31 && entity->firingRate.getValue() == 32, "fire: values");
+    frame();
+    expect("fired=FALSE detonated=TRUE", "detonation");
+    check(near(entity->detonationLocation.getValue(), SbVec3f(4, 5, 6)) && near(entity->munitionEndPoint.getValue(), SbVec3f(4, 5, 6)) &&
+          near(entity->detonationRelativeLocation.getValue(), SbVec3f(7, 8, 9)) && entity->detonationResult.getValue() == 5, "detonation: values");
+    frame();
+    expect("detonated=FALSE collided=TRUE", "collision");
+    check(entity->eventEntityID.getValue() == 16 && entity->collisionType.getValue() == 1 && entity->eventNumber.getValue() == 6, "collision: values");
+    frame();
+    expect("collided=FALSE", "after the events");
+
+    // The end: without messages, with one, and with the appearance.
+    frame(11);
+    expect("", "still active");
+    frame(2);
+    expect("active=FALSE", "timeout");
+    udp.send(state.pdu(), port);
+    frame();
+    expect("active=TRUE", "active again");
+    udp.send(Bytes().many({ 1, 2, 3 }, 2).many({ 65535, 65535, 65535 }, 2).u(0, 4).pdu(12), port);
+    frame();
+    expect("active=FALSE", "removed by itself");
+    udp.send(state.pdu(), port);
+    frame();
+    udp.send(Bytes().many({ 9, 9, 9 }, 2).many({ 1, 2, 3 }, 2).u(0, 4).pdu(12), port);
+    frame();
+    expect("active=TRUE active=FALSE", "removed by another one");
+    state.appearance = 1u << 23;
+    udp.send(state.pdu(), port);
+    frame();
+    expect("", "deactivated");
+    state.appearance = 0;
+    udp.send(state.pdu(), port);
+    frame();
+    entity->enabled = FALSE;
+    state.location = { 5, 0, 0 };
+    udp.send(state.pdu(), port);
+    frame();
+    expect("active=TRUE active=FALSE", "not enabled");
+    entity->enabled = TRUE;
+    frame();
+    // The RTP header can have more numbers and an extension.
+    std::vector<unsigned char> rtp = Bytes().u(0x92, 1).u(111, 1).u(1, 2).u(2, 4).u(3, 4).u(0, 8).u(1, 2).u(1, 2).u(0, 4).b;
+    const std::vector<unsigned char> bytes = state.pdu();
+    rtp.insert(rtp.end(), bytes.begin(), bytes.end());
+    udp.send(rtp, port);
+    frame();
+    expect("rtp=TRUE active=TRUE place=(5 0 0)", "RTP header");
+    udp.send(bytes, port);
+    frame();
+    expect("rtp=FALSE", "without RTP header");
+  }
+  {
+    // Movement between messages.
+    const int port = freePort();
+    User user("DEF E EspduTransform { " + readerText(port) + " }");
+    SoX3DEspduTransform * entity = user.get<SoX3DEspduTransform>("E");
+    frame();
+    State state;
+    state.angles = { M_PI / 2, 0, 0 }; // x of the entity is y of the world, which is -z in the scene
+    state.location = { 1, 0, 0 };
+    state.velocity = { 1, 2, 3 };
+    state.acceleration = { 2, 0, 0 };
+    state.angular = { 0, 0, 1 }; // about z of the message, which is y in the scene
+    // After 2 seconds, in the coordinates of the message. For 6 to 9, the values are integrated numerically below.
+    for (int algorithm = 0; algorithm <= 10; algorithm++) {
+      state.algorithm = algorithm;
+      udp.send(state.pdu(), port);
+      frame();
+      check(near(entity->translation.getValue(), SbVec3f(1, 0, 0)), "place at the start");
+      const bool turning = algorithm == 3 || algorithm == 4 || algorithm == 7 || algorithm == 8, accelerating = algorithm == 4 || algorithm == 5 || algorithm == 8 || algorithm == 9;
+      double x = 1, y = 0, z = 0;
+      if (algorithm >= 2 && algorithm <= 9) {
+        const int STEPS = 20000;
+        for (int i = 0; i < STEPS; i++) {
+          const double t = 2.0 * (i + 0.5) / STEPS, dt = 2.0 / STEPS, vx = 1 + (accelerating ? 2 * t : 0), vy = 2;
+          const double angle = algorithm < 6 ? 0 : M_PI / 2 + (turning ? t : 0);
+          x += dt * (std::cos(angle) * vx - std::sin(angle) * vy);
+          y += dt * (std::sin(angle) * vx + std::cos(angle) * vy);
+          z += dt * 3;
+        }
+      }
+      for (int i = 0; i < 4; i++) frame(0.5);
+      check((entity->translation.getValue() - SbVec3f(float(x), float(z), float(-y))).length() < 1e-3f,
+            "place with algorithm " + std::to_string(algorithm) + ": " + eventText(entity->translation.getValue()) + " instead of " + eventText(SbVec3f(float(x), float(z), float(-y))));
+      check(entity->rotation.getValue().equals(SbRotation(SbVec3f(0, 1, 0), float(M_PI / 2 + (turning ? 2 : 0))), 1e-5f), "rotation with algorithm " + std::to_string(algorithm));
+      const SbVec3f velocity = entity->linearVelocity.getValue();
+      check(near(velocity, SbVec3f(1, 3, -2)), "velocity");
+    }
+    // It stops at the end.
+    state.algorithm = 2;
+    udp.send(state.pdu(), port);
+    frame();
+    frame(1);
+    frame(100);
+    const SbVec3f last = entity->translation.getValue();
+    frame(1);
+    check(!entity->isActive.getValue() && entity->translation.getValue() == last && last[0] <= 13.001f, "after the timeout");
+  }
+  {
+    // What a writer sends is what a reader gets, for all rotations and with geographic coordinates.
+    for (const char * place : { "", "geoCoords 48.1 11.5 520", "geoCoords -33.9 151.2 10", "geoCoords 5310000 690000 520 geoSystem [ \"UTM\" \"Z32\" ]" }) {
+      const int port = freePort();
+      User user("DEF W EspduTransform { " + writerText(port, place) + " writeInterval 0.01 } DEF R EspduTransform { " + readerText(port, place) + " readInterval 0.01 }");
+      SoX3DEspduTransform * writer = user.get<SoX3DEspduTransform>("W");
+      SoX3DEspduTransform * reader = user.get<SoX3DEspduTransform>("R");
+      frame();
+      const SbRotation rotations[] = { SbRotation(SbVec3f(1, 2, 3), 1), SbRotation(SbVec3f(-1, 0.2f, 0.3f), 3), SbRotation(SbVec3f(0, 0, 1), float(M_PI / 2)), SbRotation(SbVec3f(0, 0, 1), float(-M_PI / 2)),
+                                       SbRotation(SbVec3f(1, 1, 1), float(M_PI * 2 / 3)), SbRotation(SbVec3f(0, 1, 0), float(M_PI)), SbRotation::identity() };
+      for (const SbRotation & rotation : rotations) {
+        writer->rotation = rotation;
+        writer->translation.setValue(100, 20, -300);
+        writer->linearVelocity.setValue(1, 2, 3);
+        frame();
+        frame();
+        check(reader->rotation.getValue().equals(rotation, 1e-5f) || reader->rotation.getValue().equals(SbRotation(-rotation.getValue()[0], -rotation.getValue()[1], -rotation.getValue()[2], -rotation.getValue()[3]), 1e-5f),
+              std::string("rotation is the same: ") + place);
+        check((reader->translation.getValue() - SbVec3f(100, 20, -300)).length() < 1e-3f, std::string("place is the same: ") + place + eventText(reader->translation.getValue()));
+        check(near(reader->linearVelocity.getValue(), SbVec3f(1, 2, 3)), std::string("velocity is the same: ") + place);
+      }
+    }
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), "messages: " + messages.warnings + messages.errors);
+}
+
+void testDISRadio()
+{
+  Messages messages;
+  Udp udp;
+  const auto header = [&](const std::vector<unsigned char> & b, int type, size_t length) {
+    check(b.size() == length && b[2] == type && b[3] == 4 && number(b, 8, 2) == length && number(b, 12, 2) == 1 && number(b, 16, 2) == 3 && number(b, 18, 2) == 4,
+          "header of " + std::to_string(type) + ": " + std::to_string(b.size()));
+  };
+  {
+    User user("ReceiverPdu { radioID 4 " + writerText(udp.port, "receivedPower 40.25 receiverState 2 transmitterSiteID 11 transmitterApplicationID 12 transmitterEntityID 13 transmitterRadioID 14") + " }");
+    frame();
+    const std::vector<unsigned char> b = udp.receive(200);
+    header(b, 27, 36);
+    check(number(b, 20, 2) == 2 && number(b, 24, 4, 'f') == 40.25 && number(b, 28, 2) == 11 && number(b, 30, 2) == 12 && number(b, 32, 2) == 13 && number(b, 34, 2) == 14, "receiver");
+  }
+  {
+    User user("DEF S SignalPdu { radioID 4 " + writerText(udp.port, "data [ 1 2 3 4 255 ] dataLength 37 encodingScheme 16385 sampleRate 44100 samples 5 tdlType 7") + " }");
+    frame();
+    std::vector<unsigned char> b = udp.receive(200);
+    header(b, 26, 40);
+    check(number(b, 20, 2) == 16385 && number(b, 22, 2) == 7 && number(b, 24, 4) == 44100 && number(b, 28, 2) == 37 && number(b, 30, 2) == 5 && b[32] == 1 && b[36] == 255 && b[37] == 0, "signal");
+    user.get<SoX3DSignalPdu>("S")->data.setNum(4);
+    frame(1);
+    b = udp.receive(200);
+    header(b, 26, 36);
+    check(number(b, 28, 2) == 32, "a length which is not possible");
+  }
+  {
+    User user("TransmitterPdu { radioID 4 " + writerText(udp.port, "antennaLocation 1 2 3 relativeAntennaLocation 4 5 6 antennaPatternLength 11 antennaPatternType 1 cryptoKeyID 21 cryptoSystem 22 "
+              "frequency 2000000000 inputSource 3 lengthOfModulationParameters 8 modulationTypeDetail 23 modulationTypeMajor 24 modulationTypeSpreadSpectrum 25 modulationTypeSystem 26 power 40.25 "
+              "radioEntityTypeCategory 31 radioEntityTypeCountry 225 radioEntityTypeDomain 32 radioEntityTypeKind 7 radioEntityTypeNomenclature 3000 radioEntityTypeNomenclatureVersion 33 "
+              "transmitFrequencyBandwidth 25.5 transmitState 2") + " }");
+    frame();
+    const std::vector<unsigned char> b = udp.receive(200);
+    header(b, 25, 104 + 16);
+    check(b[20] == 7 && b[21] == 32 && number(b, 22, 2) == 225 && b[24] == 31 && b[25] == 33 && number(b, 26, 2) == 3000 && b[28] == 2 && b[29] == 3, "transmitter: type");
+    check(number(b, 32, 8, 'f') == 1 && number(b, 40, 8, 'f') == 2 && number(b, 48, 8, 'f') == 3 && number(b, 56, 4, 'f') == 4 && number(b, 60, 4, 'f') == -6 && number(b, 64, 4, 'f') == 5, "transmitter: antenna");
+    check(number(b, 68, 2) == 1 && number(b, 70, 2) == 8 && number(b, 72, 8) == 2000000000 && number(b, 80, 4, 'f') == 25.5 && number(b, 84, 4, 'f') == 40.25, "transmitter: frequency");
+    check(number(b, 88, 2) == 25 && number(b, 90, 2) == 24 && number(b, 92, 2) == 23 && number(b, 94, 2) == 26 && number(b, 96, 2) == 22 && number(b, 98, 2) == 21 && b[100] == 8, "transmitter: modulation");
+  }
+  check(udp.receive().empty(), "radios are not removed");
+  {
+    // Readers. Those with another number must not get anything.
+    const int port = freePort();
+    User user("DEF R ReceiverPdu { radioID 4 " + readerText(port) + " } DEF S SignalPdu { radioID 4 whichGeometry 0 " + readerText(port) + " } DEF T TransmitterPdu { radioID 4 " + readerText(port) + " }"
+              "DEF O SignalPdu { radioID 5 " + readerText(port) + " }");
+    frame();
+    udp.send(Bytes().many({ 1, 2, 3, 4, 2, 0 }, 2).f({ 40.25 }).many({ 11, 12, 13, 14 }, 2).pdu(27), port);
+    udp.send(Bytes().many({ 1, 2, 3, 4, 16385, 7 }, 2).u(44100, 4).many({ 37, 5 }, 2).many({ 1, 2, 3, 4, 255, 0, 0, 0 }, 1).pdu(26), port);
+    // The frequency does not fit into the field.
+    udp.send(Bytes().many({ 1, 2, 3, 4 }, 2).many({ 7, 32 }, 1).u(225, 2).many({ 31, 33 }, 1).u(3000, 2).many({ 2, 3, 0, 0 }, 1).d({ 1, 2, 3 }).f({ 4, -6, 5 }).many({ 1, 0 }, 2).u(1ull << 40, 8)
+             .f({ 25.5, 40.25 }).many({ 25, 24, 23, 26, 22, 21 }, 2).many({ 8, 0, 0, 0 }, 1).u(0, 8).pdu(25), port);
+    frame();
+    const SoX3DReceiverPdu * receiver = user.get<SoX3DReceiverPdu>("R");
+    check(receiver->isActive.getValue() && receiver->receivedPower.getValue() == 40.25f && receiver->receiverState.getValue() == 2 && receiver->transmitterSiteID.getValue() == 11 &&
+          receiver->transmitterApplicationID.getValue() == 12 && receiver->transmitterEntityID.getValue() == 13 && receiver->transmitterRadioID.getValue() == 14, "receiver is read");
+    const SoX3DSignalPdu * signal = user.get<SoX3DSignalPdu>("S");
+    check(signal->isActive.getValue() && signal->data.getNum() == 5 && signal->data[4] == 255 && signal->dataLength.getValue() == 37 && signal->encodingScheme.getValue() == 16385 &&
+          signal->sampleRate.getValue() == 44100 && signal->samples.getValue() == 5 && signal->tdlType.getValue() == 7, "signal is read");
+    const SoX3DTransmitterPdu * transmitter = user.get<SoX3DTransmitterPdu>("T");
+    check(transmitter->isActive.getValue() && near(transmitter->antennaLocation.getValue(), SbVec3f(1, 2, 3)) && near(transmitter->relativeAntennaLocation.getValue(), SbVec3f(4, 5, 6)) &&
+          transmitter->frequency.getValue() == 2147483647 && transmitter->power.getValue() == 40.25f && transmitter->transmitFrequencyBandwidth.getValue() == 25.5f && transmitter->transmitState.getValue() == 2, "transmitter is read");
+    check(transmitter->radioEntityTypeNomenclature.getValue() == 3000 && transmitter->radioEntityTypeNomenclatureVersion.getValue() == 33 && transmitter->modulationTypeSpreadSpectrum.getValue() == 25 &&
+          transmitter->modulationTypeSystem.getValue() == 26 && transmitter->cryptoSystem.getValue() == 22 && transmitter->cryptoKeyID.getValue() == 21 && transmitter->lengthOfModulationParameters.getValue() == 8, "transmitter is read");
+    check(!user.get<SoX3DSignalPdu>("O")->isActive.getValue() && user.get<SoX3DSignalPdu>("O")->data.getNum() == 0, "other radio");
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), "messages: " + messages.warnings + messages.errors);
+}
+
+SbBool allowNetwork(const SbString & address, int port, SbBool writing, void * closure)
+{
+  *static_cast<std::string *>(closure) += std::string(address.getString()) + (writing ? " w " : " r ");
+  return port != 7;
+}
+
+void testDISNetwork()
+{
+  Messages messages;
+  Udp udp;
+  const auto warnings = [&](const std::string & text, const std::string & what) {
+    check(messages.warnings.find(text) != std::string::npos && messages.warnings.find('\n') == messages.warnings.length() - 1, what + ": " + messages.warnings);
+    messages.warnings.clear();
+  };
+  {
+    // By default, only this computer can be used.
+    User user("DEF E EspduTransform { networkMode \"networkWriter\" address \"224.2.181.145\" port 62040 } EspduTransform { networkMode \"networkWriter\" address \"224.2.181.145\" port 62040 }");
+    SoX3DEspduTransform * entity = user.get<SoX3DEspduTransform>("E");
+    frame();
+    frame();
+    warnings("does not allow it", "one warning");
+    for (const char * address : { "127.example.org", "127.0.0.1.example.org", "127.0.0", "localhost.example.org", "0.0.0.0", "", "10.0.0.1", "127.0.0.1 ", "::1", "0127.0.0.1x" }) {
+      check(!SoX3DDB::isNetworkAllowed(address, 1, TRUE), std::string("not allowed: ") + address);
+      entity->address = address;
+      frame();
+      warnings("does not allow it", address);
+    }
+    check(SoX3DDB::isNetworkAllowed("localhost", 1, TRUE) && SoX3DDB::isNetworkAllowed("127.0.0.1", 1, FALSE) && SoX3DDB::isNetworkAllowed("127.1.2.3", 1, FALSE), "allowed");
+    entity->address = "localhost";
+    entity->port = 0;
+    frame();
+    warnings("from 1 to 65535", "port 0");
+    entity->port = 70000;
+    frame();
+    warnings("from 1 to 65535", "port 70000");
+    std::string asked;
+    SoX3DDB::setNetworkCallback(allowNetwork, &asked);
+    entity->port = 7;
+    entity->address = "192.0.2.1";
+    frame();
+    frame();
+    warnings("does not allow it", "refused by the application");
+    check(asked == "192.0.2.1 w ", "asked once: " + asked);
+    entity->port = udp.port;
+    entity->address = "127.0.0.1";
+    frame();
+    check(udp.receive(200).size() == 28, "allowed by the application");
+    SoX3DDB::setNetworkCallback(NULL, NULL);
+  }
+  while (!udp.receive().empty()) { }
+  {
+    // A port which is used.
+    User user("DEF E EspduTransform { " + readerText(udp.port) + " }");
+    frame();
+    frame();
+    warnings("Perhaps the port is used", "used port");
+  }
+  {
+    // Damaged messages. All of them have the number of the entity.
+    const int port = freePort();
+    User user("DEF E EspduTransform { " + readerText(port) + " }");
+    SoX3DEspduTransform * entity = user.get<SoX3DEspduTransform>("E");
+    frame();
+    State state;
+    state.parameters = { 1, 2 };
+    state.location = { 1, 2, 3 };
+    const std::vector<unsigned char> good = state.pdu();
+    std::vector<unsigned char> bad = good;
+    udp.send(std::vector<unsigned char>(), port);
+    for (size_t i = 1; i < good.size(); i++) udp.send(std::vector<unsigned char>(good.begin(), good.begin() + i), port);
+    bad[9] = 100; // too short for the type
+    udp.send(bad, port);
+    bad[9] = 5; // shorter than the header
+    udp.send(bad, port);
+    bad = good;
+    bad[0] = 3; // version
+    udp.send(bad, port);
+    bad = good;
+    bad[19] = 200; // more parameters than there are
+    udp.send(bad, port);
+    state.location[1] = NAN;
+    udp.send(state.pdu(), port);
+    state.location[1] = HUGE_VAL;
+    udp.send(state.pdu(), port);
+    frame();
+    check(!entity->isActive.getValue() && entity->translation.getValue() == SbVec3f(0, 0, 0), "damaged messages");
+    // Correct ones with extreme values.
+    state.location = { 1e300, -1e300, 0 };
+    state.velocity = { 3e38, 3e38, 3e38 };
+    state.angular = { 3e38, 3e38, 3e38 };
+    state.acceleration = { 3e38, -3e38, 3e38 };
+    state.angles = { 3e38, 3e38, 3e38 };
+    for (state.algorithm = 0; state.algorithm < 12; state.algorithm++) {
+      udp.send(state.pdu(), port);
+      frame();
+      frame(3);
+      for (int i = 0; i < 3; i++) check(std::isfinite(entity->translation.getValue()[i]), "large values");
+      for (int i = 0; i < 4; i++) check(std::isfinite(entity->rotation.getValue()[i]), "large values");
+    }
+    // Any bytes, also after a correct header.
+    unsigned int random = 1;
+    const auto next = [&random]() { return (random = random * 1103515245u + 12345u) >> 16 & 0xff; };
+    for (int i = 0; i < 20000; i++) {
+      std::vector<unsigned char> bytes = good;
+      if (i % 3 == 0) bytes.resize(13 + next() * 2);
+      for (int k = next() % 8; k >= 0; k--) bytes[12 + (next() << 8 | next()) % (bytes.size() - 12)] = (unsigned char)next();
+      const int types[] = { 1, 2, 3, 4, 11, 12, 25, 26, 27, 30 };
+      bytes[2] = (unsigned char)types[next() % 10];
+      bytes[8] = (unsigned char)(bytes.size() >> 8);
+      bytes[9] = (unsigned char)bytes.size();
+      if (next() < 20) bytes[0] = (unsigned char)next();
+      udp.send(bytes, port);
+      if (i % 50 == 0) frame(0.1);
+    }
+    frame();
+    udp.send(good, port);
+    frame();
+    check(entity->isActive.getValue() && near(entity->translation.getValue(), SbVec3f(1, 3, -2)), "still works");
+  }
+  {
+    // The RTP header which is written.
+    User user("DEF E EspduTransform { rtpHeaderExpected TRUE " + writerText(udp.port) + " } SignalPdu { rtpHeaderExpected TRUE " + writerText(udp.port) + " }");
+    frame();
+    const std::vector<unsigned char> a = udp.receive(200), b = udp.receive(200), c = udp.receive(200);
+    check(a.size() == 40 && a[0] == 0x80 && a[1] == 111 && a[14] == 11 && b.size() == 156 && b[14] == 1 && c.size() == 44 && c[14] == 26, "RTP header");
+    check((int(number(a, 2, 2)) + 1) % 65536 == int(number(b, 2, 2)) && number(a, 8, 4) == number(b, 8, 4), "RTP numbers");
+  }
+  while (!udp.receive().empty()) { }
+  {
+    // Multicast, which some computers do not have.
+    std::string asked;
+    SoX3DDB::setNetworkCallback(allowNetwork, &asked);
+    const std::string group = "address \"239.255.77.77\" port " + std::to_string(freePort()) + " ";
+    User user("DEF W EspduTransform { networkMode \"networkWriter\" siteID 1 entityID 3 translation 1 2 3 " + group + " } DEF R EspduTransform { networkMode \"networkReader\" siteID 1 entityID 3 " + group +
+              " } EspduTransform { networkMode \"networkReader\" siteID 1 entityID 4 " + group + "}");
+    frame();
+    for (int i = 0; i < 10 && !user.get<SoX3DEspduTransform>("R")->isActive.getValue(); i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      frame(1);
+    }
+    if (!user.get<SoX3DEspduTransform>("R")->isActive.getValue()) std::cout << "multicast is not possible here: " << messages.warnings << "\n";
+    else check(near(user.get<SoX3DEspduTransform>("R")->translation.getValue(), SbVec3f(1, 2, 3)), "multicast");
+    messages.warnings.clear();
+    SoX3DDB::setNetworkCallback(NULL, NULL);
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), "messages: " + messages.warnings + messages.errors);
+}
+
+void testDISManager()
+{
+  Messages messages;
+  Events events;
+  Udp udp;
+  check(system("mkdir -p x3dprototest") == 0, "directory");
+  writeFile("tank.x3dv", std::string(classicHeader) + "Shape { geometry Box { } }");
+  writeFile("other.x3dv", std::string(classicHeader) + "Shape { geometry Sphere { } }");
+  {
+    const int port = freePort();
+    const std::string address = "address \"localhost\" port " + std::to_string(port) + " ";
+    writeFile("manager.x3dv", std::string(classicHeader) + "DEF M DISEntityManager { " + address + "mapping [ DISEntityTypeMapping { url \"none.x3dv\" kind 1 domain 3 } "
+              "DISEntityTypeMapping { url \"other.x3dv\" } DISEntityTypeMapping { url \"tank.x3dv\" kind 1 domain 2 country 225 } DISEntityTypeMapping { url \"other.x3dv\" kind 1 } ] }"
+              "DEF G Group { } DEF OWN EspduTransform { " + readerText(port) + " } ROUTE M.addedEntities TO G.addChildren ROUTE M.removedEntities TO G.removeChildren");
+    SoInput in;
+    check(in.openFile("x3dprototest/manager.x3dv"), "file");
+    SoX3DScene * scene = SoX3DDB::readAll(&in);
+    in.closeFile();
+    check(scene != NULL, "scene");
+    scene->ref();
+    SoX3DGroup * group = static_cast<SoX3DGroup *>(scene->getNamedNode("G"));
+    SoX3DDISEntityManager * manager = static_cast<SoX3DDISEntityManager *>(scene->getNamedNode("M"));
+    frame();
+    State state;
+    udp.send(state.pdu(), port); // has a node in the scene
+    state.id = { 1, 2, 10 };
+    state.location = { 10, 0, 0 };
+    udp.send(state.pdu(), port);
+    state.id = { 1, 2, 11 };
+    state.location = { 11, 0, 0 };
+    state.type = { 2, 2 };
+    udp.send(state.pdu(), port);
+    frame();
+    check(group->children.getNum() == 2, "number of entities: " + std::to_string(group->children.getNum()));
+    check(static_cast<SoX3DEspduTransform *>(scene->getNamedNode("OWN"))->isActive.getValue(), "node in the scene");
+    SoX3DEspduTransform * first = static_cast<SoX3DEspduTransform *>(group->children[0]);
+    SoX3DEspduTransform * second = static_cast<SoX3DEspduTransform *>(group->children[1]);
+    first->ref();
+    check(first->entityID.getValue() == 10 && near(first->translation.getValue(), SbVec3f(10, 0, 0)) && first->isActive.getValue() && first->marking.getValue() == "Tank" &&
+          first->networkMode.getValue() == "networkReader", "first entity");
+    check(second->entityID.getValue() == 11 && near(second->translation.getValue(), SbVec3f(11, 0, 0)), "second entity");
+    SoGetBoundingBoxAction box(SbViewportRegion(100, 100));
+    box.apply(first);
+    check(near(box.getBoundingBox().getMax(), SbVec3f(11, 1, 1)), "model of the first entity");
+    SoSearchAction search;
+    search.setType(SoX3DSphere::getClassTypeId());
+    search.setSearchingAll(TRUE);
+    search.apply(second);
+    check(search.getPath() != NULL, "model of the second entity");
+    // Both move, and one is removed.
+    state.location = { 20, 0, 0 };
+    udp.send(state.pdu(), port);
+    udp.send(Bytes().many({ 1, 2, 10 }, 2).many({ 65535, 65535, 65535 }, 2).u(0, 4).pdu(12), port);
+    frame();
+    check(group->children.getNum() == 1 && group->children[0] == second && near(second->translation.getValue(), SbVec3f(20, 0, 0)), "after one was removed");
+    check(!first->enabled.getValue() && manager->removedEntities.getNum() == 1 && manager->removedEntities[0] == first, "removed entity");
+    first->unref();
+    frame(13);
+    check(group->children.getNum() == 0, "timeout");
+    udp.send(state.pdu(), port);
+    frame();
+    check(group->children.getNum() == 1, "comes back");
+    manager->port = 0;
+    frame();
+    check(group->children.getNum() == 0, "port 0");
+    // Many entities.
+    manager->port = port;
+    frame();
+    for (int k = 0; k < 2000; k++) {
+      state.id = { 2, 2, k };
+      udp.send(state.pdu(), port);
+      if (k % 100 == 99) frame();
+    }
+    check(group->children.getNum() == 2000, "many entities: " + std::to_string(group->children.getNum()));
+    scene->unref();
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), "messages: " + messages.warnings + messages.errors);
+}
+#endif // HAVE_X3D_DIS && !_WIN32
+// ---- end dis
 } // namespace
 
 int main(int argc, char ** argv)
@@ -13038,6 +13950,13 @@ int main(int argc, char ** argv)
     { "particleemitters", testParticleEmitters }, { "particlephysics", testParticlePhysics }, { "particledrawing", testParticleDrawing },
     { "particleevents", testParticleEvents },
     { "collidables", testCollidables },
+    { "disnodes", testDISNodes },
+#ifndef HAVE_X3D_DIS
+    { "nodis", testNoDIS },
+#elif !defined(_WIN32)
+    { "diswriter", testDISWriter }, { "disreader", testDISReader }, { "disradio", testDISRadio }, { "disnetwork", testDISNetwork },
+    { "dismanager", testDISManager },
+#endif // !_WIN32
 #ifdef HAVE_X3D_PHYSICS
     { "rigidbodies", testRigidBodies }, { "contacts", testContacts }, { "collisionsensor", testCollisionSensor }, { "joints", testJoints },
     { "physicserrors", testPhysicsErrors },

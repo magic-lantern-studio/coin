@@ -37,6 +37,7 @@
 
 #include <Inventor/SbBasic.h>
 
+class SbString;
 class SoInput;
 class SoX3DScene;
 
@@ -56,6 +57,10 @@ public:
 
   static void setLimits(const Limits & limits);
   static const Limits & getLimits(void);
+
+  typedef SbBool NetworkCB(const SbString & address, int port, SbBool writing, void * closure);
+  static void setNetworkCallback(NetworkCB * callback, void * closure);
+  static SbBool isNetworkAllowed(const SbString & address, int port, SbBool writing);
 };
 
 #endif // !COIN_SOX3DDB_H

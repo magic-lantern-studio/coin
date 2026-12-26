@@ -15,6 +15,14 @@ if(HAVE_X3D_PHYSICS)
 else()
   set(_x3d_physics nophysics)
 endif()
+if(HAVE_X3D_DIS)
+  target_compile_definitions(CoinX3DTest PRIVATE HAVE_X3D_DIS)
+  if(NOT WIN32)
+    set(_x3d_dis diswriter disreader disradio disnetwork dismanager)
+  endif()
+else()
+  set(_x3d_dis nodis)
+endif()
 foreach(_x3d_case typeinfo nodes fields group io box material interpolator render
                   shapes transform properties interpolators
                   faceset trianglesets quadsets cad lines shapenode rendershapes
@@ -37,6 +45,7 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   nurbssweeps nurbsset nurbsinterpolators hanimskeleton hanimskin hanimdisplacers
                   particleemitters particlephysics particledrawing particleevents
                   collidables ${_x3d_physics}
+                  disnodes ${_x3d_dis}
                   binary convert convertvrml
                   ${_x3d_scripting})
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})

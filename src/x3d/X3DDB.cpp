@@ -84,8 +84,11 @@
 
 #include <Inventor/X3Dnodes/SoX3DDB.h>
 
+#include <cstdio>
+#include <cstring>
 #include <string>
 
+#include <Inventor/SbString.h>
 #include <Inventor/SoInput.h>
 #include <Inventor/X3Dnodes/SoX3DScene.h>
 
@@ -111,6 +114,43 @@ const SoX3DDB::Limits &
 SoX3DDB::getLimits(void)
 {
   return x3d_limits;
+}
+
+static SoX3DDB::NetworkCB * x3d_network_callback = NULL;
+static void * x3d_network_closure = NULL;
+
+/*!
+  \typedef SbBool SoX3DDB::NetworkCB(const SbString & address, int port, SbBool writing, void * closure)
+  Returns whether a scene can send messages to the address if \a writing is \c TRUE, or receive messages from it.
+*/
+
+/*!
+  Sets the function which decides about the addresses that nodes like SoX3DEspduTransform use, or \c NULL.
+
+  Without a function, messages can only be exchanged with programs on the same computer. Other addresses are not used, as
+  scenes can be from someone who is not trusted. Connections which are open already are not changed. Nothing is sent
+  or received if Coin was compiled without \c HAVE_X3D_DIS.
+*/
+void
+SoX3DDB::setNetworkCallback(NetworkCB * callback, void * closure)
+{
+  x3d_network_callback = callback;
+  x3d_network_closure = closure;
+}
+
+/*!
+  Returns whether a scene can use the address. See setNetworkCallback().
+*/
+SbBool
+SoX3DDB::isNetworkAllowed(const SbString & address, int port, SbBool writing)
+{
+  if (x3d_network_callback) return x3d_network_callback(address, port, writing, x3d_network_closure);
+  if (address == "localhost") return TRUE;
+  // Something like "127.example.org" is another computer.
+  int numbers[4], length = 0;
+  const char * text = address.getString();
+  if (sscanf(text, "%3d.%3d.%3d.%3d%n", &numbers[0], &numbers[1], &numbers[2], &numbers[3], &length) != 4) return FALSE;
+  return numbers[0] == 127 && text[length] == '\0' && strspn(text, "0123456789.") == size_t(length);
 }
 
 /*!

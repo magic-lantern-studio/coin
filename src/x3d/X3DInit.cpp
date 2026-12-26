@@ -98,6 +98,7 @@ so_x3d_init(void)
   SoX3DDamperNode::initClass();
   SoX3DPickSensorNode::initClass();
   SoX3DNBodyCollidableNode::initClass();
+  SoX3DRadioPduNode::initClass();
   SoX3DNBodyCollisionSpaceNode::initClass();
   SoX3DRigidJointNode::initClass();
   SoX3DChildrenNode::initClass();
@@ -134,6 +135,8 @@ so_x3d_init(void)
   SoX3DCollisionSensor::initClass();
   SoX3DCollisionSpace::initClass();
   SoX3DContact::initClass();
+  SoX3DDISEntityManager::initClass();
+  SoX3DDISEntityTypeMapping::initClass();
   SoX3DDoubleAxisHingeJoint::initClass();
   SoX3DEnvironmentTextureNode::initClass();
   SoX3DAnchor::initClass();
@@ -186,6 +189,7 @@ so_x3d_init(void)
   SoX3DEaseInEaseOut::initClass();
   SoX3DEdgeEnhancementVolumeStyle::initClass();
   SoX3DElevationGrid::initClass();
+  SoX3DEspduTransform::initClass();
   SoX3DExplosionEmitter::initClass();
   SoX3DExtrusion::initClass();
   SoX3DFillProperties::initClass();
@@ -293,6 +297,7 @@ so_x3d_init(void)
   SoX3DProjectionVolumeStyle::initClass();
   SoX3DProximitySensor::initClass();
   SoX3DQuadSet::initClass();
+  SoX3DReceiverPdu::initClass();
   SoX3DRectangle2D::initClass();
   SoX3DRigidBody::initClass();
   SoX3DRigidBodyCollection::initClass();
@@ -309,6 +314,7 @@ so_x3d_init(void)
   SoX3DShaderProgram::initClass();
   SoX3DShape::initClass();
   SoX3DParticleSystem::initClass();
+  SoX3DSignalPdu::initClass();
   SoX3DSilhouetteEnhancementVolumeStyle::initClass();
   SoX3DSingleAxisHingeJoint::initClass();
   SoX3DSliderJoint::initClass();
@@ -342,6 +348,7 @@ so_x3d_init(void)
   SoX3DTouchSensor::initClass();
   SoX3DTransform::initClass();
   SoX3DTransformSensor::initClass();
+  SoX3DTransmitterPdu::initClass();
   SoX3DTriangleFanSet::initClass();
   SoX3DTriangleSet::initClass();
   SoX3DTriangleSet2D::initClass();

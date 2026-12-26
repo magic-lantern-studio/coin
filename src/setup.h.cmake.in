@@ -58,6 +58,17 @@
 #cmakedefine HAVE_X3D_PHYSICS
 
 /***************************************************************************
+ * HAVE_X3D_DIS
+ *
+ * If you want X3D scenes to send and receive messages of distributed
+ * simulations, set this define. It needs HAVE_X3D, and uses the network.
+ *
+ * Default is to have this disabled.
+ */
+
+#cmakedefine HAVE_X3D_DIS
+
+/***************************************************************************
  * HAVE_NODEKITS
  *
  * If you want to disable nodekits in Coin, do not set this define.

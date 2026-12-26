@@ -93,6 +93,8 @@
 #include <Inventor/X3Dnodes/SoX3DCylinderSensor.h>
 #include <Inventor/X3Dnodes/SoX3DDamperNode.h>
 #include <Inventor/X3Dnodes/SoX3DDirectionalLight.h>
+#include <Inventor/X3Dnodes/SoX3DDISEntityManager.h>
+#include <Inventor/X3Dnodes/SoX3DDISEntityTypeMapping.h>
 #include <Inventor/X3Dnodes/SoX3DDisk2D.h>
 #include <Inventor/X3Dnodes/SoX3DDoubleAxisHingeJoint.h>
 #include <Inventor/X3Dnodes/SoX3DDragSensorNode.h>
@@ -101,6 +103,7 @@
 #include <Inventor/X3Dnodes/SoX3DElevationGrid.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentalSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentTextureNode.h>
+#include <Inventor/X3Dnodes/SoX3DEspduTransform.h>
 #include <Inventor/X3Dnodes/SoX3DExplosionEmitter.h>
 #include <Inventor/X3Dnodes/SoX3DExtrusion.h>
 #include <Inventor/X3Dnodes/SoX3DFillProperties.h>
@@ -226,6 +229,8 @@
 #include <Inventor/X3Dnodes/SoX3DProjectionVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DProximitySensor.h>
 #include <Inventor/X3Dnodes/SoX3DQuadSet.h>
+#include <Inventor/X3Dnodes/SoX3DRadioPduNode.h>
+#include <Inventor/X3Dnodes/SoX3DReceiverPdu.h>
 #include <Inventor/X3Dnodes/SoX3DRectangle2D.h>
 #include <Inventor/X3Dnodes/SoX3DRigidBody.h>
 #include <Inventor/X3Dnodes/SoX3DRigidBodyCollection.h>
@@ -246,6 +251,7 @@
 #include <Inventor/X3Dnodes/SoX3DShaderPart.h>
 #include <Inventor/X3Dnodes/SoX3DShaderProgram.h>
 #include <Inventor/X3Dnodes/SoX3DShape.h>
+#include <Inventor/X3Dnodes/SoX3DSignalPdu.h>
 #include <Inventor/X3Dnodes/SoX3DSilhouetteEnhancementVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DSingleAxisHingeJoint.h>
 #include <Inventor/X3Dnodes/SoX3DSliderJoint.h>
@@ -284,6 +290,7 @@
 #include <Inventor/X3Dnodes/SoX3DTransform.h>
 #include <Inventor/X3Dnodes/SoX3DTransformationNode.h>
 #include <Inventor/X3Dnodes/SoX3DTransformSensor.h>
+#include <Inventor/X3Dnodes/SoX3DTransmitterPdu.h>
 #include <Inventor/X3Dnodes/SoX3DTriangleFanSet.h>
 #include <Inventor/X3Dnodes/SoX3DTriangleSet.h>
 #include <Inventor/X3Dnodes/SoX3DTriangleSet2D.h>
