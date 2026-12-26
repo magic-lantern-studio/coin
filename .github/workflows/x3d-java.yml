@@ -1,4 +1,4 @@
-name: X3D Java
+name: Continuous Integration X3D Java
 
 on:
   push:

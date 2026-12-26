@@ -1,4 +1,4 @@
-name: X3D DIS
+name: Continuous Integration X3D DIS
 
 on:
   push:

@@ -1,4 +1,4 @@
-name: X3D scripting
+name: Continuous Integration X3D scripting
 
 on:
   push:

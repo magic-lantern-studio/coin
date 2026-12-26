@@ -1,4 +1,4 @@
-name: X3D physics
+name: Continuous Integration X3D physics
 
 on:
   push:
