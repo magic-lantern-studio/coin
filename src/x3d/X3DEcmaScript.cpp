@@ -1593,6 +1593,9 @@ SoX3DEcmaScriptEngine::load(const SbString & url, const SbString & file)
   if (!this->runtime) return FALSE;
   JS_SetRuntimeOpaque(this->runtime, this);
   JS_SetMemoryLimit(this->runtime, SoX3DDB::getLimits().scriptmemory);
+  // The default of QuickJS is all of the stack which a thread has on Windows. A
+  // function which calls itself without an end would stop the application.
+  JS_SetMaxStackSize(this->runtime, 512 * 1024);
   JS_SetInterruptHandler(this->runtime, interruptCB, this);
   (void) JS_NewClassID(this->runtime, &this->classid);
   const JSClassDef definition = { "SoX3DHandle", finalizeCB, NULL, NULL, NULL };
