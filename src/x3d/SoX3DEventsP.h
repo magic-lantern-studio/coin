@@ -106,7 +106,7 @@ public:
 
 private:
   SoField * field;
-  SoFieldSensor sensor;
+  SoX3DFieldSensor sensor;
 };
 
 #endif // !COIN_SOX3DEVENTSP_H

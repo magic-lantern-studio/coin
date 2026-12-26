@@ -95,6 +95,7 @@ option(HAVE_VRML97 "Enable VRML97 support." ON)
 cmake_dependent_option(COIN_HAVE_JAVASCRIPT "Enable JavaScript capabilities for VRML97." ON "HAVE_VRML97" OFF)
 option(HAVE_X3D "Enable X3D 3.3 support (work in progress)." OFF)
 cmake_dependent_option(HAVE_X3D_SCRIPTING "Run ECMAScript in X3D scenes with QuickJS-ng, which must be installed." OFF "HAVE_X3D" OFF)
+cmake_dependent_option(HAVE_X3D_PHYSICS "Simulate rigid bodies in X3D scenes with the Open Dynamics Engine (ODE), which must be installed." OFF "HAVE_X3D" OFF)
 option(HAVE_NODEKITS "Enable NodeKit support." ON)
 cmake_dependent_option(HAVE_DRAGGERS "Enable Dragger support." ON "HAVE_NODEKITS" OFF)
 cmake_dependent_option(HAVE_MANIPULATORS "Enable Manipulator support." ON "HAVE_NODEKITS" OFF)
@@ -199,6 +200,7 @@ report_prepare(
   COIN_HAVE_JAVASCRIPT
   HAVE_X3D
   HAVE_X3D_SCRIPTING
+  HAVE_X3D_PHYSICS
   HAVE_NODEKITS
   HAVE_DRAGGERS
   HAVE_MANIPULATORS
@@ -343,6 +345,18 @@ if(HAVE_X3D_SCRIPTING)
     # The library of an application can be another version.
     list(APPEND COIN_TARGET_LINK_LIBRARIES "-Wl,--exclude-libs,libqjs.a")
   endif()
+endif()
+
+if(HAVE_X3D_PHYSICS)
+  # Set CMAKE_PREFIX_PATH if it is not found.
+  find_path(ODE_INCLUDE_DIR ode/ode.h)
+  find_library(ODE_LIBRARY NAMES ode ode_double)
+  if(NOT ODE_INCLUDE_DIR OR NOT ODE_LIBRARY)
+    message(FATAL_ERROR "HAVE_X3D_PHYSICS needs the Open Dynamics Engine (ODE), which was not found.")
+  endif()
+  mark_as_advanced(ODE_INCLUDE_DIR ODE_LIBRARY)
+  list(APPEND COIN_TARGET_INCLUDE_DIRECTORIES ${ODE_INCLUDE_DIR})
+  list(APPEND COIN_TARGET_LINK_LIBRARIES ${ODE_LIBRARY})
 endif()
 
 if(USE_EXTERNAL_EXPAT)

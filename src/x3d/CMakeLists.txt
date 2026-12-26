@@ -10,6 +10,7 @@ set(COIN_X3D_FILES
 	X3DAudioData.cpp
 	X3DBackground.cpp
 	X3DBackgroundNode.cpp
+	X3DBallJoint.cpp
 	X3DBillboard.cpp
 	X3DBinaryInfoset.cpp
 	X3DBinaryReader.cpp
@@ -36,7 +37,13 @@ set(COIN_X3D_FILES
 	X3DClassicEncoder.cpp
 	X3DClassicReader.cpp
 	X3DClipPlane.cpp
+	X3DCollidableOffset.cpp
+	X3DCollidableShape.cpp
 	X3DCollision.cpp
+	X3DCollisionCollection.cpp
+	X3DCollisionDetector.cpp
+	X3DCollisionSensor.cpp
+	X3DCollisionSpace.cpp
 	X3DColor.cpp
 	X3DColorChaser.cpp
 	X3DColorDamper.cpp
@@ -50,6 +57,7 @@ set(COIN_X3D_FILES
 	X3DComposedVolumeStyle.cpp
 	X3DCone.cpp
 	X3DConeEmitter.cpp
+	X3DContact.cpp
 	X3DContext.cpp
 	X3DContour2D.cpp
 	X3DContourPolyline2D.cpp
@@ -68,6 +76,7 @@ set(COIN_X3D_FILES
 	X3DDeformer.cpp
 	X3DDirectionalLight.cpp
 	X3DDisk2D.cpp
+	X3DDoubleAxisHingeJoint.cpp
 	X3DDragSensorNode.cpp
 	X3DEaseInEaseOut.cpp
 	X3DEcmaScript.cpp
@@ -159,12 +168,15 @@ set(COIN_X3D_FILES
 	X3DMetadataInteger.cpp
 	X3DMetadataSet.cpp
 	X3DMetadataString.cpp
+	X3DMotorJoint.cpp
 	X3DMovieDecoder.cpp
 	X3DMovieTexture.cpp
 	X3DMultiChannelNode.cpp
 	X3DMultiTexture.cpp
 	X3DMultiTextureCoordinate.cpp
 	X3DMultiTextureTransform.cpp
+	X3DNBodyCollidableNode.cpp
+	X3DNBodyCollisionSpaceNode.cpp
 	X3DNavigationInfo.cpp
 	X3DNodeRef.cpp
 	X3DNormal.cpp
@@ -224,6 +236,10 @@ set(COIN_X3D_FILES
 	X3DProximitySensor.cpp
 	X3DQuadSet.cpp
 	X3DRectangle2D.cpp
+	X3DRigidBodies.cpp
+	X3DRigidBody.cpp
+	X3DRigidBodyCollection.cpp
+	X3DRigidJointNode.cpp
 	X3DRoute.cpp
 	X3DScalarChaser.cpp
 	X3DScalarDamper.cpp
@@ -247,6 +263,8 @@ set(COIN_X3D_FILES
 	X3DShaderSource.cpp
 	X3DShape.cpp
 	X3DSilhouetteEnhancementVolumeStyle.cpp
+	X3DSingleAxisHingeJoint.cpp
+	X3DSliderJoint.cpp
 	X3DSound.cpp
 	X3DSoundSourceNode.cpp
 	X3DSphere.cpp
@@ -289,6 +307,7 @@ set(COIN_X3D_FILES
 	X3DTriangleStripSet.cpp
 	X3DTwoSidedMaterial.cpp
 	X3DTypeInfo.cpp
+	X3DUniversalJoint.cpp
 	X3DUnlitGeometryNode.cpp
 	X3DUpdates.cpp
 	X3DUrl.cpp

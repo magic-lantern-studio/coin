@@ -45,6 +45,7 @@
 
 #include <Inventor/C/tidbits.h>
 #include <Inventor/SoDB.h>
+#include <Inventor/fields/SoFieldContainer.h>
 #include <Inventor/fields/SoMFNode.h>
 #include <Inventor/fields/SoSFNode.h>
 #include <Inventor/lists/SoFieldList.h>
@@ -188,29 +189,43 @@ SoX3DEvents::getTime(void)
   return cascade->active ? cascade->time : SbTime::getTimeOfDay();
 }
 
+// Whether the node is in the field, and the notification is not from a route between their fields.
+static SbBool
+is_contained(const SoBase * base, SoField * field)
+{
+  SbBool contained = FALSE;
+  if (field->isOfType(SoSFNode::getClassTypeId())) {
+    contained = static_cast<SoSFNode *>(field)->getValue() == base;
+  }
+  else if (field->isOfType(SoMFNode::getClassTypeId())) {
+    const SoMFNode * nodes = static_cast<SoMFNode *>(field);
+    for (int i = 0; i < nodes->getNum() && !contained; i++) contained = (*nodes)[i] == base;
+  }
+  if (!contained) return FALSE;
+  // A route can be from the same node.
+  SoFieldList connections;
+  const int num = field->getConnections(connections);
+  for (int i = 0; i < num; i++) if (connections[i]->getContainer() == base) return FALSE;
+  return TRUE;
+}
+
 void
 SoX3DFieldSensor::notify(SoNotList * list)
 {
   SoField * field = this->getAttachedField();
   if (list->getLastField() != field) return;
-  const SoNotRec * source = list->getLastRec() ? list->getLastRec()->getPrevious() : NULL;
-  if (source) {
-    const SoBase * base = source->getBase();
-    SbBool contained = FALSE;
-    if (field->isOfType(SoSFNode::getClassTypeId())) {
-      contained = static_cast<SoSFNode *>(field)->getValue() == base;
+  const SoNotRec * record = list->getLastRec();
+  const SoNotRec * source = record ? record->getPrevious() : NULL;
+  if (source && is_contained(source->getBase(), field)) return;
+  // The same for the fields from which this one gets its values. It is only possible for fields with nodes.
+  if (source && (field->isOfType(SoSFNode::getClassTypeId()) || field->isOfType(SoMFNode::getClassTypeId()))) {
+    for (record = source, source = source->getPrevious(); source; record = source, source = source->getPrevious()) {
+      const SoBase * base = record->getBase();
+      if (!base->isOfType(SoFieldContainer::getClassTypeId())) continue;
+      SoFieldList fields;
+      const int num = static_cast<const SoFieldContainer *>(base)->getAllFields(fields);
+      for (int i = 0; i < num; i++) if (is_contained(source->getBase(), fields[i])) return;
     }
-    else if (field->isOfType(SoMFNode::getClassTypeId())) {
-      const SoMFNode * nodes = static_cast<SoMFNode *>(field);
-      for (int i = 0; i < nodes->getNum() && !contained; i++) contained = (*nodes)[i] == base;
-    }
-    // A route can be from the same node.
-    if (contained) {
-      SoFieldList connections;
-      const int num = field->getConnections(connections);
-      for (int i = 0; i < num && contained; i++) contained = connections[i]->getContainer() != base;
-    }
-    if (contained) return;
   }
   this->schedule();
 }

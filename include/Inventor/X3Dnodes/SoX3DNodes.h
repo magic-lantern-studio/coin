@@ -40,6 +40,7 @@
 #include <Inventor/X3Dnodes/SoX3DAudioClip.h>
 #include <Inventor/X3Dnodes/SoX3DBackground.h>
 #include <Inventor/X3Dnodes/SoX3DBackgroundNode.h>
+#include <Inventor/X3Dnodes/SoX3DBallJoint.h>
 #include <Inventor/X3Dnodes/SoX3DBillboard.h>
 #include <Inventor/X3Dnodes/SoX3DBindableNode.h>
 #include <Inventor/X3Dnodes/SoX3DBlendedVolumeStyle.h>
@@ -60,7 +61,12 @@
 #include <Inventor/X3Dnodes/SoX3DChildrenNode.h>
 #include <Inventor/X3Dnodes/SoX3DCircle2D.h>
 #include <Inventor/X3Dnodes/SoX3DClipPlane.h>
+#include <Inventor/X3Dnodes/SoX3DCollidableOffset.h>
+#include <Inventor/X3Dnodes/SoX3DCollidableShape.h>
 #include <Inventor/X3Dnodes/SoX3DCollision.h>
+#include <Inventor/X3Dnodes/SoX3DCollisionCollection.h>
+#include <Inventor/X3Dnodes/SoX3DCollisionSensor.h>
+#include <Inventor/X3Dnodes/SoX3DCollisionSpace.h>
 #include <Inventor/X3Dnodes/SoX3DColor.h>
 #include <Inventor/X3Dnodes/SoX3DColorChaser.h>
 #include <Inventor/X3Dnodes/SoX3DColorDamper.h>
@@ -74,6 +80,7 @@
 #include <Inventor/X3Dnodes/SoX3DComposedVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DCone.h>
 #include <Inventor/X3Dnodes/SoX3DConeEmitter.h>
+#include <Inventor/X3Dnodes/SoX3DContact.h>
 #include <Inventor/X3Dnodes/SoX3DContour2D.h>
 #include <Inventor/X3Dnodes/SoX3DContourPolyline2D.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinate.h>
@@ -87,6 +94,7 @@
 #include <Inventor/X3Dnodes/SoX3DDamperNode.h>
 #include <Inventor/X3Dnodes/SoX3DDirectionalLight.h>
 #include <Inventor/X3Dnodes/SoX3DDisk2D.h>
+#include <Inventor/X3Dnodes/SoX3DDoubleAxisHingeJoint.h>
 #include <Inventor/X3Dnodes/SoX3DDragSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DEaseInEaseOut.h>
 #include <Inventor/X3Dnodes/SoX3DEdgeEnhancementVolumeStyle.h>
@@ -161,11 +169,14 @@
 #include <Inventor/X3Dnodes/SoX3DMetadataInteger.h>
 #include <Inventor/X3Dnodes/SoX3DMetadataSet.h>
 #include <Inventor/X3Dnodes/SoX3DMetadataString.h>
+#include <Inventor/X3Dnodes/SoX3DMotorJoint.h>
 #include <Inventor/X3Dnodes/SoX3DMovieTexture.h>
 #include <Inventor/X3Dnodes/SoX3DMultiChannelNode.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTexture.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTextureCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DMultiTextureTransform.h>
+#include <Inventor/X3Dnodes/SoX3DNBodyCollidableNode.h>
+#include <Inventor/X3Dnodes/SoX3DNBodyCollisionSpaceNode.h>
 #include <Inventor/X3Dnodes/SoX3DNavigationInfo.h>
 #include <Inventor/X3Dnodes/SoX3DNormal.h>
 #include <Inventor/X3Dnodes/SoX3DNormalInterpolator.h>
@@ -216,6 +227,9 @@
 #include <Inventor/X3Dnodes/SoX3DProximitySensor.h>
 #include <Inventor/X3Dnodes/SoX3DQuadSet.h>
 #include <Inventor/X3Dnodes/SoX3DRectangle2D.h>
+#include <Inventor/X3Dnodes/SoX3DRigidBody.h>
+#include <Inventor/X3Dnodes/SoX3DRigidBodyCollection.h>
+#include <Inventor/X3Dnodes/SoX3DRigidJointNode.h>
 #include <Inventor/X3Dnodes/SoX3DScalarChaser.h>
 #include <Inventor/X3Dnodes/SoX3DScalarDamper.h>
 #include <Inventor/X3Dnodes/SoX3DScalarInterpolator.h>
@@ -233,6 +247,8 @@
 #include <Inventor/X3Dnodes/SoX3DShaderProgram.h>
 #include <Inventor/X3Dnodes/SoX3DShape.h>
 #include <Inventor/X3Dnodes/SoX3DSilhouetteEnhancementVolumeStyle.h>
+#include <Inventor/X3Dnodes/SoX3DSingleAxisHingeJoint.h>
+#include <Inventor/X3Dnodes/SoX3DSliderJoint.h>
 #include <Inventor/X3Dnodes/SoX3DSound.h>
 #include <Inventor/X3Dnodes/SoX3DSoundSourceNode.h>
 #include <Inventor/X3Dnodes/SoX3DSphere.h>
@@ -273,6 +289,7 @@
 #include <Inventor/X3Dnodes/SoX3DTriangleSet2D.h>
 #include <Inventor/X3Dnodes/SoX3DTriangleStripSet.h>
 #include <Inventor/X3Dnodes/SoX3DTwoSidedMaterial.h>
+#include <Inventor/X3Dnodes/SoX3DUniversalJoint.h>
 #include <Inventor/X3Dnodes/SoX3DUnlitGeometryNode.h>
 #include <Inventor/X3Dnodes/SoX3DVertexAttributeNode.h>
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>

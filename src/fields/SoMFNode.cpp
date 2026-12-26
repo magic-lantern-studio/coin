@@ -79,7 +79,26 @@
 // using. What's missing is the SO_MFIELD_VALUE_SOURCE macro, which we
 // need to implement "by hand" so reference counting and auditing
 // comes out correctly.
+#ifdef HAVE_X3D
+PRIVATE_TYPEID_SOURCE(SoMFNode);
+PRIVATE_EQUALITY_SOURCE(SoMFNode);
+
+// The macro below only calls allocValues() to change the size. Nodes which are
+// removed keep their reference then, and still notify this field after it was
+// destroyed. Routes in X3D scenes often make a field shorter.
+const SoMFNode &
+SoMFNode::operator=(const SoMFNode & field)
+{
+  const int newnum = field.getNum();
+  const SbBool notificstate = this->enableNotify(FALSE);
+  this->setNum(newnum);
+  (void)this->enableNotify(notificstate);
+  this->setValues(0, newnum, field.getValues(0));
+  return *this;
+}
+#else // !HAVE_X3D
 SO_MFIELD_REQUIRED_SOURCE(SoMFNode);
+#endif // !HAVE_X3D
 SO_MFIELD_CONSTRUCTOR_SOURCE(SoMFNode);
 SO_MFIELD_MALLOC_SOURCE(SoMFNode, SoNode *);
 // Note that we're using the MALLOC versions (which just does

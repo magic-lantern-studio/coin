@@ -279,6 +279,7 @@ methods(tuple('SFRotation', ['x', 'y', 'z', 'angle'], [0, 1, 0, 0], short, (valu
     const result = product(product(q, [...v, 0]), [-q[0], -q[1], -q[2], q[3]]);
     return make(value[S] ? value[S].type : 'SFVec3f', result.slice(0, 3), null, null);
   },
+  multVec(value) { return this.multiVec(value); }, // the name in VRML97
   slerp(value, t) {
     t = number(t);
     if (t <= 0) return like(this, this[S].raw.slice());

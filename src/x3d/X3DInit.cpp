@@ -97,6 +97,9 @@ so_x3d_init(void)
   SoX3DChaserNode::initClass();
   SoX3DDamperNode::initClass();
   SoX3DPickSensorNode::initClass();
+  SoX3DNBodyCollidableNode::initClass();
+  SoX3DNBodyCollisionSpaceNode::initClass();
+  SoX3DRigidJointNode::initClass();
   SoX3DChildrenNode::initClass();
   SoX3DGroupingNode::initClass();
   SoX3DParticlePhysicsModelNode::initClass();
@@ -124,6 +127,14 @@ so_x3d_init(void)
   SoX3DNurbsControlCurveNode::initClass();
   SoX3DNurbsSurfaceGeometryNode::initClass();
 
+  SoX3DBallJoint::initClass();
+  SoX3DCollidableOffset::initClass();
+  SoX3DCollidableShape::initClass();
+  SoX3DCollisionCollection::initClass();
+  SoX3DCollisionSensor::initClass();
+  SoX3DCollisionSpace::initClass();
+  SoX3DContact::initClass();
+  SoX3DDoubleAxisHingeJoint::initClass();
   SoX3DEnvironmentTextureNode::initClass();
   SoX3DAnchor::initClass();
   SoX3DAppearance::initClass();
@@ -235,6 +246,7 @@ so_x3d_init(void)
   SoX3DMetadataInteger::initClass();
   SoX3DMetadataSet::initClass();
   SoX3DMetadataString::initClass();
+  SoX3DMotorJoint::initClass();
   SoX3DMovieTexture::initClass();
   SoX3DMultiTexture::initClass();
   SoX3DMultiTextureCoordinate::initClass();
@@ -282,6 +294,8 @@ so_x3d_init(void)
   SoX3DProximitySensor::initClass();
   SoX3DQuadSet::initClass();
   SoX3DRectangle2D::initClass();
+  SoX3DRigidBody::initClass();
+  SoX3DRigidBodyCollection::initClass();
   SoX3DScalarChaser::initClass();
   SoX3DScalarDamper::initClass();
   SoX3DScalarInterpolator::initClass();
@@ -296,6 +310,8 @@ so_x3d_init(void)
   SoX3DShape::initClass();
   SoX3DParticleSystem::initClass();
   SoX3DSilhouetteEnhancementVolumeStyle::initClass();
+  SoX3DSingleAxisHingeJoint::initClass();
+  SoX3DSliderJoint::initClass();
   SoX3DSound::initClass();
   SoX3DSphere::initClass();
   SoX3DSphereSensor::initClass();
@@ -331,6 +347,7 @@ so_x3d_init(void)
   SoX3DTriangleSet2D::initClass();
   SoX3DTriangleStripSet::initClass();
   SoX3DTwoSidedMaterial::initClass();
+  SoX3DUniversalJoint::initClass();
   SoX3DViewpoint::initClass();
   SoX3DViewpointGroup::initClass();
   SoX3DViewport::initClass();

@@ -9,6 +9,12 @@ if(HAVE_X3D_SCRIPTING)
   target_compile_definitions(CoinX3DTest PRIVATE HAVE_X3D_SCRIPTING)
   set(_x3d_scripting ecmascript)
 endif()
+if(HAVE_X3D_PHYSICS)
+  target_compile_definitions(CoinX3DTest PRIVATE HAVE_X3D_PHYSICS)
+  set(_x3d_physics rigidbodies contacts collisionsensor joints physicserrors)
+else()
+  set(_x3d_physics nophysics)
+endif()
 foreach(_x3d_case typeinfo nodes fields group io box material interpolator render
                   shapes transform properties interpolators
                   faceset trianglesets quadsets cad lines shapenode rendershapes
@@ -30,6 +36,7 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   geosensors geolod nurbscurve nurbssurface nurbstexcoords nurbstrimming
                   nurbssweeps nurbsset nurbsinterpolators hanimskeleton hanimskin hanimdisplacers
                   particleemitters particlephysics particledrawing particleevents
+                  collidables ${_x3d_physics}
                   binary convert convertvrml
                   ${_x3d_scripting})
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})

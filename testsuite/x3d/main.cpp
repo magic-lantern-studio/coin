@@ -3492,7 +3492,7 @@ void testReadFields()
     { "SFColor", "0.25 0.5 1" }, { "MFColor", "[0 0.5 1, 1 0 0]" }, { "SFColorRGBA", "1 0.5 0 0.25" }, { "MFColorRGBA", "[0 0.5 1 0.25, 1 0 0 1]" },
     { "SFRotation", "0 0 1 0.5" }, { "MFRotation", "[0 0 1 0.5, 1 0 0 -2]" },
     { "SFImage", "2 2 3 0xff0000 0x00ff00 0x0000FF 0x102030" },
-    { "MFMatrix3f", "[1 2 3 4 5 6 7 8 9, 9 8 7 6 5 4 3 2 1]" }, { "MFMatrix4f", "[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16]" }
+    { "SFMatrix3f", "1 2 3 4 5 6 7 8 9" }, { "MFMatrix3f", "[1 2 3 4 5 6 7 8 9, 9 8 7 6 5 4 3 2 1]" }, { "MFMatrix4f", "[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16]" }
   };
   SoTypeList types;
   SoType::getAllDerivedFrom(SoNode::getClassTypeId(), types);
@@ -3554,7 +3554,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 213, "number of node types: " + std::to_string(tested));
+  check(tested == 227, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3752,7 +3752,7 @@ void testReadErrors()
   expectError(c + "Script { inputOutput SFFoo x 1 }", "not a type");
   expectError(c + "Unknown { { }", "no \"}\"");
 
-  expectWarning(c + "Group { } RigidBodyCollection { iterations 2 } RigidBodyCollection { }", "RigidBodyCollection (component RigidBodyPhysics, level 2) is not supported yet", 1);
+  expectWarning(c + "Group { } EspduTransform { entityID 2 } EspduTransform { }", "EspduTransform (component DIS, level 1) is not supported yet", 1);
   expectWarning(c + "Group { } Foo { a [ { \"}\" } ] b 1 }", "There is no node type \"Foo\"");
   expectWarning(c + "Group { children [ Box { } ] }", "Box can not be in the field \"children\" of Group");
   expectWarning(c + "Box { } Group { }", "Box can not be a root node");
@@ -3786,7 +3786,7 @@ void testReadErrors()
   expectWarning(c + "PROTO P [ inputOnly SFBool a ] { Group { } } DEF X P { } DEF T TimeSensor { } ROUTE X.a TO T.loop", "can not send events", 2);
   expectWarning(c + "EXTERNPROTO P [ inputOutput SFFloat a ] \"p.x3dv\" P { a 1 } P { } Group { }", "prototype P could not be found");
   expectWarning(c + "Group { children [ EXTERNPROTO P [ ] [ \"p.x3dv\" ] P { } Group { } ] }", "prototype P could not be found");
-  expectWarning(c + "PROTO P [ ] { RigidBodyCollection { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "RigidBodyCollection (component", 2);
+  expectWarning(c + "PROTO P [ ] { EspduTransform { } } PROTO Q [ ] { Group { children P { } } } Q { } Q { }", "EspduTransform (component", 2);
   {
     // What is wrong in a prototype is only reported once.
     Messages once;
@@ -3800,19 +3800,19 @@ void testReadErrors()
   expectWarning(c + "Inline { url \"none.x3d\" }", "Could not read the file \"none.x3d\"");
   expectWarning(c + "PROTO P [ ] { Group { } IMPORT I.a } P { }", "IMPORT in a prototype is not supported yet");
   // Fields in nodes which are not supported are still read.
-  expectWarning(c + "RigidBodyCollection { gravity 0 -1 0 bodies RigidBody { mass 2 geometry CollidableShape { shape DEF G Shape { } } } } Group { children USE G }",
-                "RigidBodyCollection (component RigidBodyPhysics, level 2)");
+  expectWarning(c + "EspduTransform { translation 0 -1 0 children Transform { scale 2 1 1 children DEF G Shape { } } } Group { children USE G }",
+                "EspduTransform (component DIS, level 1)");
   expectWarning(c + "Script { inputOnly SFTime a inputOutput SFVec3f a 1 2 3 initializeOnly SFBool url TRUE }", "already has a field \"a\"");
   expectWarning("#X3D V4.0 utf8\nPROFILE Core Group { }", "only 3.0 to 3.3");
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nGroup { }", "no PROFILE statement");
   {
     Messages messages;
-    SoX3DScene * scene = readText("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 COMPONENT Geospatial:2 COMPONENT H-Anim:1 COMPONENT ParticleSystems:3 Group { }");
+    SoX3DScene * scene = readText("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 COMPONENT Geospatial:2 COMPONENT H-Anim:1 COMPONENT ParticleSystems:3 COMPONENT RigidBodyPhysics:2 Group { }");
     if (scene) scene->unref();
     check(messages.warnings.empty(), "supported components: " + messages.warnings);
   }
-  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT RigidBodyPhysics:2 Group { }", "component RigidBodyPhysics is not supported yet");
+  expectWarning("#X3D V3.3 utf8\nPROFILE Core COMPONENT DIS:1 Group { }", "component DIS is not supported yet");
   {
     Messages messages;
     User user("COMPONENT EnvironmentalEffects:4 COMPONENT CubeMapTexturing:3 Group { }");
@@ -12309,6 +12309,690 @@ void testParticleEvents()
   check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
 }
 // ---- end hanim
+
+// ---- begin physics
+// There are 60 frames in a second.
+void runBodies(double seconds, int steps = 0) { runParticles(seconds, steps ? steps : SbMax(1, int(seconds * 60 + 0.5))); }
+
+// A body with a sphere, and its collidable node in the scene.
+std::string ballBody(const std::string & name, const std::string & fields, const std::string & geometry = "Sphere { }")
+{
+  return "DEF " + name + " RigidBody { " + fields + " geometry DEF " + name + "Shape CollidableShape { shape Shape { geometry " + geometry + " } } }";
+}
+
+void testCollidables()
+{
+  Messages messages;
+  {
+    User user("Transform { translation 0 5 0 children DEF C CollidableShape { translation 1 2 3 rotation 0 0 1 1.5707963 shape DEF S Shape { geometry Box { size 4 2 2 } } } }");
+    SoX3DCollidableShape * shape = user.get<SoX3DCollidableShape>("C");
+    SbVec3f low, high;
+    const auto box = [&](SoNode * node) {
+      SoGetBoundingBoxAction boxes(SbViewportRegion(100, 100));
+      boxes.apply(node);
+      low = boxes.getBoundingBox().getMin();
+      high = boxes.getBoundingBox().getMax();
+    };
+    box(user.scene);
+    check(near(low, SbVec3f(0, 5, 2)) && near(high, SbVec3f(2, 9, 4)), "place");
+    check(shape->getChildren()->getLength() == 1 && (*shape->getChildren())[0] == shape->shape.getValue(), "child");
+    // Drawn from the front, picked, and with its matrix.
+    SoRayPickAction pick(SbViewportRegion(100, 100));
+    pick.setRay(SbVec3f(1, 8.5f, 20), SbVec3f(0, 0, -1));
+    pick.apply(user.scene);
+    check(pick.getPickedPoint() && near(pick.getPickedPoint()->getPoint(), SbVec3f(1, 8.5f, 4)), "picked");
+    SoSearchAction search;
+    search.setNode(shape->shape.getValue());
+    search.apply(user.scene);
+    check(search.getPath() != NULL, "found");
+    SoGetMatrixAction matrix(SbViewportRegion(100, 100));
+    matrix.apply(search.getPath());
+    SbVec3f moved;
+    matrix.getMatrix().multVecMatrix(SbVec3f(1, 0, 0), moved);
+    check(near(moved, SbVec3f(1, 8, 3)), "matrix");
+    matrix.getInverse().multVecMatrix(moved, moved);
+    check(near(moved, SbVec3f(1, 0, 0)), "inverse");
+    shape->translation.setValue(0, 0, 0);
+    box(user.scene);
+    check(near(low, SbVec3f(-1, 3, -1)), "moved");
+    // Not enabled is still drawn.
+    shape->enabled = FALSE;
+    box(user.scene);
+    check(near(low, SbVec3f(-1, 3, -1)), "not enabled");
+    SoX3DCollidableShape * copy = static_cast<SoX3DCollidableShape *>(shape->copy());
+    copy->ref();
+    check(copy->getChildren()->getLength() == 1 && (*copy->getChildren())[0] == copy->shape.getValue() && copy->shape.getValue() != shape->shape.getValue(), "copy");
+    shape->shape = NULL;
+    check(shape->getChildren()->getLength() == 0, "no child");
+    box(copy);
+    check(near(low, SbVec3f(-1, -2, -1)), "copy has its own");
+    copy->unref();
+  }
+  {
+    User user("CollidableOffset { translation 0 1 0 collidable CollidableOffset { translation 2 0 0 rotation 0 0 1 3.14159265 collidable DEF C CollidableShape { translation 1 0 0 shape Shape { geometry Box { } } } } }");
+    SoGetBoundingBoxAction boxes(SbViewportRegion(100, 100));
+    boxes.apply(user.scene);
+    check(near(boxes.getBoundingBox().getCenter(), SbVec3f(1, 1, 0)), "offsets");
+    checkFresh(user.scene, "collidables");
+  }
+  {
+    User user("DEF R RigidBodyCollection { bodies [ " + ballBody("A", "mass 2 forces [ 1 2 3 4 5 6 ] massDensityModel Box { }") + ballBody("B", "fixed TRUE inertia 1 0 0 0 2 0 0 0 3") + " ] collider CollisionCollection { "
+              "appliedParameters [ \"BOUNCE\" \"SLIP-1\" ] collidables [ USE AShape CollisionSpace { useGeometry TRUE collidables USE BShape } ] } joints [ BallJoint { body1 USE A body2 USE B } "
+              "SingleAxisHingeJoint { axis 0 1 0 body1 USE A } DoubleAxisHingeJoint { axis1 1 0 0 axis2 0 1 0 } UniversalJoint { forceOutput [ \"ALL\" ] } MotorJoint { enabledAxes 2 } SliderJoint { sliderForce 3 } ] }\n"
+              "CollisionSensor { collider CollisionCollection { } }\nGroup { children USE AShape }");
+    checkFresh(user.scene, "bodies");
+    check(user.get<SoX3DRigidBodyCollection>("R")->joints.getNum() == 6, "joints");
+    SoNode * copy = user.scene->copy();
+    copy->ref();
+    copy->unref();
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+#ifndef HAVE_X3D_PHYSICS
+void testNoPhysics()
+{
+  // Everything can be read and drawn, but nothing moves, and there is one message.
+  Messages messages;
+  User user("DEF R RigidBodyCollection { bodies " + ballBody("A", "position 0 3 0") + " }\nCollisionSensor { collider CollisionCollection { collidables USE AShape } }\nDEF R2 RigidBodyCollection { bodies RigidBody { } }");
+  startParticles();
+  runBodies(2);
+  check(user.get<SoX3DRigidBody>("A")->position.getValue() == SbVec3f(0, 3, 0), "does not move");
+  check(messages.warnings.find("HAVE_X3D_PHYSICS") != std::string::npos && messages.warnings.find('\n') == messages.warnings.length() - 1, "one message: " + messages.warnings);
+}
+#else // HAVE_X3D_PHYSICS
+bool about(const SbVec3f & value, const SbVec3f & wanted, float error = 0.02f)
+{
+  return (value - wanted).length() <= error * SbMax(1.0f, wanted.length());
+}
+
+SbVec3f bodyPlace(User & user, const char * name) { return user.get<SoX3DRigidBody>(name)->position.getValue(); }
+
+void checkPlace(User & user, const char * name, const SbVec3f & wanted, const std::string & what, float error = 0.02f)
+{
+  const SbVec3f place = bodyPlace(user, name);
+  check(about(place, wanted, error), what + ": " + eventText(place) + " instead of " + eventText(wanted));
+}
+
+void testRigidBodies()
+{
+  Messages messages;
+  {
+    // Free fall does not depend on the frames. The time for a step can be left over.
+    for (int steps : { 5, 60, 77, 400 }) {
+      User user("RigidBodyCollection { bodies [ " + ballBody("A", "position 0 10 0") + ballBody("B", "position 0 0 0 useGlobalGravity FALSE linearVelocity 1 2 3") +
+                ballBody("C", "useGlobalGravity FALSE mass 2 forces [ 1 0 0 3 0 0 ]") + ballBody("D", "fixed TRUE position 1 1 1 linearVelocity 4 4 4") + " ] }\nGroup { children USE AShape }");
+      startParticles();
+      runBodies(1, steps);
+      checkPlace(user, "A", SbVec3f(0, 10 - 4.9f, 0), "falls");
+      checkPlace(user, "B", SbVec3f(1, 2, 3), "no force");
+      checkPlace(user, "C", SbVec3f(1, 0, 0), "forces");
+      checkPlace(user, "D", SbVec3f(1, 1, 1), "fixed", 0);
+      check(about(user.get<SoX3DRigidBody>("A")->linearVelocity.getValue(), SbVec3f(0, -9.8f, 0)), "velocity");
+      check(user.get<SoX3DCollidableShape>("AShape")->translation.getValue() == bodyPlace(user, "A"), "geometry");
+      check(user.get<SoX3DCollidableShape>("DShape")->translation.getValue() == SbVec3f(1, 1, 1), "geometry of a fixed one");
+    }
+  }
+  {
+    // Rotation: the torque is divided by the inertia.
+    User user("DEF R RigidBodyCollection { gravity 0 0 0 bodies [ " + ballBody("A", "torques 0 0 2 inertia 1 0 0 0 1 0 0 0 4") + ballBody("B", "torques [ 0 1 0 0 1 0 ] mass 3 massDensityModel Sphere { radius 2 }") +
+              ballBody("C", "torques 1 0 0 mass 12 massDensityModel Box { size 1 2 3 }") + ballBody("D", "torques 0 1 0 mass 10 massDensityModel Cone { bottomRadius 1 }") + ballBody("E", "angularVelocity 0 3 0") +
+              ballBody("F", "angularVelocity 0 0 1.5707963 centerOfMass 1 0 0") + " ] }");
+    startParticles();
+    runBodies(1);
+    const auto speed = [&user](const char * name) { return user.get<SoX3DRigidBody>(name)->angularVelocity.getValue(); };
+    check(about(speed("A"), SbVec3f(0, 0, 0.5f)), "inertia: " + eventText(speed("A")));
+    check(about(speed("B"), SbVec3f(0, 2 / 4.8f, 0)), "sphere: " + eventText(speed("B")));
+    check(about(speed("C"), SbVec3f(1 / 13.0f, 0, 0), 1e-3f), "box: " + eventText(speed("C")));
+    check(about(speed("D"), SbVec3f(0, 1 / 3.0f, 0), 5e-3f), "cone: " + eventText(speed("D")));
+    SbVec3f axis;
+    float angle;
+    user.get<SoX3DRigidBody>("E")->orientation.getValue().getValue(axis, angle);
+    check(near(axis, SbVec3f(0, 1, 0)) && std::fabs(angle - 3) < 0.03f, "angle");
+    checkPlace(user, "F", SbVec3f(1, -1, 0), "center of mass");
+    // Setting the place keeps the velocity.
+    SoX3DRigidBody * body = user.get<SoX3DRigidBody>("E");
+    body->position.setValue(5, 0, 0);
+    body->linearVelocity.setValue(0, 1, 0);
+    runBodies(1);
+    checkPlace(user, "E", SbVec3f(5, 1, 0), "set");
+    check(about(speed("E"), SbVec3f(0, 3, 0)), "still turns");
+    // A body which becomes fixed stops, and then goes on with the velocity in the field.
+    body->fixed = TRUE;
+    runBodies(1);
+    checkPlace(user, "E", SbVec3f(5, 1, 0), "becomes fixed");
+    body->fixed = FALSE;
+    runBodies(1);
+    checkPlace(user, "E", SbVec3f(5, 2, 0), "goes on");
+    body->enabled = FALSE;
+    runBodies(1);
+    checkPlace(user, "E", SbVec3f(5, 2, 0), "not enabled");
+    body->enabled = TRUE;
+    user.get<SoX3DRigidBodyCollection>("R")->enabled = FALSE;
+    runBodies(3);
+    checkPlace(user, "E", SbVec3f(5, 2, 0), "collection not enabled");
+    user.get<SoX3DRigidBodyCollection>("R")->enabled = TRUE;
+    startParticles();
+    runBodies(1);
+    checkPlace(user, "E", SbVec3f(5, 3, 0), "enabled again");
+    user.get<SoX3DRigidBodyCollection>("R")->gravity.setValue(2, 0, 0);
+    runBodies(1);
+    checkPlace(user, "E", SbVec3f(6, 4, 0), "gravity", 0.03f);
+  }
+  {
+    // Damping: exp(-factor / mass * time).
+    User user("RigidBodyCollection { gravity 0 0 0 bodies [ " + ballBody("A", "linearVelocity 1 0 0 angularVelocity 0 1 0 autoDamp TRUE linearDampingFactor 1 angularDampingFactor 0.5 mass 2") +
+              ballBody("B", "linearVelocity 1 0 0 linearDampingFactor 1") + ballBody("C", "linearVelocity 1 0 0 autoDamp TRUE linearDampingFactor 1 mass 0.0001") + " ] }");
+    startParticles();
+    runBodies(2);
+    check(std::fabs(user.get<SoX3DRigidBody>("A")->linearVelocity.getValue()[0] - std::exp(-1.0f)) < 5e-3f, "damping");
+    check(std::fabs(user.get<SoX3DRigidBody>("A")->angularVelocity.getValue()[1] - std::exp(-1.0f)) < 5e-3f, "angular damping");
+    check(user.get<SoX3DRigidBody>("B")->linearVelocity.getValue()[0] == 1, "no damping");
+    check(std::fabs(user.get<SoX3DRigidBody>("C")->linearVelocity.getValue()[0]) < 1e-3f, "strong damping");
+  }
+  {
+    // A slow one rests after a while, until something changes.
+    User user("DEF R RigidBodyCollection { gravity 0 0 0 bodies [ " + ballBody("A", "linearVelocity 0.1 0 0 autoDisable TRUE disableLinearSpeed 0.2 disableTime 1") +
+              ballBody("B", "linearVelocity 0.1 0 0") + ballBody("C", "linearVelocity 0.1 0 0 autoDisable TRUE") + " ] }");
+    startParticles();
+    runBodies(3);
+    checkPlace(user, "A", SbVec3f(0.1f, 0, 0), "rests", 2e-3f);
+    check(user.get<SoX3DRigidBody>("A")->linearVelocity.getValue() == SbVec3f(0, 0, 0), "speed is 0");
+    checkPlace(user, "B", SbVec3f(0.3f, 0, 0), "goes on", 2e-3f);
+    checkPlace(user, "C", SbVec3f(0.3f, 0, 0), "no limits", 2e-3f);
+    user.get<SoX3DRigidBody>("A")->forces.setValue(SbVec3f(0, 2, 0));
+    runBodies(1);
+    checkPlace(user, "A", SbVec3f(0.1f, 1, 0), "wakes up");
+    SoX3DRigidBodyCollection * collection = user.get<SoX3DRigidBodyCollection>("R");
+    collection->disableLinearSpeed = 0.5f;
+    collection->autoDisable = TRUE;
+    runBodies(1);
+    const SbVec3f place = bodyPlace(user, "B");
+    runBodies(1);
+    check(bodyPlace(user, "B") == place, "limits of the collection");
+  }
+  {
+    // Routes to and from bodies. The events of a frame are used in it, and there is one for each output.
+    User user("DEF T Transform { } DEF I PositionInterpolator { key [ 0 1 ] keyValue [ 0 0 0 0 8 0 ] }\nRigidBodyCollection { gravity 0 0 0 bodies [ " +
+              ballBody("A", "linearVelocity 1 0 0") + ballBody("B", "fixed TRUE") + " ] }\nROUTE A.position TO T.translation\nROUTE I.value_changed TO B.position");
+    Events events;
+    Recorder<SoSFVec3f> recorder(events, user.get<SoX3DTransform>("T")->translation, "t");
+    startParticles();
+    events.text = "";
+    particleTime += 0.05;
+    setTime(particleTime);
+    check(events.text.find("t=") == 0 && events.text.find("t=", 1) == std::string::npos, "one event: " + events.text);
+    check(user.get<SoX3DTransform>("T")->translation.getValue() == bodyPlace(user, "A"), "route");
+    user.get<SoX3DPositionInterpolator>("I")->set_fraction = 0.5f;
+    runBodies(0.1);
+    check(user.get<SoX3DCollidableShape>("BShape")->translation.getValue() == SbVec3f(0, 4, 0), "moved by a route");
+    // A copy is on its own.
+    SoNode * copy = user.scene->copy();
+    copy->ref();
+    startParticles();
+    runBodies(1);
+    copy->unref();
+    runBodies(1);
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+const std::string groundShape = "DEF Ground CollidableShape { translation 0 -0.5 0 shape Shape { geometry Box { size 50 1 50 } } }";
+
+void testContacts()
+{
+  Messages messages;
+  {
+    // Something without a body does not move. How high it bounces depends on the square of the factor.
+    for (int bounce = 0; bounce < 3; bounce++) {
+      for (const char * parameters : { "", "appliedParameters [ ]" }) {
+        for (const char * ground : { "Box { size 50 1 50 }", "IndexedFaceSet { coordIndex [ 0 1 2 3 -1 ] coord Coordinate { point [ -25 0.5 25 25 0.5 25 25 0.5 -25 -25 0.5 -25 ] } }" }) {
+          User user("RigidBodyCollection { bodies " + ballBody("A", "position 0 6 0") + " collider CollisionCollection { " + parameters + " bounce " + std::to_string(bounce * 0.5) +
+                    " collidables [ USE AShape CollidableShape { translation 0 -0.5 0 shape Shape { geometry " + ground + " } } ] } }");
+          startParticles();
+          runBodies(1.01); // on the ground
+          float highest = 0;
+          for (int i = 0; i < 60; i++) {
+            runBodies(1 / 30.0, 1);
+            highest = SbMax(highest, bodyPlace(user, "A")[1] - 1);
+          }
+          const float wanted = parameters[0] ? 0 : 5 * bounce * bounce * 0.25f;
+          check(std::fabs(highest - wanted) < 0.35f && bodyPlace(user, "A")[1] > 0.8f, "bounce " + std::to_string(bounce) + ground + ": " + std::to_string(highest));
+        }
+      }
+    }
+  }
+  {
+    // On a slope of 45 degrees, it only slides if there is not enough friction. A box on a belt is moved by it.
+    const char * const parameters[] = { "", "appliedParameters \"FRICTION_COEFFICIENT-2\" frictionCoefficients 2 2", "appliedParameters \"FRICTION_COEFFICIENT_2\" frictionCoefficients 0.2 0.2",
+                                        "appliedParameters [ \"FRICTION_COEFFICIENT-2\" \"SPEED-1\" \"SPEED-2\" ] frictionCoefficients 2 2 surfaceSpeed 1 0" };
+    float distances[4];
+    for (int i = 0; i < 4; i++) {
+      const float side = std::sqrt(0.5f);
+      User user("RigidBodyCollection { " + std::string(i < 3 ? "gravity 6.93 -6.93 0" : "") + " bodies " + ballBody("A", "position 0 0.5 0 massDensityModel Box { size 1 1 1 }", "Box { size 1 1 1 }") + " collider CollisionCollection { " + parameters[i] +
+                " collidables [ USE AShape " + groundShape + " ] } }");
+      startParticles();
+      runBodies(1);
+      distances[i] = SbVec2f(bodyPlace(user, "A")[0], bodyPlace(user, "A")[2]).length();
+      check(std::fabs(bodyPlace(user, "A")[1] - 0.5f) < 0.03f && side > 0, "stays on the ground: " + eventText(bodyPlace(user, "A")));
+    }
+    check(std::fabs(distances[0] - 3.465f) < 0.06f, "no friction: " + std::to_string(distances[0]));
+    check(distances[1] < 0.02f, "friction: " + std::to_string(distances[1]));
+    check(std::fabs(distances[2] - 0.8f * 3.465f) < 0.1f, "less friction: " + std::to_string(distances[2]));
+    check(std::fabs(distances[3] - 1) < 0.15f, "belt: " + std::to_string(distances[3]));
+  }
+  {
+    // Boxes on top of each other stay there. They rest after a while.
+    std::string bodies, shapes;
+    for (int i = 0; i < 5; i++) {
+      bodies += ballBody("B" + std::to_string(i), "massDensityModel Box { size 1 1 1 } position 0 " + std::to_string(i + 0.5) + " 0", "Box { size 1 1 1 }");
+      shapes += "USE B" + std::to_string(i) + "Shape ";
+    }
+    User user("RigidBodyCollection { autoDisable TRUE disableLinearSpeed 0.05 disableAngularSpeed 0.05 disableTime 0.5 contactSurfaceThickness 0.001 bodies [ " + bodies + " ] collider CollisionCollection { "
+              "appliedParameters \"FRICTION_COEFFICIENT-2\" frictionCoefficients 1 1 collidables [ " + shapes + groundShape + " ] } }");
+    startParticles();
+    runBodies(5);
+    for (int i = 0; i < 5; i++) checkPlace(user, ("B" + std::to_string(i)).c_str(), SbVec3f(0, i + 0.5f, 0), "stack");
+    check(user.get<SoX3DRigidBody>("B4")->linearVelocity.getValue() == SbVec3f(0, 0, 0), "stack rests");
+    const SbUniqueId id = user.scene->getNodeId();
+    runBodies(1);
+    check(user.scene->getNodeId() == id, "no events");
+  }
+  {
+    // A fixed body which is moved takes others with it, and does not go through them.
+    User user("RigidBodyCollection { bodies [ " + ballBody("A", "position 0 0.5 0 massDensityModel Box { size 1 1 1 }", "Box { size 1 1 1 }") + ballBody("P", "fixed TRUE position 0 -0.5 0", "Box { size 5 1 5 }") +
+              " ] collider CollisionCollection { appliedParameters \"FRICTION_COEFFICIENT-2\" frictionCoefficients 3 3 collidables [ USE AShape USE PShape ] } }");
+    startParticles();
+    for (int i = 1; i <= 120; i++) {
+      user.get<SoX3DRigidBody>("P")->position.setValue(i / 60.0f, i / 60.0f - 0.5f, 0);
+      runBodies(1 / 60.0, 1);
+    }
+    checkPlace(user, "A", SbVec3f(2, 2.5f, 0), "platform", 0.05f);
+    checkPlace(user, "P", SbVec3f(2, 1.5f, 0), "exact place", 0);
+  }
+  {
+    // What is used for collisions: the bounding box of the author, that of a space, the offset, and only enabled ones.
+    const std::string cone = "CollidableShape { translation 0 -1 0 shape Shape { %s geometry Cone { bottomRadius 1 height 2 } } }";
+    const auto rest = [&](const std::string & other, const std::string & body, double seconds = 2) {
+      User user("RigidBodyCollection { bodies DEF A RigidBody { position 0.6 0.6 0 angularDampingFactor 100 autoDamp TRUE inertia 1e6 0 0 0 1e6 0 0 0 1e6 geometry " + body + " } collider CollisionCollection { collidables [ USE S " + other + " ] } }");
+      startParticles();
+      runBodies(seconds);
+      return bodyPlace(user, "A")[1];
+    };
+    const std::string ball = "DEF S CollidableShape { shape Shape { geometry Sphere { radius 0.5 } } }";
+    const auto with = [&cone](const std::string & fields) { std::string text = cone; return text.replace(text.find("%s"), 2, fields); };
+    check(std::fabs(rest(with("bboxSize 4 2 4"), ball) - 0.5f) < 0.02f, "bounding box");
+    check(rest(with(""), ball) < -1, "slides from the cone");
+    check(std::fabs(rest("CollisionSpace { collidables " + with("") + " }", ball) - 0.5f) < 0.02f, "space with boxes");
+    check(rest("CollisionSpace { useGeometry TRUE collidables " + with("") + " }", ball) < -1, "space with geometry");
+    check(rest("CollisionSpace { enabled FALSE collidables " + with("bboxSize 4 2 4") + " }", ball) < -10, "space not enabled");
+    check(std::fabs(rest(groundShape, "DEF S CollidableOffset { translation 0 -7 0 collidable CollidableShape { translation 0 -0.5 0 shape Shape { geometry Sphere { radius 0.5 } } } }", 3) - 1) < 0.02f, "offset");
+    check(rest(groundShape, "DEF S CollidableShape { enabled FALSE shape Shape { geometry Sphere { } } }") < -10, "not enabled");
+    check(rest(groundShape, "DEF S CollidableShape { shape Shape { geometry PointSet { coord Coordinate { point 0 0 0 } } } }") < -10, "points");
+    check(rest(groundShape, "DEF S CollidableShape { }") < -10, "no shape");
+    check(std::fabs(rest(groundShape, "DEF S CollidableShape { shape Shape { geometry Cylinder { radius 0.2 height 1.4 } } }") - 0.7f) < 0.02f, "cylinder");
+    check(std::fabs(rest(groundShape, "DEF S CollidableShape { shape Shape { geometry IndexedFaceSet { coordIndex [ 0 2 1 -1 0 1 3 -1 1 2 3 -1 2 0 3 ] coord Coordinate { point [ -1 0 1 1 0 1 0 0 -1 0 1 0 ] } } } }")) < 0.05f, "triangles");
+  }
+  {
+    // Contacts from outside are used for one frame.
+    User user("DEF R RigidBodyCollection { bodies " + ballBody("A", "linearVelocity 0 -3 0 useGlobalGravity FALSE") + " }");
+    startParticles();
+    SoX3DContact * contact = new SoX3DContact;
+    contact->ref();
+    contact->body2 = user.get<SoX3DRigidBody>("A");
+    contact->bounce = 0.5f;
+    contact->position.setValue(0, -1, 0);
+    contact->depth = 0.01f;
+    user.get<SoX3DRigidBodyCollection>("R")->set_contacts = contact;
+    runBodies(0.1, 10);
+    check(about(user.get<SoX3DRigidBody>("A")->linearVelocity.getValue(), SbVec3f(0, 1.5f, 0), 0.05f), "contact: " + eventText(user.get<SoX3DRigidBody>("A")->linearVelocity.getValue()));
+    user.get<SoX3DRigidBody>("A")->linearVelocity.setValue(0, -3, 0);
+    runBodies(0.1, 10);
+    check(user.get<SoX3DRigidBody>("A")->linearVelocity.getValue() == SbVec3f(0, -3, 0), "only once: " + eventText(user.get<SoX3DRigidBody>("A")->linearVelocity.getValue()));
+    // The normal is from the first body to the second one.
+    contact->body1 = contact->body2.getValue();
+    contact->body2 = NULL;
+    user.get<SoX3DRigidBodyCollection>("R")->set_contacts = contact;
+    runBodies(0.1, 10);
+    check(user.get<SoX3DRigidBody>("A")->linearVelocity.getValue()[1] <= -2.99f, "normal");
+    contact->unref();
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+void testCollisionSensor()
+{
+  Messages messages;
+  {
+    User user("DEF S CollisionSensor { collider DEF C CollisionCollection { bounce 0.25 collidables [ DEF X CollidableShape { translation 0 0.9 0 shape Shape { geometry Sphere { } } } DEF Y CollidableShape { translation 9 0 0 shape Shape { geometry Sphere { } } } " + groundShape + " ] } }");
+    SoX3DCollisionSensor * sensor = user.get<SoX3DCollisionSensor>("S");
+    Events events;
+    Recorder<SoSFBool> recorder(events, sensor->isActive, "a");
+    startParticles();
+    // The second one touches it exactly at its center.
+    user.get<SoX3DCollidableShape>("Y")->translation.setValue(9, 5, 0);
+    runBodies(0.1, 1);
+    check(sensor->isActive.getValue() && events.text == "a=TRUE" && sensor->contacts.getNum() == 1 && sensor->intersections.getNum() == 2, "active: " + events.text);
+    const SoX3DContact * contact = static_cast<SoX3DContact *>(sensor->contacts[0]);
+    check(contact->isOfType(SoX3DContact::getClassTypeId()) && contact->geometry1.getValue() == user.get<SoNode>("X") && contact->geometry2.getValue() == user.get<SoNode>("Ground"), "geometry");
+    check(contact->body1.getValue() == NULL && contact->body2.getValue() == NULL && contact->bounce.getValue() == 0.25f, "values");
+    check(near(contact->contactNormal.getValue(), SbVec3f(0, -1, 0)) && std::fabs(contact->depth.getValue() - 0.1f) < 1e-3f, "normal: " + eventText(contact->contactNormal.getValue()));
+    check(std::fabs(contact->position.getValue()[0]) < 1e-3f && std::fabs(contact->position.getValue()[1]) < 0.11f, "position");
+    check(std::fabs(contact->frictionDirection.getValue().dot(contact->contactNormal.getValue())) < 1e-5f, "direction");
+    // Each frame has an event, with the nodes of the one before if they are not used.
+    int changes = 0;
+    SoFieldSensor counter([](void * data, SoSensor *) { ++*static_cast<int *>(data); }, &changes);
+    counter.setPriority(0);
+    counter.attach(&sensor->contacts);
+    SoNode * kept = sensor->contacts[0];
+    runBodies(1, 5);
+    check(changes >= 5 && events.text == "a=TRUE", "each frame: " + std::to_string(changes));
+    check(sensor->contacts[0] == kept, "used again");
+    kept->ref();
+    runBodies(1, 1);
+    check(sensor->contacts[0] != kept, "not used again");
+    kept->unref();
+    user.get<SoX3DCollidableShape>("X")->translation.setValue(0, 3, 0);
+    runBodies(0.1, 1);
+    check(events.text == "a=TRUE a=FALSE" && sensor->contacts.getNum() == 0 && sensor->intersections.getNum() == 0, "not active: " + events.text);
+    changes = 0;
+    runBodies(1, 5);
+    check(changes == 0, "nothing");
+    user.get<SoX3DCollidableShape>("X")->translation.setValue(0, 0.5f, 0);
+    runBodies(0.1, 1);
+    user.get<SoX3DCollisionCollection>("C")->enabled = FALSE;
+    runBodies(0.1, 1);
+    check(events.text == "a=TRUE a=FALSE a=TRUE a=FALSE", "collection not enabled: " + events.text);
+    user.get<SoX3DCollisionCollection>("C")->enabled = TRUE;
+    runBodies(0.1, 1);
+    sensor->enabled = FALSE;
+    runBodies(0.1, 1);
+    check(events.text == "a=TRUE a=FALSE a=TRUE a=FALSE a=TRUE a=FALSE", "not enabled: " + events.text);
+  }
+  {
+    // Bodies, and the contacts are sent back to them. Those which are connected are not reported.
+    for (int joint = 0; joint < 2; joint++) {
+      User user("DEF R RigidBodyCollection { bodies [ " + ballBody("A", "position 0 6 0") + ballBody("B", "position 1.9 6 0 useGlobalGravity FALSE") + " ] " +
+                (joint ? "joints SliderJoint { axis 0 1 0 body1 USE A body2 USE B minSeparation 1 maxSeparation 0 }" : "") +
+                " }\nDEF S CollisionSensor { collider CollisionCollection { bounce 1 collidables [ USE AShape USE BShape " + groundShape + " ] } }\nROUTE S.contacts TO R.set_contacts");
+      SoX3DCollisionSensor * sensor = user.get<SoX3DCollisionSensor>("S");
+      startParticles();
+      runBodies(0.1, 1);
+      check(sensor->isActive.getValue() == !joint, "connected");
+      if (joint) continue;
+      const SoX3DContact * contact = static_cast<SoX3DContact *>(sensor->contacts[0]);
+      check(contact->body1.getValue() == user.get<SoNode>("A") && contact->body2.getValue() == user.get<SoNode>("B"), "bodies");
+      user.get<SoX3DRigidBody>("B")->enabled = FALSE;
+      user.get<SoX3DRigidBody>("B")->position.setValue(20, 0, 0);
+      user.get<SoX3DRigidBody>("A")->position.setValue(0, 6, 0);
+      user.get<SoX3DRigidBody>("A")->linearVelocity.setValue(0, 0, 0);
+      user.get<SoX3DRigidBody>("A")->angularVelocity.setValue(0, 0, 0);
+      float lowest = 9;
+      for (int i = 0; i < 122; i++) {
+        runBodies(1 / 60.0, 1);
+        lowest = SbMin(lowest, bodyPlace(user, "A")[1]);
+      }
+      checkPlace(user, "A", SbVec3f(bodyPlace(user, "A")[0], 6, 0), "comes back", 0.1f);
+      check(lowest > 0.7f && lowest < 1.1f, "touches the ground");
+    }
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+void testJoints()
+{
+  Messages messages;
+  const auto scene = [](const std::string & fields1, const std::string & fields2, const std::string & joint, const std::string & gravity = "0 0 0") {
+    return "DEF R RigidBodyCollection { gravity " + gravity + " bodies [ " + ballBody("A", fields1) + ballBody("B", fields2) + " ] joints DEF J " + joint + " }";
+  };
+  {
+    // A pendulum: the distance does not change.
+    User user(scene("position 2 0 0", "fixed TRUE", "BallJoint { body1 USE A body2 USE B anchorPoint 0 0 0 forceOutput \"ALL\" }", "0 -9.8 0"));
+    startParticles();
+    bool low = false;
+    for (int i = 0; i < 300; i++) {
+      runBodies(1 / 60.0, 1);
+      const SbVec3f place = bodyPlace(user, "A");
+      check(std::fabs(place.length() - 2) < 0.02f && std::fabs(place[2]) < 1e-3f, "distance: " + eventText(place));
+      if (place[1] < -1.9f) low = true;
+    }
+    check(low, "swings");
+    const SoX3DBallJoint * joint = user.get<SoX3DBallJoint>("J");
+    check(about(joint->body1AnchorPoint.getValue(), SbVec3f(0, 0, 0)) && about(joint->body2AnchorPoint.getValue(), SbVec3f(0, 0, 0)), "anchor");
+    // Without the joint, it falls.
+    user.get<SoX3DRigidBodyCollection>("R")->joints.setNum(0);
+    runBodies(2);
+    check(bodyPlace(user, "A").length() > 5, "removed");
+  }
+  {
+    // One body, and the world.
+    for (int second = 0; second < 2; second++) {
+      User user(scene("position 2 0 0", "position 9 9 9", std::string("BallJoint { ") + (second ? "body2" : "body1") + " USE A }", "0 -9.8 0"));
+      startParticles();
+      runBodies(3.3);
+      check(std::fabs(bodyPlace(user, "A").length() - 2) < 0.02f, "world");
+      check(user.get<SoX3DBallJoint>("J")->body1AnchorPoint.getValue() == SbVec3f(0, 0, 0), "no output");
+    }
+  }
+  {
+    // A hinge: angle and speed, and the limits.
+    User user(scene("angularVelocity 0 0 0.5", "fixed TRUE", "SingleAxisHingeJoint { body1 USE A body2 USE B axis 0 0 3 forceOutput [ \"angle\" \"angleRate\" ] maxAngle 1 }"));
+    startParticles();
+    const SoX3DSingleAxisHingeJoint * joint = user.get<SoX3DSingleAxisHingeJoint>("J");
+    runBodies(1);
+    check(std::fabs(joint->angle.getValue() - 0.5f) < 0.01f && std::fabs(joint->angleRate.getValue() - 0.5f) < 0.01f, "angle: " + std::to_string(joint->angle.getValue()));
+    runBodies(3);
+    check(std::fabs(joint->angle.getValue() - 1) < 0.02f && std::fabs(joint->angleRate.getValue()) < 0.01f, "limit: " + std::to_string(joint->angle.getValue()));
+    user.get<SoX3DRigidBody>("A")->angularVelocity.setValue(0, 0, -1);
+    user.get<SoX3DRigidBody>("A")->torques.setValue(SbVec3f(3, 0, 0));
+    runBodies(1);
+    check(std::fabs(joint->angle.getValue()) < 0.03f, "back: " + std::to_string(joint->angle.getValue()));
+    SbVec3f axis;
+    user.get<SoX3DRigidBody>("A")->orientation.getValue().multVec(SbVec3f(0, 0, 1), axis);
+    check(about(axis, SbVec3f(0, 0, 1)), "only one axis");
+  }
+  {
+    // A slider: a positive force moves the bodies apart, for any order and axis.
+    for (int i = 0; i < 4; i++) {
+      User user(scene(i & 1 ? "position 3 0 0" : "position -3 0 0", "fixed TRUE", std::string("SliderJoint { body1 USE A body2 USE B sliderForce 2 axis ") + (i & 2 ? "1" : "-1") + " 0 0 maxSeparation 5 forceOutput \"ALL\" }", "0 -9.8 0"));
+      startParticles();
+      runBodies(1);
+      const SoX3DSliderJoint * joint = user.get<SoX3DSliderJoint>("J");
+      checkPlace(user, "A", SbVec3f(i & 1 ? 4.0f : -4.0f, 0, 0), "slider");
+      check(std::fabs(joint->separation.getValue() - 1) < 0.02f && std::fabs(joint->separationRate.getValue() - 2) < 0.03f, "separation: " + std::to_string(joint->separation.getValue()));
+      runBodies(3);
+      checkPlace(user, "A", SbVec3f(i & 1 ? 8.0f : -8.0f, 0, 0), "largest separation");
+      user.get<SoX3DSliderJoint>("J")->sliderForce = -20;
+      runBodies(3);
+      checkPlace(user, "A", SbVec3f(i & 1 ? 3.0f : -3.0f, 0, 0), "smallest separation");
+      user.get<SoX3DSliderJoint>("J")->minSeparation = 9;
+      runBodies(1);
+      check(joint->separation.getValue() < -5, "no limits");
+    }
+  }
+  {
+    // The axes of a wheel: a motor for each.
+    User user(scene("fixed TRUE", "position 1 0 0 massDensityModel Sphere { }", "DoubleAxisHingeJoint { body1 USE A body2 USE B anchorPoint 1 0 0 axis1 0 1 0 axis2 0 0 1 desiredAngularVelocity2 2 maxTorque2 50 forceOutput \"ALL\" }"));
+    startParticles();
+    runBodies(1);
+    SoX3DDoubleAxisHingeJoint * joint = user.get<SoX3DDoubleAxisHingeJoint>("J");
+    check(std::fabs(std::fabs(joint->hinge2AngleRate.getValue()) - 2) < 0.02f && std::fabs(joint->hinge1Angle.getValue()) < 0.01f, "motor 2: " + std::to_string(joint->hinge2AngleRate.getValue()));
+    check(about(joint->body1Axis.getValue(), SbVec3f(0, 1, 0)) && about(joint->body2Axis.getValue(), SbVec3f(0, 0, 1)), "axes");
+    checkPlace(user, "B", SbVec3f(1, 0, 0), "place of the wheel");
+    joint->desiredAngularVelocity1 = 1;
+    joint->maxTorque1 = 50;
+    joint->maxAngle1 = 0.5f;
+    joint->minAngle1 = -0.5f;
+    joint->desiredAngularVelocity2 = 0;
+    runBodies(2);
+    check(std::fabs(std::fabs(joint->hinge1Angle.getValue()) - 0.5f) < 0.03f, "limit of the first axis: " + std::to_string(joint->hinge1Angle.getValue()));
+    check(std::fabs(joint->body2Axis.getValue()[1]) < 0.01f && std::fabs(joint->body2Axis.getValue()[0]) > 0.4f, "second axis is turned");
+  }
+  {
+    // The rotation of the first one about its axis is that of the second one.
+    User user(scene("angularVelocity 1 0 0 massDensityModel Sphere { }", "position 4 0 0 angularVelocity 0 0 0 massDensityModel Sphere { }", "UniversalJoint { body1 USE A body2 USE B anchorPoint 2 0 0 axis1 0 1 0 axis2 0 0 1 forceOutput [ \"body1Axis\" \"body2Axis\" ] }"));
+    startParticles();
+    runBodies(2);
+    check(about(user.get<SoX3DRigidBody>("B")->angularVelocity.getValue(), SbVec3f(0.5f, 0, 0), 0.05f), "shaft: " + eventText(user.get<SoX3DRigidBody>("B")->angularVelocity.getValue()));
+    const SoX3DUniversalJoint * joint = user.get<SoX3DUniversalJoint>("J");
+    check(std::fabs(joint->body1Axis.getValue().dot(joint->body2Axis.getValue())) < 0.01f && joint->body1Axis.getValue().length() > 0.99f, "perpendicular");
+    check(joint->body1AnchorPoint.getValue() == SbVec3f(0, 0, 0), "not wanted");
+  }
+  {
+    // A motor turns the bodies in opposite directions.
+    for (int automatic = 0; automatic < 2; automatic++) {
+      User user(scene("", "position 5 0 0", "MotorJoint { body1 USE A body2 USE B motor1Axis 0 0 2 axis1Torque 0.5 motor2Axis 0 0 1 axis2Torque 0.25 axis1Angle 0.75 forceOutput [ \"motor1Angle\" \"motor1AngleRate\" ] autoCalc " + std::string(automatic ? "TRUE" : "FALSE") + " }"));
+      startParticles();
+      runBodies(1);
+      const float speed = automatic ? 0.75f : 0.5f;
+      check(about(user.get<SoX3DRigidBody>("A")->angularVelocity.getValue(), SbVec3f(0, 0, speed)) && about(user.get<SoX3DRigidBody>("B")->angularVelocity.getValue(), SbVec3f(0, 0, -speed)), "motor");
+      const SoX3DMotorJoint * joint = user.get<SoX3DMotorJoint>("J");
+      check(std::fabs(joint->motor1AngleRate.getValue() - 2 * speed) < 0.03f && std::fabs(joint->motor1Angle.getValue() - 0.75f) < 0.03f, "motor angle: " + std::to_string(joint->motor1Angle.getValue()));
+      checkPlace(user, "B", SbVec3f(5, 0, 0), "not connected", 0);
+      user.get<SoX3DMotorJoint>("J")->enabledAxes = 0;
+      runBodies(1);
+      check(automatic || about(user.get<SoX3DRigidBody>("A")->angularVelocity.getValue(), SbVec3f(0, 0, speed)), "no axes");
+    }
+  }
+  {
+    // A long chain, exact or not.
+    for (int exact = 0; exact < 2; exact++) {
+      std::string bodies, joints;
+      for (int i = 0; i < 20; i++) {
+        const std::string name = "C" + std::to_string(i);
+        bodies += ballBody(name, "massDensityModel Sphere { radius 0.5 } position " + std::to_string(i + 1) + " 0 0", "Sphere { radius 0.5 }");
+        joints += "BallJoint { anchorPoint " + std::to_string(i + 0.5) + " 0 0 body1 USE " + name + (i ? " body2 USE C" + std::to_string(i - 1) : "") + " } ";
+      }
+      User user("RigidBodyCollection { iterations 50 preferAccuracy " + std::string(exact ? "TRUE" : "FALSE") + " bodies [ " + bodies + " ] joints [ " + joints + " ] }");
+      startParticles();
+      runBodies(3);
+      for (int i = 1; i < 20; i++) {
+        const float distance = (bodyPlace(user, ("C" + std::to_string(i)).c_str()) - bodyPlace(user, ("C" + std::to_string(i - 1)).c_str())).length();
+        check(distance < (exact ? 1.02f : 1.2f), "chain: " + std::to_string(distance));
+      }
+      check(bodyPlace(user, "C19")[1] < -5, "chain falls");
+    }
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+void testPhysicsErrors()
+{
+  Messages messages;
+  {
+    // Values which are not useful must not stop the program.
+    const char * const bodies[] = { "mass 0", "mass -1", "mass 1e38", "inertia 0 0 0 0 0 0 0 0 0", "inertia -1 2 3 4 5 6 7 8 9", "inertia 1 9 0 9 1 0 0 0 1", "massDensityModel Box { size 0 0 0 }", "massDensityModel Sphere { radius -1 }", "massDensityModel Cone { bottomRadius 0 height 0 }",
+                                    "position 1e38 1e38 1e38", "linearVelocity 1e38 0 0", "angularVelocity 0 1e38 1e10", "forces 1e38 1e38 1e38", "torques [ 1e38 0 0 1e38 0 0 ]", "centerOfMass 1e30 0 0", "orientation 0 0 0 0", "useFiniteRotation TRUE",
+                                    "useFiniteRotation TRUE finiteRotationAxis 1e20 0 1 angularVelocity 100 1000 3", "autoDamp TRUE linearDampingFactor 1e30 angularDampingFactor -4", "autoDisable TRUE disableTime -1 disableLinearSpeed 1e30" };
+    const char * const collections[] = { "", "errorCorrection -3 constantForceMix 0", "errorCorrection 9 constantForceMix 1e30 iterations -5", "gravity 1e38 0 1e38", "maxCorrectionSpeed 0 contactSurfaceThickness 1e30", "preferAccuracy TRUE constantForceMix 0 iterations 0" };
+    for (const char * body : bodies) {
+      for (const char * collection : collections) {
+        User user("DEF R RigidBodyCollection { " + std::string(collection) + " bodies [ " + ballBody("A", body) + ballBody("B", "position 1 0.1 0", "Box { }") + " ] joints [ BallJoint { body1 USE A body2 USE B } ] "
+                  "collider CollisionCollection { collidables [ USE AShape " + groundShape + " ] } }");
+        startParticles();
+        runBodies(0.5, 10);
+        const SbVec3f place = bodyPlace(user, "A");
+        check(std::isfinite(place[0] + place[1] + place[2]), std::string(body) + " " + collection + ": " + eventText(place));
+      }
+    }
+  }
+  {
+    const char * const shapes[] = { "Box { size 0 0 0 }", "Box { size -1 -1 -1 }", "Sphere { radius 0 }", "Cylinder { radius 0 height -1 }", "Sphere { radius 1e38 }", "IndexedFaceSet { }", "IndexedFaceSet { coordIndex [ 0 0 0 ] coord Coordinate { point 0 0 0 } }",
+                                    "IndexedFaceSet { coordIndex [ 0 1 2 ] coord Coordinate { point [ 0 0 0 1e38 0 0 0 1e38 0 ] } }", "Text { string \"abc\" }", "ElevationGrid { xDimension 3 zDimension 3 height [ 0 1 0 1 0 1 0 1 0 ] }", "Cone { }", "Rectangle2D { }" };
+    for (const char * shape : shapes) {
+      User user("DEF R RigidBodyCollection { bodies [ " + ballBody("A", "position 0 1 0", shape) + ballBody("B", "position 0 2 0", shape) + " ] collider CollisionCollection { appliedParameters [ \"FOO\" \"BOUNCE\" \"USER_FRICTION\" \"FRICTION_COEFFICIENT-2\" \"ERROR_REDUCTION\" "
+                "\"CONSTANT_FORCE\" \"SPEED-1\" \"SPEED-2\" \"SLIP-1\" \"SLIP-2\" ] frictionCoefficients 1e38 -1 slipFactors 1e38 -3 bounce 7 softnessErrorCorrection 5 softnessConstantForceMix -1 surfaceSpeed 1e38 0 collidables [ USE AShape USE BShape CollidableShape { shape Shape { geometry " + shape +
+                " } } " + groundShape + " ] } }\nCollisionSensor { collider CollisionCollection { collidables [ USE AShape USE AShape USE BShape ] } }");
+      startParticles();
+      runBodies(0.5, 10);
+      const SbVec3f place = bodyPlace(user, "B");
+      check(std::isfinite(place[0] + place[1] + place[2]), std::string(shape) + ": " + eventText(place));
+    }
+  }
+  {
+    // Joints without useful bodies or axes.
+    const char * const ends[] = { "", "body1 USE A body2 USE A", "body1 USE A body2 RigidBody { }", "body1 USE B", "body2 USE B body1 USE A", "body1 USE A", "body2 USE A" };
+    const char * const joints[] = { "BallJoint {", "SingleAxisHingeJoint { minAngle 3 maxAngle -3", "SingleAxisHingeJoint { axis 1e30 0 0 stopBounce 9", "DoubleAxisHingeJoint {", "DoubleAxisHingeJoint { axis1 1 0 0 axis2 1 0 0 maxTorque1 1e38 desiredAngularVelocity1 1e38 suspensionForce -1", "UniversalJoint {",
+                                    "UniversalJoint { axis1 1 1 0 axis2 1 1 0", "SliderJoint { axis 0 0 0 sliderForce 1e38 maxSeparation -1e38 minSeparation -1e38", "MotorJoint { enabledAxes 99 axis1Torque 1e38 motor1Axis 0 1 0", "MotorJoint { autoCalc TRUE motor2Axis 0 0 0 motor3Axis 1e30 0 0 axis3Torque 1" };
+    for (const char * joint : joints) {
+      for (const char * end : ends) {
+        User user("DEF R RigidBodyCollection { bodies [ " + ballBody("A", "position 0 1 0") + ballBody("B", "fixed TRUE") + " ] joints [ " + joint + " forceOutput \"ALL\" " + end + " } ] }");
+        startParticles();
+        runBodies(0.5, 10);
+        const SbVec3f place = bodyPlace(user, "A");
+        check(std::isfinite(place[0] + place[1] + place[2]), std::string(joint) + " " + end + ": " + eventText(place));
+      }
+    }
+  }
+  {
+    // The nodes are removed while they are used, in any order.
+    User user("DEF R RigidBodyCollection { bodies [ " + ballBody("A", "position 0 3 0") + ballBody("B", "fixed TRUE") + ballBody("C", "position 0 6 0") + " ] joints [ BallJoint { body1 USE A body2 USE B } BallJoint { body1 USE C body2 USE A } ] collider CollisionCollection { collidables [ USE AShape USE BShape USE CShape ] } }\n"
+              "DEF S CollisionSensor { collider CollisionCollection { collidables [ USE AShape USE BShape USE CShape ] } }\nROUTE S.contacts TO R.set_contacts");
+    SoX3DRigidBodyCollection * collection = user.get<SoX3DRigidBodyCollection>("R");
+    startParticles();
+    runBodies(1);
+    collection->bodies.deleteValues(0, 1);
+    runBodies(1);
+    collection->bodies.set1Value(1, new SoX3DRigidBody);
+    collection->joints.deleteValues(0, 1);
+    runBodies(1);
+    collection->collider = NULL;
+    runBodies(1);
+    collection->bodies.setNum(0);
+    runBodies(1);
+    collection->joints.setNum(0);
+    collection->bodies.set1Value(0, NULL);
+    runBodies(1);
+    // By a sensor, during the simulation.
+    SoX3DRigidBody * body = new SoX3DRigidBody;
+    collection->bodies.setValue(body);
+    SoFieldSensor sensor([](void * data, SoSensor *) { static_cast<SoX3DRigidBodyCollection *>(data)->bodies.setNum(0); }, collection);
+    sensor.setPriority(0);
+    sensor.attach(&body->position);
+    startParticles();
+    runBodies(1);
+    check(collection->bodies.getNum() == 0, "removed by a sensor");
+  }
+  {
+    // A field with nodes which gets fewer of them by a route must forget the others.
+    User user("DEF A Group { children [ Group { } DEF X Group { } ] } DEF B Transform { }\nROUTE A.children TO B.children");
+    SoX3DTransform * other = user.get<SoX3DTransform>("B");
+    SoNode * node = user.get<SoX3DGroup>("X");
+    node->ref();
+    check(other->children.getNum() == 0 || other->children.getNum() == 2, "route");
+    user.get<SoX3DGroup>("A")->children.touch();
+    check(other->children.getNum() == 2, "two nodes");
+    user.get<SoX3DGroup>("A")->children.setNum(1);
+    check(other->children.getNum() == 1, "one node");
+    const int references = node->getRefCount();
+    SoMFNode * two = new SoMFNode, one;
+    two->set1Value(0, node);
+    two->set1Value(1, node);
+    one.set1Value(0, node);
+    *two = one;
+    check(two->getNum() == 1 && node->getRefCount() == references + 2, "fewer values");
+    // Growing again does not use what was removed.
+    SoNode * added = new SoX3DGroup;
+    added->ref();
+    SoMFNode more;
+    for (int i = 0; i < 9; i++) more.set1Value(i, added);
+    two->setNum(0);
+    *two = more;
+    *two = one;
+    *two = more;
+    check(two->getNum() == 9 && (*two)[8] == added && added->getRefCount() == 19 && node->getRefCount() == references + 1, "more values");
+    delete two;
+    more.setNum(0);
+    check(added->getRefCount() == 1, "deleted");
+    added->unref();
+    one.setNum(0);
+    node->touch();
+    node->unref();
+  }
+  check(messages.errors.empty(), messages.errors);
+}
+#endif // HAVE_X3D_PHYSICS
+// ---- end physics
 } // namespace
 
 int main(int argc, char ** argv)
@@ -12353,6 +13037,13 @@ int main(int argc, char ** argv)
     { "hanimskeleton", testHAnimSkeleton }, { "hanimskin", testHAnimSkin }, { "hanimdisplacers", testHAnimDisplacers },
     { "particleemitters", testParticleEmitters }, { "particlephysics", testParticlePhysics }, { "particledrawing", testParticleDrawing },
     { "particleevents", testParticleEvents },
+    { "collidables", testCollidables },
+#ifdef HAVE_X3D_PHYSICS
+    { "rigidbodies", testRigidBodies }, { "contacts", testContacts }, { "collisionsensor", testCollisionSensor }, { "joints", testJoints },
+    { "physicserrors", testPhysicsErrors },
+#else // !HAVE_X3D_PHYSICS
+    { "nophysics", testNoPhysics },
+#endif // !HAVE_X3D_PHYSICS
 #ifdef HAVE_X3D_SCRIPTING
   { "ecmascript", testEcmaScript },
 #endif // HAVE_X3D_SCRIPTING

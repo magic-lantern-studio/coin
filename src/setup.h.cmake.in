@@ -47,6 +47,17 @@
 #cmakedefine HAVE_X3D_SCRIPTING
 
 /***************************************************************************
+ * HAVE_X3D_PHYSICS
+ *
+ * If you want to simulate the rigid bodies in X3D scenes, set this define.
+ * It needs HAVE_X3D and the Open Dynamics Engine (ODE).
+ *
+ * Default is to have this disabled.
+ */
+
+#cmakedefine HAVE_X3D_PHYSICS
+
+/***************************************************************************
  * HAVE_NODEKITS
  *
  * If you want to disable nodekits in Coin, do not set this define.
