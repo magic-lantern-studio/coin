@@ -994,7 +994,7 @@ struct Triangles {
   std::vector<SbColor> colors;
   std::vector<SbVec4f> texcoords;
   std::vector<int> faces;
-  int lines, numpoints;
+  int lines, numpoints, thin; // thin: triangles which are only a line, or almost
 };
 
 void addVertices(Triangles * t, SoCallbackAction * action, const SoPrimitiveVertex * const * v, int num)
@@ -1014,6 +1014,8 @@ void addTriangle(void * data, SoCallbackAction * action, const SoPrimitiveVertex
                  const SoPrimitiveVertex * b, const SoPrimitiveVertex * c)
 {
   const SoPrimitiveVertex * v[] = { a, b, c };
+  const SbVec3f ab = b->getPoint() - a->getPoint(), ac = c->getPoint() - a->getPoint();
+  if (ab.cross(ac).length() <= 2e-5f * SbMax(ab.sqrLength(), ac.sqrLength())) static_cast<Triangles *>(data)->thin++;
   addVertices(static_cast<Triangles *>(data), action, v, 3);
 }
 void addLine(void * data, SoCallbackAction * action, const SoPrimitiveVertex * a, const SoPrimitiveVertex * b)
@@ -1031,7 +1033,7 @@ void addPoint(void * data, SoCallbackAction * action, const SoPrimitiveVertex * 
 Triangles getTriangles(SoNode * node)
 {
   Triangles t;
-  t.lines = t.numpoints = 0;
+  t.lines = t.numpoints = t.thin = 0;
   SoCallbackAction action;
   action.addTriangleCallback(SoShape::getClassTypeId(), addTriangle, &t);
   action.addLineSegmentCallback(SoShape::getClassTypeId(), addLine, &t);
@@ -7420,7 +7422,10 @@ SoX3DScene * convert(const std::string & text, std::string * warnings = NULL)
   const Triangles before = getTriangles(root), after = getTriangles(scene);
   root->unref();
   if (!warnings) {
-    check(before.points.size() == after.points.size(), "number of points: " + std::to_string(after.points.size()) + " instead of " +
+    // X3D text leaves out the triangles of a character which are only a line. How
+    // many there are depends on the font.
+    const size_t missing = before.points.size() - after.points.size();
+    check(after.points.size() <= before.points.size() && missing % 3 == 0 && missing / 3 <= size_t(before.thin), "number of points: " + std::to_string(after.points.size()) + " instead of " +
           std::to_string(before.points.size()) + " for " + text);
   }
   return scene;
