@@ -23,6 +23,17 @@ cmake --build x3d-examples
 They are also built with Coin itself if `COIN_BUILD_EXAMPLES` and `HAVE_X3D` are on. The other
 examples of Coin are built then too, and need GLFW, Qt and SDL3.
 
+## Java
+
+`java/Viewer.java` is a small viewer in Java. It needs Coin with `HAVE_X3D_JAVA`:
+
+```sh
+javac -cp /usr/local/share/Coin/java/coin-x3d.jar -d . examples/x3d/java/Viewer.java
+java --enable-native-access=ALL-UNNAMED -cp /usr/local/share/Coin/java/coin-x3d.jar:. Viewer examples/x3d/scenes/hello.x3dv
+```
+
+`src/x3d/java/README.md` describes scripts and applications in Java.
+
 ## Scenes
 
 | File in `scenes` | What it shows |

@@ -40,13 +40,18 @@ import org.web3d.x3d.sai.X3DRoute;
 final class Route implements X3DRoute {
     private final Handle handle;
 
-    Route(long value) {
+    private Route(long value) {
         this.handle = new Handle(value);
     }
 
+    static X3DRoute wrap(long value) {
+        return (X3DRoute) Application.guard(new Route(value));
+    }
+
     static long getHandle(X3DRoute route) {
-        if (!(route instanceof Route)) throw new InvalidRouteException("This is not a route of Coin.");
-        return ((Route) route).handle.get();
+        Object object = Application.unwrap(route);
+        if (!(object instanceof Route)) throw new InvalidRouteException("This is not a route of Coin.");
+        return ((Route) object).handle.get();
     }
 
     @Override

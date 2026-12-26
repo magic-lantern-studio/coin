@@ -185,6 +185,35 @@ final class Native {
 
     static native void browserListen(boolean on);
 
+    // *** Applications, see Application and CoinComponent
+    /** The only one which is found by its name. Returns false if a program in C++ uses Coin already. */
+    static native boolean register();
+
+    /** The other functions are for this viewer until leave(). It can be 0. */
+    static native void enter(long viewer);
+
+    static native void leave();
+
+    /** Does what the scenes want at this time. */
+    static native void update();
+
+    static native void allowJava(boolean on);
+
+    static native long viewerCreate(CoinBrowser browser);
+
+    static native void viewerDestroy(long viewer);
+
+    static native boolean viewerIsChanged();
+
+    /** The pixels are red, green and blue in one number, from the top. Returns false if OpenGL can not be used. */
+    static native boolean viewerDraw(int width, int height, int[] pixels);
+
+    static native void viewerMouse(int type, int button, int x, int y, int modifiers, double wheel);
+
+    static native void viewerKey(int code, int character, boolean down, int modifiers);
+
+    static native void viewerUpdate(boolean begin);
+
     /** Prints a problem of the script. */
     static native void postError(String text);
 }

@@ -44,10 +44,65 @@
 
 #ifdef HAVE_X3D_JAVA
 
+#include <memory>
+
+#include <Inventor/SbBox3f.h>
+#include <Inventor/SbVec2s.h>
+#include <Inventor/SoSceneManager.h>
+#include <Inventor/X3Dnodes/SoX3DBrowser.h>
+
+class SoDirectionalLight;
+class SoEvent;
+class SoOffscreenRenderer;
+class SoPerspectiveCamera;
+class SoSeparator;
+
 // Runs scripts in Java, see src/x3d/java/README.md.
 class SoX3DJava {
 public:
   static void init(void);
+};
+
+// Draws a scene to an image, and gets the events of the component which shows it.
+class SoX3DJavaViewer {
+public:
+  enum MouseType { MOVED, PRESSED, RELEASED, WHEEL };
+
+  SoX3DJavaViewer(void);
+  ~SoX3DJavaViewer();
+
+  static void init(void);
+
+  SoX3DBrowser * getBrowser(void) { return &this->browser; }
+  SbBool isChanged(void) const { return this->changed && this->updates == 0; }
+  // The rows start at the top. Returns FALSE if there is no OpenGL.
+  SbBool draw(const SbVec2s & size, int32_t * pixels);
+  void setUpdate(SbBool begin);
+  // The position is from the top left corner. The modifiers are 1 for shift, 2 for ctrl, and 4 for alt.
+  void sendMouse(MouseType type, int button, int x, int y, int modifiers, double wheel);
+  // The code is one of java.awt.event.KeyEvent.
+  void sendKey(int code, int character, SbBool down, int modifiers);
+
+private:
+  SoX3DJavaViewer(const SoX3DJavaViewer &); // not implemented
+  SoX3DJavaViewer & operator=(const SoX3DJavaViewer &);
+
+  static void browserChanged(SoX3DBrowser * browser, SoX3DBrowser::Event event, void * closure);
+  SoPerspectiveCamera * getCamera(void) const;
+  SbBox3f getBox(void) const;
+  void prepareFrame(void);
+  SbBool sendEvent(SoEvent & event, int modifiers);
+  void turn(const SbVec2s & from, const SbVec2s & to);
+  void zoom(float factor);
+
+  SoX3DBrowser browser;
+  SoSceneManager manager;
+  std::unique_ptr<SoOffscreenRenderer> renderer;
+  SoSeparator * root;
+  SoDirectionalLight * headlight;
+  SbVec2s size, position;
+  int updates;
+  SbBool changed, turning, failed;
 };
 
 #endif // HAVE_X3D_JAVA

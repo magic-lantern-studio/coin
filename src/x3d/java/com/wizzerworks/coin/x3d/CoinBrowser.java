@@ -71,16 +71,22 @@ class CoinBrowser implements Browser {
 
     private final List<BrowserListener> listeners = new ArrayList<>();
     private boolean disposed;
+    /** What programs have, which can be another object. */
+    private Object source = this;
 
     private void check() {
         if (disposed) throw new InvalidBrowserException("The browser has been disposed.");
+    }
+
+    void setSource(Object value) {
+        source = value;
     }
 
     /** Called by Coin. */
     void send(int event) {
         for (BrowserListener listener : new ArrayList<>(listeners)) {
             try {
-                listener.browserChanged(new BrowserEvent(this, EVENTS[event]));
+                listener.browserChanged(new BrowserEvent(source, EVENTS[event]));
             } catch (Throwable problem) {
                 ScriptRunner.postError(problem);
             }

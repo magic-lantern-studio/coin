@@ -47,6 +47,10 @@ endif()
 set(_x3d_java)
 if(HAVE_X3D_JAVA)
   set(_x3d_java java javaexamples javaevents)
+  set(_x3d_separator ":")
+  if(WIN32)
+    set(_x3d_separator ";")
+  endif()
   set(_x3d_jar ${PROJECT_BINARY_DIR}/src/x3d/java/coin-x3d.jar)
   set(_x3d_classes ${PROJECT_BINARY_DIR}/testsuite/x3djava)
   file(GLOB_RECURSE _x3d_java_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/x3d/java/*.java)
@@ -74,6 +78,12 @@ if(HAVE_X3D_DIS)
   endif()
 else()
   set(_x3d_dis nodis)
+endif()
+if(HAVE_X3D_JAVA)
+  # An application in Java. Its window is only an image.
+  add_test(NAME X3D_javaapplication COMMAND ${Java_JAVA_EXECUTABLE} -Djava.awt.headless=true
+    -Dcom.wizzerworks.coin.library=$<TARGET_FILE:Coin> -cp ${_x3d_jar}${_x3d_separator}${_x3d_classes} Viewing ${_x3d_classes}/Touched.class)
+  set_tests_properties(X3D_javaapplication PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endif()
 foreach(_x3d_case typeinfo nodes fields group io box material interpolator render
                   shapes transform properties interpolators

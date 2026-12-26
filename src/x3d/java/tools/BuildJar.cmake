@@ -47,4 +47,7 @@ file(GLOB_RECURSE files ${SOURCE}/com/*.java ${SOURCE}/org/*.java ${OUTPUT}/gene
 string(REPLACE ";" "\"\n\"" list "${files}")
 file(WRITE ${OUTPUT}/files.txt "\"${list}\"\n")
 run(${JAVAC} --release 8 -Xlint:-options -encoding UTF-8 -d ${OUTPUT}/classes @${OUTPUT}/files.txt)
+# Applications find the class for browsers, and the library, in these.
+file(COPY ${SOURCE}/x3d.properties DESTINATION ${OUTPUT}/classes)
+file(WRITE ${OUTPUT}/classes/com/wizzerworks/coin/x3d/coin.properties "library=${LIBRARY}\n")
 run(${JAR} cf ${FILE} -C ${OUTPUT}/classes .)

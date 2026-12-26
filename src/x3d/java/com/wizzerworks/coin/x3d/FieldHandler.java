@@ -142,7 +142,12 @@ final class FieldHandler implements InvocationHandler {
     // *** Methods
 
     @Override
-    public Object invoke(Object proxy, Method method, Object[] arguments) {
+    public Object invoke(Object proxy, Method method, Object[] arguments) throws Throwable {
+        if (Application.isForeign()) return Application.call(0, () -> invokeHere(proxy, method, arguments));
+        return invokeHere(proxy, method, arguments);
+    }
+
+    private Object invokeHere(Object proxy, Method method, Object[] arguments) {
         Object first = arguments == null ? null : arguments[0];
         Object second = arguments == null || arguments.length < 2 ? null : arguments[1];
         switch (method.getName()) {

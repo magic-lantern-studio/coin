@@ -177,6 +177,7 @@ set(COIN_X3D_FILES
 	X3DInterpolatorNode.cpp
 	X3DIsoSurfaceVolumeData.cpp
 	X3DJava.cpp
+	X3DJavaViewer.cpp
 	X3DKeyDeviceSensorNode.cpp
 	X3DKeySensor.cpp
 	X3DLayer.cpp
@@ -431,6 +432,13 @@ if(HAVE_X3D_JAVA)
 		set(_x3d_jar "${CMAKE_INSTALL_PREFIX}/${COIN_X3D_JAR_DIR}/coin-x3d.jar")
 	endif()
 	set(_x3d_java_definitions COIN_X3D_JAR="${_x3d_jar}" COIN_X3D_JVM="${_x3d_jvm}")
+	# Java applications load Coin, and find it without a setting if it is installed.
+	if(UNIX AND NOT APPLE)
+		set(COIN_X3D_LIBRARY "${CMAKE_INSTALL_LIBDIR}/libCoin.so.${COIN_SO_VERSION}")
+		if(NOT IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+			set(COIN_X3D_LIBRARY "${CMAKE_INSTALL_PREFIX}/${COIN_X3D_LIBRARY}")
+		endif()
+	endif()
 	add_subdirectory(java)
 	install(FILES ${CMAKE_CURRENT_BINARY_DIR}/java/coin-x3d.jar DESTINATION ${COIN_X3D_JAR_DIR} COMPONENT runtime)
 endif()

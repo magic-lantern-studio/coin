@@ -55,7 +55,7 @@ class Context implements X3DExecutionContext {
     }
 
     static X3DExecutionContext wrap(long value) {
-        return Native.contextIsPrototype(value) ? new Context(value) : new Scene(value);
+        return (X3DExecutionContext) Application.guard(Native.contextIsPrototype(value) ? new Context(value) : new Scene(value));
     }
 
     long getHandle() {
@@ -63,8 +63,9 @@ class Context implements X3DExecutionContext {
     }
 
     static long getHandle(X3DExecutionContext context) {
-        if (!(context instanceof Context)) throw new InvalidExecutionContextException("This is not a scene of Coin.");
-        return ((Context) context).getHandle();
+        Object object = Application.unwrap(context);
+        if (!(object instanceof Context)) throw new InvalidExecutionContextException("This is not a scene of Coin.");
+        return ((Context) object).getHandle();
     }
 
     static String check(String name) {
@@ -178,7 +179,7 @@ class Context implements X3DExecutionContext {
     public X3DProtoDeclaration getProtoDeclaration(String name) {
         long value = Native.contextProto(getHandle(), check(name), false);
         if (value == 0) throw new InvalidNameException("There is no prototype \"" + name + "\".");
-        return new Prototype(value, this);
+        return (X3DProtoDeclaration) Application.guard(new Prototype(value, this));
     }
 
     @Override
@@ -195,7 +196,7 @@ class Context implements X3DExecutionContext {
     public X3DExternProtoDeclaration getExternProtoDeclaration(String name) {
         long value = Native.contextProto(getHandle(), check(name), true);
         if (value == 0) throw new InvalidNameException("There is no external prototype \"" + name + "\".");
-        return new Prototype.External(value, this);
+        return (X3DExternProtoDeclaration) Application.guard(new Prototype.External(value, this));
     }
 
     @Override
@@ -217,14 +218,14 @@ class Context implements X3DExecutionContext {
     public X3DRoute[] getRoutes() {
         long[] values = Native.contextRoutes(getHandle());
         X3DRoute[] result = new X3DRoute[values.length];
-        for (int i = 0; i < values.length; i++) result[i] = new Route(values[i]);
+        for (int i = 0; i < values.length; i++) result[i] = Route.wrap(values[i]);
         return get(result);
     }
 
     @Override
     public X3DRoute addRoute(X3DNode from, String fromField, X3DNode to, String toField) {
-        return new Route(Native.contextAddRoute(getHandle(), NodeHandler.getHandle(from), check(fromField),
-                                                NodeHandler.getHandle(to), check(toField)));
+        return Route.wrap(Native.contextAddRoute(getHandle(), NodeHandler.getHandle(from), check(fromField),
+                                                 NodeHandler.getHandle(to), check(toField)));
     }
 
     @Override

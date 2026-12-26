@@ -62,7 +62,9 @@
 #include <Inventor/SbImage.h>
 #include <Inventor/SbTime.h>
 #include <Inventor/SbVec2s.h>
+#include <Inventor/SoDB.h>
 #include <Inventor/SoInput.h>
+#include <Inventor/SoInteraction.h>
 #include <Inventor/X3Dfields/SoMFImage.h>
 #include <Inventor/X3Dfields/SoMFMatrix3d.h>
 #include <Inventor/X3Dfields/SoMFMatrix3f.h>
@@ -222,6 +224,8 @@ struct Handle {
 class SoX3DJavaScriptEngine : public SoX3DScriptEngine {
 public:
   SoX3DJavaScriptEngine(SoX3DScript * node);
+  // For a Java application, and its nodes and fields if there is no viewer.
+  SoX3DJavaScriptEngine(SoX3DJavaViewer * javaviewer, JNIEnv * env, jobject javabrowser);
   ~SoX3DJavaScriptEngine();
   SbBool load(const SbString & url, const SbString & filename) override;
   SbBool hasPrepareEvents(void) const override { return this->hasprepare; }
@@ -230,14 +234,22 @@ public:
   void eventsProcessed(void) override;
   void shutdown(void) override;
 
-  // Everything which runs code is between these.
+  // Coin can be used by Java while one of these exists.
+  class Scope {
+  public:
+    Scope(SoX3DJavaScriptEngine * engine);
+    ~Scope();
+  private:
+    SoX3DJavaScriptEngine * previous;
+    std::thread::id previousthread;
+  };
+  // Everything which runs code from C++ is between these.
   class Call {
   public:
     Call(SoX3DJavaScriptEngine * engine, JNIEnv * env);
     ~Call();
   private:
-    SoX3DJavaScriptEngine * previous;
-    std::thread::id previousthread;
+    const Scope scope;
     JNIEnv * env;
   };
 
@@ -245,8 +257,10 @@ public:
   jlong addScene(SoX3DScene * scene);
   void addWatcher(Watcher * watcher) { this->watchers.insert(watcher); }
   void removeWatcher(Watcher * watcher) { this->watchers.erase(watcher); }
-  SoX3DExecutionContext getContext(void) const { return this->script->getExecutionContext(); }
-  SoX3DBrowser * findBrowser(void) const { return SoX3DBrowser::find(this->getContext().getScene()); }
+  SoX3DExecutionContext getContext(void) const;
+  SoX3DBrowser * findBrowser(void) const {
+    return this->viewer ? this->viewer->getBrowser() : SoX3DBrowser::find(this->getContext().getScene());
+  }
   SoX3DBrowser * getBrowser(void);
   void listen(const SbBool on);
   void postError(const std::string & text);
@@ -254,7 +268,8 @@ public:
   void run(const std::function<void (JNIEnv *)> & function);
   static void watchCB(void * closure, SoSensor * sensor);
 
-  SoX3DScript * script;
+  SoX3DScript * script; // NULL in an application
+  SoX3DJavaViewer * viewer; // also NULL for all else in an application
   // While an event of a field of the script is processed.
   const SoField * eventfield;
   const SoField * eventvalue;
@@ -597,10 +612,19 @@ get_node(JNIEnv * env, const jlong value, SoNode *& node)
   return handle != NULL;
 }
 
+// Other threads of an application do not know which viewer something is from.
+SoX3DJavaScriptEngine *
+use_owner(SoX3DJavaScriptEngine * engine, const Handle * handle)
+{
+  if (!engine->script && !engine->viewer && handle->engine) engine = SoX3DJavaScriptEngine::running = handle->engine;
+  return engine;
+}
+
 #define HANDLE(name, value, type, result) \
   CHECK(result); \
   Handle * name##handle = get_handle(env, value, Handle::type); \
-  if (!name##handle) return result
+  if (!name##handle) return result; \
+  engine = use_owner(engine, name##handle)
 #define NODE(value, result) HANDLE(node, value, NODE, result); SoNode * node = nodehandle->node
 #define FIELD(value, result) HANDLE(field, value, FIELD, result); const SoX3DFieldRef & field = fieldhandle->field
 #define CONTEXT(value, result) HANDLE(context, value, CONTEXT, result); const SoX3DExecutionContext & context = contexthandle->context
@@ -1416,6 +1440,93 @@ NATIVE(void, browser_listen, jboolean on)
   engine->listen(on != JNI_FALSE);
 }
 
+// *** Applications
+
+// The thread which uses Coin is for these, and there is one for each call of enter().
+SoX3DJavaScriptEngine * application = NULL;
+std::vector<std::unique_ptr<SoX3DJavaScriptEngine::Scope> > scopes;
+
+NATIVE(void, application_enter, jlong viewer)
+{
+  SoX3DJavaScriptEngine * engine = viewer == 0 ? application : reinterpret_cast<SoX3DJavaScriptEngine *>(uintptr_t(viewer));
+  scopes.push_back(std::unique_ptr<SoX3DJavaScriptEngine::Scope>(new SoX3DJavaScriptEngine::Scope(engine)));
+}
+
+NATIVE(void, application_leave)
+{
+  if (!scopes.empty()) scopes.pop_back();
+}
+
+NATIVE(void, application_update)
+{
+  SoDB::getSensorManager()->processTimerQueue();
+  SoDB::getSensorManager()->processDelayQueue(TRUE);
+}
+
+NATIVE(void, application_allow, jboolean on)
+{
+  static const auto callback = [](const SbString &, void *) -> SbBool { return TRUE; };
+  SoX3DDB::setJavaCallback(on ? static_cast<SoX3DDB::JavaCB *>(callback) : NULL, NULL);
+}
+
+NATIVE(jlong, viewer_create, jobject browser)
+{
+  CHECK(0);
+  return jlong(reinterpret_cast<uintptr_t>(new SoX3DJavaScriptEngine(new SoX3DJavaViewer, env, browser)));
+}
+
+NATIVE(void, viewer_destroy, jlong viewer)
+{
+  CHECK();
+  SoX3DJavaScriptEngine * destroyed = reinterpret_cast<SoX3DJavaScriptEngine *>(uintptr_t(viewer));
+  // It can be the one which is being used, by a listener of its own.
+  if (engine == destroyed) SoX3DJavaScriptEngine::running = application;
+  const std::unique_ptr<SoX3DJavaViewer> last(destroyed->viewer);
+  delete destroyed;
+}
+
+#define VIEWER(result) \
+  CHECK(result); \
+  if (!engine->viewer) { \
+    throw_exception(env, "InvalidBrowserException", "The browser has been disposed."); \
+    return result; \
+  } \
+  SoX3DJavaViewer * viewer = engine->viewer
+
+NATIVE(jboolean, viewer_changed)
+{
+  VIEWER(JNI_FALSE);
+  return viewer->isChanged() ? JNI_TRUE : JNI_FALSE;
+}
+
+NATIVE(jboolean, viewer_draw, jint width, jint height, jintArray pixels)
+{
+  VIEWER(JNI_FALSE);
+  if (width < 1 || height < 1 || width > 32767 || height > 32767 || env->GetArrayLength(pixels) < width * height) return JNI_FALSE;
+  std::vector<jint> values(size_t(width) * size_t(height));
+  if (!viewer->draw(SbVec2s(short(width), short(height)), &values[0])) return JNI_FALSE;
+  env->SetIntArrayRegion(pixels, 0, width * height, &values[0]);
+  return JNI_TRUE;
+}
+
+NATIVE(void, viewer_mouse, jint type, jint button, jint x, jint y, jint modifiers, jdouble wheel)
+{
+  VIEWER();
+  viewer->sendMouse(static_cast<SoX3DJavaViewer::MouseType>(type), button, x, y, modifiers, wheel);
+}
+
+NATIVE(void, viewer_key, jint code, jint character, jboolean down, jint modifiers)
+{
+  VIEWER();
+  viewer->sendKey(code, character, down != JNI_FALSE, modifiers);
+}
+
+NATIVE(void, viewer_update, jboolean begin)
+{
+  VIEWER();
+  viewer->setUpdate(begin != JNI_FALSE);
+}
+
 NATIVE(void, script_posterror, jstring text)
 {
   CHECK();
@@ -1489,6 +1600,17 @@ const struct { const char * name; const char * signature; void * function; } nat
   ENTRY("browserReplaceWorld", "(J)V", browser_replaceworld),
   ENTRY("browserViewpoint", "(I)V", browser_viewpoint),
   ENTRY("browserListen", "(Z)V", browser_listen),
+  ENTRY("enter", "(J)V", application_enter),
+  ENTRY("leave", "()V", application_leave),
+  ENTRY("update", "()V", application_update),
+  ENTRY("allowJava", "(Z)V", application_allow),
+  ENTRY("viewerCreate", "(Lcom/wizzerworks/coin/x3d/CoinBrowser;)J", viewer_create),
+  ENTRY("viewerDestroy", "(J)V", viewer_destroy),
+  ENTRY("viewerIsChanged", "()Z", viewer_changed),
+  ENTRY("viewerDraw", "(II[I)Z", viewer_draw),
+  ENTRY("viewerMouse", "(IIIIID)V", viewer_mouse),
+  ENTRY("viewerKey", "(IIZI)V", viewer_key),
+  ENTRY("viewerUpdate", "(Z)V", viewer_update),
   ENTRY("postError", "(" TEXT ")V", script_posterror)
 #undef ENTRY
 };
@@ -1500,11 +1622,12 @@ const char JAVA_PACKAGE[] = "com/wizzerworks/coin/x3d/";
 
 struct Machine {
   Machine(void) : vm(NULL), runner(NULL), load(NULL), hasprepare(NULL), prepare(NULL), process(NULL), processed(NULL),
-                  browserevent(NULL), shutdown(NULL), changed(NULL) { }
+                  browserevent(NULL), shutdown(NULL), changed(NULL), send(NULL) { }
   JavaVM * vm;
   jclass runner; // ScriptRunner
   jmethodID load, hasprepare, prepare, process, processed, browserevent, shutdown;
   jmethodID changed; // of FieldHandler
+  jmethodID send; // of CoinBrowser
 };
 Machine machine;
 
@@ -1612,7 +1735,8 @@ load_classes(JNIEnv * env)
   jclass native = find_class(env, "Native", loader);
   jclass runner = native ? find_class(env, "ScriptRunner", loader) : NULL;
   jclass handler = runner ? find_class(env, "FieldHandler", loader) : NULL;
-  if (!handler) {
+  jclass browser = handler ? find_class(env, "CoinBrowser", loader) : NULL;
+  if (!browser) {
     env->ExceptionClear();
     SoDebugError::postWarning("SoX3DScript", "The classes for scripts in Java were not found in \"%s\". Set COIN_X3D_JAR to the name of the file.",
                               get_jar().c_str());
@@ -1634,6 +1758,7 @@ load_classes(JNIEnv * env)
     *ids[i].id = env->GetMethodID(runner, ids[i].name, ids[i].signature);
   }
   if (!env->ExceptionCheck()) machine.changed = env->GetMethodID(handler, "changed", "(D)V");
+  if (!env->ExceptionCheck()) machine.send = env->GetMethodID(browser, "send", "(I)V");
   if (env->ExceptionCheck()) return FALSE;
   machine.runner = static_cast<jclass>(env->NewGlobalRef(runner));
   return machine.runner != NULL;
@@ -1644,6 +1769,7 @@ JNIEnv *
 get_env(void)
 {
   static SbBool tried = FALSE;
+  if (machine.vm) tried = TRUE; // an application
   if (!tried) {
     tried = TRUE;
     machine.vm = create_machine();
@@ -1659,8 +1785,22 @@ get_env(void)
 // *************************************************************************
 
 SoX3DJavaScriptEngine::SoX3DJavaScriptEngine(SoX3DScript * node)
-  : script(node), eventfield(NULL), eventvalue(NULL), runner(NULL), numerrors(0), hasprepare(FALSE), listening(FALSE)
+  : script(node), viewer(NULL), eventfield(NULL), eventvalue(NULL), runner(NULL), numerrors(0), hasprepare(FALSE), listening(FALSE)
 {
+}
+
+SoX3DJavaScriptEngine::SoX3DJavaScriptEngine(SoX3DJavaViewer * javaviewer, JNIEnv * env, jobject javabrowser)
+  : script(NULL), viewer(javaviewer), eventfield(NULL), eventvalue(NULL), runner(javabrowser ? env->NewGlobalRef(javabrowser) : NULL),
+    filename("Java"), numerrors(0), hasprepare(FALSE), listening(FALSE)
+{
+}
+
+SoX3DExecutionContext
+SoX3DJavaScriptEngine::getContext(void) const
+{
+  if (this->script) return this->script->getExecutionContext();
+  SoX3DScene * scene = this->viewer ? this->viewer->getBrowser()->getCurrentScene() : NULL;
+  return scene ? scene->getExecutionContext() : SoX3DExecutionContext();
 }
 
 SoX3DJavaScriptEngine::~SoX3DJavaScriptEngine()
@@ -1698,12 +1838,24 @@ SoX3DJavaScriptEngine::releaseUnused(void)
   }
 }
 
-SoX3DJavaScriptEngine::Call::Call(SoX3DJavaScriptEngine * callengine, JNIEnv * callenv)
-  : previous(running), previousthread(thread.load()), env(callenv)
+SoX3DJavaScriptEngine::Scope::Scope(SoX3DJavaScriptEngine * engine)
+  : previous(running), previousthread(thread.load())
 {
-  running = callengine;
+  running = engine;
   thread.store(std::this_thread::get_id());
   depth++;
+}
+
+SoX3DJavaScriptEngine::Scope::~Scope()
+{
+  running = this->previous;
+  thread.store(this->previousthread);
+  if (--depth == 0) releaseUnused();
+}
+
+SoX3DJavaScriptEngine::Call::Call(SoX3DJavaScriptEngine * callengine, JNIEnv * callenv)
+  : scope(callengine), env(callenv)
+{
   // The thread is never detached, so references would exist as long.
   if (this->env->PushLocalFrame(16) != 0) this->env->ExceptionClear();
 }
@@ -1712,9 +1864,6 @@ SoX3DJavaScriptEngine::Call::~Call()
 {
   print_exception(this->env);
   (void) this->env->PopLocalFrame(NULL);
-  running = this->previous;
-  thread.store(this->previousthread);
-  if (--depth == 0) releaseUnused();
 }
 
 SbBool
@@ -1792,7 +1941,8 @@ SoX3DJavaScriptEngine::run(const std::function<void (JNIEnv *)> & function)
     const Call call(this, env);
     function(env);
   };
-  this->script->run([](void * closure) { (*static_cast<std::function<void ()> *>(closure))(); }, &all);
+  if (this->script) this->script->run([](void * closure) { (*static_cast<std::function<void ()> *>(closure))(); }, &all);
+  else all();
 }
 
 void
@@ -1813,7 +1963,9 @@ SoX3DJavaScriptEngine::browserCB(SoX3DBrowser * browser, SoX3DBrowser::Event eve
 {
   SoX3DJavaScriptEngine * thisp = static_cast<SoX3DJavaScriptEngine *>(closure);
   if (browser != thisp->ownbrowser.get() && browser != thisp->findBrowser()) return;
-  thisp->run([&](JNIEnv * env) { env->CallVoidMethod(thisp->runner, machine.browserevent, jint(event)); });
+  thisp->run([&](JNIEnv * env) {
+    env->CallVoidMethod(thisp->runner, thisp->script ? machine.browserevent : machine.send, jint(event));
+  });
 }
 
 void
@@ -1880,6 +2032,23 @@ cleanup(void)
   // The nodes do not exist any more, but their sensors do.
   trackers.clear();
   trackednodes.clear();
+}
+
+/*
+  Called by an application in Java, which does not have to be linked with Coin. This is
+  the only function which Java finds by its name. The thread is the only one which uses Coin.
+*/
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_wizzerworks_coin_x3d_Native_register(JNIEnv * env, jclass)
+{
+  // The program would use Coin in another thread.
+  if (SoDB::isInitialized() || env->GetJavaVM(&machine.vm) != JNI_OK) return JNI_FALSE;
+  SoDB::init();
+  SoInteraction::init();
+  SoX3DJavaViewer::init();
+  if (!load_classes(env)) return JNI_FALSE;
+  application = new SoX3DJavaScriptEngine(NULL, env, NULL);
+  return JNI_TRUE;
 }
 
 void

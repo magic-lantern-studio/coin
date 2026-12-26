@@ -44,13 +44,34 @@ The interface of a node is in the package of its component in lower case and wit
 
 ## Rules for scripts
 
-- The browser and its nodes can only be used while Coin calls the script, and in the same thread. Otherwise there is an
+- In a program in C++, the browser and its nodes can only be used while Coin calls the script, and in the same thread. Otherwise there is an
   `InvalidOperationTimingException`.
 - After `shutdown()`, the nodes, fields and scenes the script had do not exist for it any more, as Java can keep its
   objects for a long time. So they must not be shared with other scripts.
 - Other classes a script uses are loaded from the same directory.
 - A script which throws an exception in `initialize()` is not used, and the next `url` is tried.
 - Exceptions from other methods are printed with `SoDebugError`, at most 20 for each script.
+
+## Java applications
+
+`BrowserFactory.createX3DComponent()` makes a Swing component which shows scenes, and `getBrowser()` of it is for
+changing them. `examples/x3d/java/Viewer.java` is an example.
+
+    X3DComponent component = BrowserFactory.createX3DComponent(null);
+    frame.add((java.awt.Component) component);
+    component.getBrowser().loadURL(new String[] { "scene.x3d" }, null);
+
+    java --enable-native-access=ALL-UNNAMED -cp /usr/local/share/Coin/java/coin-x3d.jar:. Program
+
+- Coin is loaded from where it was installed. The system property `com.wizzerworks.coin.library` can have another file
+  name. Java 24 and later print a warning without `--enable-native-access`.
+- All threads can use the browser, its nodes and fields. One thread does everything in Coin, and each method waits for
+  it. Listeners are called by this thread, so they must not wait for the thread of the user interface: use
+  `SwingUtilities.invokeLater()`, and not `invokeAndWait()`.
+- Coin draws to an image, and Swing paints it. So other components can be above it, but large windows need more time.
+- Scripts in Java are only used if the parameter `com.wizzerworks.coin.allowJava` of `createX3DComponent()` is true.
+  This is for all components, and the last one which was made decides.
+- A program in C++ which uses Coin and starts Java can not make components, as Coin can only be used by one thread.
 
 ## Where this is not the text of the standard
 
@@ -70,6 +91,7 @@ The text contradicts itself in some places, and is older than X3D 3.3.
 
 ## What is missing
 
-- Java applications which show a scene, with `BrowserFactory`, `ExternalBrowser` and `X3DComponent`.
+- Applets, which Java does not have any more, and browsers on other computers. `BrowserFactory.getBrowser()` throws a
+  `NotSupportedException`.
 - `ProfileInfo.getComponents()` has no components.
 - Scripts for the older interface of VRML97, with `vrml.node.Script`.

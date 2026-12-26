@@ -85,7 +85,8 @@ class Prototype implements X3DProtoDeclaration {
     }
 
     static long getHandle(Object declaration) {
-        if (!(declaration instanceof Prototype)) throw new InvalidProtoException("This is not a prototype of Coin.");
-        return ((Prototype) declaration).handle.get();
+        Object object = Application.unwrap(declaration);
+        if (!(object instanceof Prototype)) throw new InvalidProtoException("This is not a prototype of Coin.");
+        return ((Prototype) object).handle.get();
     }
 }

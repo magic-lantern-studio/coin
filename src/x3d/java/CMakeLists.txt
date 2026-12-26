@@ -44,8 +44,9 @@ add_custom_command(OUTPUT ${_x3d_jar}
     -DJAVA=${Java_JAVA_EXECUTABLE} -DJAVAC=${Java_JAVAC_EXECUTABLE} -DJAR=${Java_JAR_EXECUTABLE}
     -DGENERATOR=${_x3d_generator} -DTABLE=${_x3d_table}
     -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR} -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR} -DFILE=${_x3d_jar}
+    -DLIBRARY=${COIN_X3D_LIBRARY}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/BuildJar.cmake
-  DEPENDS ${COIN_X3D_JAVA_FILES} ${_x3d_generator} ${_x3d_table} ${CMAKE_CURRENT_SOURCE_DIR}/tools/BuildJar.cmake
+  DEPENDS ${COIN_X3D_JAVA_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/x3d.properties ${_x3d_generator} ${_x3d_table} ${CMAKE_CURRENT_SOURCE_DIR}/tools/BuildJar.cmake
   COMMENT "Building coin-x3d.jar"
   VERBATIM)
 add_custom_target(CoinX3DJar ALL DEPENDS ${_x3d_jar})
