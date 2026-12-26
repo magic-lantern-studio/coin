@@ -39,6 +39,10 @@ target_include_directories(CoinX3DTest PRIVATE
   ${COIN_TARGET_INCLUDE_DIRECTORIES})
 target_compile_definitions(CoinX3DTest PRIVATE
   COIN_X3D_EXAMPLES="${PROJECT_SOURCE_DIR}/examples/x3d/scenes")
+if(MSVC)
+  # The file is large.
+  target_compile_options(CoinX3DTest PRIVATE /bigobj)
+endif()
 set(_x3d_scripting)
 if(HAVE_X3D_SCRIPTING)
   target_compile_definitions(CoinX3DTest PRIVATE HAVE_X3D_SCRIPTING)

@@ -33,6 +33,13 @@
 
 // Tests for the X3D nodes, fields and type information. Usage: CoinX3DTest <case>
 
+#ifdef _WIN32
+// Otherwise, the headers of Windows have macros with the names min and max.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif // !NOMINMAX
+#endif // _WIN32
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -141,6 +148,7 @@
 // Macros from the headers of Windows.
 #undef near
 #undef far
+#undef small
 #include <direct.h>
 #define RMDIR _rmdir
 #else // !_WIN32

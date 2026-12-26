@@ -32,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get -y update
-          sudo apt-get -y install ninja-build freeglut3-dev xvfb xauth libgl1-mesa-dri libegl-dev \
+          sudo apt-get -y install ninja-build freeglut3-dev xvfb xauth libgl1-mesa-dri libegl-dev fonts-dejavu-core \
             ${{ inputs.option == 'HAVE_X3D_PHYSICS' && 'libode-dev' || '' }}
       - name: Install Java
         if: inputs.option == 'HAVE_X3D_JAVA'
