@@ -138,6 +138,7 @@ private:
   void addScript(SoX3DScript * script, const std::shared_ptr<SoX3DContext> & context);
   void removeScript(SoX3DScript * script);
   void keepNode(SoNode * node);
+  void setCreated(void);
   void setExport(const std::string & name, const SoX3DNodeRef & node);
   void addImportRoute(const SoX3DImportRoute & route);
   void connectImports(void);

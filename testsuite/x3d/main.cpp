@@ -4139,7 +4139,7 @@ void testExternalFiles()
   SoX3DScene * scene = expect(user, "");
   SoX3DInline * i = static_cast<SoX3DInline *>(named(scene, "I")), * j = static_cast<SoX3DInline *>(named(scene, "J"));
   check(i->getScene() && i->getNumChildren() == 5 && !j->getScene() && j->getNumChildren() == 0, "load");
-  check(scene->getBoundViewpoint() == i->getScene()->getNamedNode("V"), "viewpoint in an inline file");
+  check(scene->getBoundViewpoint() == NULL, "viewpoint in an inline file");
   SoX3DPositionInterpolator * source = static_cast<SoX3DPositionInterpolator *>(named(scene, "T"));
   SoX3DTransform * moved = static_cast<SoX3DTransform *>(named(i->getScene(), "T"));
   SoX3DTransform * end = static_cast<SoX3DTransform *>(named(scene, "END"));
@@ -4173,7 +4173,9 @@ void testExternalFiles()
   check(text.find("part.x3dv") != std::string::npos && text.find("X3DTransform") == std::string::npos, "written: " + text);
   SoX3DScene * copy = static_cast<SoX3DScene *>(scene->copy());
   copy->ref();
-  check(copy->getBoundViewpoint() != NULL && copy->getBoundViewpoint() != scene->getBoundViewpoint(), "copy");
+  check(copy->getBoundViewpoint() == NULL, "viewpoint in a file of the copy");
+  SoX3DScene * copied = static_cast<SoX3DInline *>(named(copy, "I"))->getScene();
+  check(copied && copied != i->getScene() && named(copied, "V") && named(copied, "V") != named(i->getScene(), "V"), "copy");
   copy->unref();
   copy = static_cast<SoX3DScene *>(scene->copy(TRUE));
   copy->ref();
@@ -5893,6 +5895,129 @@ void testScript()
 }
 
 // Shows several scenes one after another.
+// Nodes in files of Inline nodes are not bound when the scene is read, but can be later.
+void testInlineBinding()
+{
+  setTime(1000);
+  const std::string c = "#X3D V3.3 utf8\nPROFILE Full\n";
+  const std::string nodes = "Viewpoint { position 0 0 50 } NavigationInfo { type \"FLY\" } Background { skyColor 1 0 0 } Fog { visibilityRange 5 }\n";
+  check(system("mkdir -p x3dprototest") == 0, "directory");
+  writeFile("binding_inner.x3dv", c + "DEF V Viewpoint { description \"in\" position 0 0 50 } DEF N NavigationInfo { } DEF B Background { } DEF F Fog { } "
+            "EXPORT V EXPORT N EXPORT B EXPORT F\n");
+  writeFile("binding_outer.x3dv", c + "Inline { url \"binding_inner.x3dv\" }\n");
+  const auto read = [&](const std::string & text) {
+    writeFile("binding.x3dv", c + text);
+    SoX3DScene * scene = readFile("binding.x3dv");
+    check(scene != NULL, text);
+    processSensors();
+    return scene;
+  };
+  const auto count = [](SoX3DScene * scene) {
+    return int(scene->getBoundViewpoint() != NULL) + int(scene->getBoundNavigationInfo() != NULL) +
+      int(scene->getBoundBackground() != NULL) + int(scene->getBoundFog() != NULL);
+  };
+  SoX3DScene * scene = read("Inline { url \"binding_outer.x3dv\" }");
+  check(count(scene) == 0, "only in nested files");
+  check(near(scene->getCamera()->position.getValue(), SbVec3f(0, 0, 10)), "the camera has the default");
+  scene->unref();
+
+  // Those of the scene itself, which can also be in a prototype, are bound even if they are later.
+  for (const std::string own : { "Group { children [ " + nodes + " ] }", "PROTO P [ ] { Group { children [ " + nodes + " ] } } P { }" }) {
+    scene = read("Inline { url \"binding_outer.x3dv\" } " + own);
+    check(count(scene) == 4, "after an Inline node");
+    check(near(scene->getCamera()->position.getValue(), SbVec3f(0, 0, 50)) && scene->getBoundNavigationInfo()->type[0] == "FLY" &&
+          scene->getBoundFog()->visibilityRange.getValue() == 5, "the nodes of the scene");
+    scene->unref();
+  }
+
+  // They can be bound by events, and with the browser.
+  scene = read("DEF I Inline { url \"binding_inner.x3dv\" } IMPORT I.V IMPORT I.N IMPORT I.B IMPORT I.F");
+  check(count(scene) == 0, "imported");
+  const SoX3DExecutionContext context = scene->getExecutionContext();
+  for (const char * name : { "V", "N", "B", "F" }) static_cast<SoX3DBindableNode *>(context.getImportedNode(name))->set_bind = TRUE;
+  processSensors();
+  check(count(scene) == 4, "bound with set_bind");
+  check(near(scene->getCamera()->position.getValue(), SbVec3f(0, 0, 50)), "bound viewpoint of the file");
+  for (const char * name : { "V", "N", "B", "F" }) static_cast<SoX3DBindableNode *>(context.getImportedNode(name))->set_bind = FALSE;
+  processSensors();
+  check(count(scene) == 0, "not bound again");
+  for (int i = 0; i < 2; i++) {
+    SoX3DBrowser browser;
+    browser.replaceWorld(scene);
+    processSensors();
+    check(scene->getBoundViewpoint() == NULL, "not bound by the browser");
+    if (i == 0) browser.nextViewpoint();
+    else browser.previousViewpoint();
+    processSensors();
+    check(scene->getBoundViewpoint() == context.getImportedNode("V"), "next or previous viewpoint");
+    static_cast<SoX3DBindableNode *>(context.getImportedNode("V"))->set_bind = FALSE;
+  }
+
+  // Nodes which are made from a string or a file are also not bound when they are added.
+  SoX3DBrowser browser;
+  for (int i = 0; i < 2; i++) {
+    SoX3DScene * made = NULL;
+    if (i == 0) {
+      made = SoX3DBrowser::createX3DFromString(("Group { children [ " + nodes + " ] }").c_str());
+    }
+    else {
+      SoMFString file;
+      file.setValue("x3dprototest/made.x3dv");
+      writeFile("made.x3dv", c + "PROTO P [ ] { Group { children [ " + nodes + " ] } } P { }");
+      made = browser.createX3DFromURL(file);
+    }
+    check(made != NULL, "made scene");
+    made->ref();
+    SoX3DScene * target = new SoX3DScene;
+    target->ref();
+    if (i == 0) target->addChild(made->getChild(0));
+    else {
+      check(count(made) == 4, "the made scene has its own");
+      SoNode * node = made->getChild(0);
+      node->ref();
+      made->removeChild(0);
+      target->addChild(node);
+      node->unref();
+    }
+    processSensors();
+    check(count(target) == 0, "made nodes");
+    SoX3DViewpoint * own = new SoX3DViewpoint;
+    target->addChild(own);
+    processSensors();
+    check(target->getBoundViewpoint() == own && count(target) == 1, "after made nodes");
+    target->unref();
+    made->unref();
+
+    // But a scene which is made can be the world.
+    if (i == 0) made = SoX3DBrowser::createX3DFromString(nodes.c_str());
+    else {
+      SoMFString file;
+      file.setValue("x3dprototest/made.x3dv");
+      made = browser.createX3DFromURL(file);
+    }
+    browser.replaceWorld(made);
+    processSensors();
+    check(count(made) == 4, "a made scene as the world");
+  }
+
+  // The first one which is added to the scene itself.
+  SoX3DViewpoint * added = new SoX3DViewpoint;
+  scene->addChild(added);
+  processSensors();
+  check(scene->getBoundViewpoint() == added, "added later");
+  scene->removeChild(added);
+  processSensors();
+  check(scene->getBoundViewpoint() == NULL, "removed");
+
+  // It does not replace one which was bound by an event.
+  SoX3DBindableNode * inlined = static_cast<SoX3DBindableNode *>(context.getImportedNode("V"));
+  inlined->set_bind = TRUE;
+  scene->addChild(new SoX3DViewpoint);
+  processSensors();
+  check(scene->getBoundViewpoint() == inlined, "added after an event");
+  scene->unref();
+}
+
 // Services which are not used by the other tests.
 void testServices()
 {
@@ -14060,7 +14185,7 @@ int main(int argc, char ** argv)
     { "extrusion", testExtrusion }, { "geometry2d", testGeometry2D }, { "text", testText },
     { "lod", testLOD }, { "billboard", testBillboard }, { "collision", testCollisions },
     { "fog", testFog }, { "lineproperties", testLineProperties }, { "loadsensor", testLoadSensor },
-    { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser }, { "services", testServices },
+    { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser }, { "services", testServices }, { "inlinebinding", testInlineBinding },
     { "writescene", testWriteScene }, { "binary", testBinary }, { "convert", testConvert },
     { "convertvrml", testConvertVRML }, { "layers", testLayers }, { "layerevents", testLayerEvents }, { "viewport", testViewport },
     { "layout", testLayout }, { "screengroup", testScreenGroup }, { "screentext", testScreenText },

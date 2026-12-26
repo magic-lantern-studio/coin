@@ -50,9 +50,10 @@ SoX3DBindingStack::~SoX3DBindingStack()
 }
 
 void
-SoX3DBindingStack::setNodes(const std::vector<SoX3DBindableNode *> & newnodes)
+SoX3DBindingStack::setNodes(const std::vector<SoX3DBindableNode *> & newnodes, SoX3DBindableNode * candidate)
 {
-  const SbBool first = this->nodes.empty();
+  const SbBool first = !this->hascandidate;
+  this->hascandidate = candidate != NULL;
   const std::vector<SoX3DBindableNode *> old = this->nodes;
   for (size_t i = 0; i < old.size(); i++) {
     if (std::find(newnodes.begin(), newnodes.end(), old[i]) == newnodes.end()) this->remove(old[i]);
@@ -64,7 +65,8 @@ SoX3DBindingStack::setNodes(const std::vector<SoX3DBindableNode *> & newnodes)
     newnodes[i]->stack = this;
     this->nodes.push_back(newnodes[i]);
   }
-  if (first && !this->nodes.empty()) this->bind(this->nodes[0], TRUE);
+  // One which was bound by an event stays.
+  if (first && candidate && this->stack.empty()) this->bind(candidate, TRUE);
 }
 
 void

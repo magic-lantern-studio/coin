@@ -103,6 +103,7 @@ public:
     : master(browser), root(new SoSeparator), scene(NULL), next(NULL), haspending(FALSE), sensor(replaceCB, this),
       print(NULL), printclosure(NULL), load(NULL), loadclosure(NULL), numframes(0), framerate(0.0f), speed(0.0f) { }
 
+  static void setCreated(SoX3DScene * scene) { scene->setCreated(); }
   void setScene(SoX3DScene * newscene);
   void send(const SoX3DBrowser::Event event);
   std::vector<SoX3DViewpointNode *> getViewpoints(void) const;
@@ -434,7 +435,9 @@ SoX3DBrowser::createX3DFromString(const SbString & text)
 SoX3DScene *
 SoX3DBrowser::createX3DFromStream(SoInput * in)
 {
-  return SoX3DDB::isX3DFile(in) ? SoX3DDB::readAll(in) : NULL;
+  SoX3DScene * scene = SoX3DDB::isX3DFile(in) ? SoX3DDB::readAll(in) : NULL;
+  if (scene) SoX3DBrowserP::setCreated(scene);
+  return scene;
 }
 
 /*!

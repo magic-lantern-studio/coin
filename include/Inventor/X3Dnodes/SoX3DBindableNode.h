@@ -70,7 +70,9 @@ private:
 
   SoFieldSensor * bindsensor;
   SoX3DBindingStack * stack;
+  SbBool created; // with a service of the browser
   friend class SoX3DBindingStack;
+  friend class SoX3DSceneP;
 };
 
 #endif // !COIN_SOX3DBINDABLENODE_H

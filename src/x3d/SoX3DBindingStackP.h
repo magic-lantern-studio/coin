@@ -48,10 +48,12 @@ class SoX3DBindableNode;
 // node which is destroyed is removed.
 class SoX3DBindingStack {
 public:
+  SoX3DBindingStack(void) : hascandidate(FALSE) { }
   ~SoX3DBindingStack();
 
-  // The nodes which use this stack. The first one ever set is bound.
-  void setNodes(const std::vector<SoX3DBindableNode *> & nodes);
+  // The nodes which use this stack. The candidate is bound if there was
+  // none before, and no other node is bound.
+  void setNodes(const std::vector<SoX3DBindableNode *> & nodes, SoX3DBindableNode * candidate);
   void bind(SoX3DBindableNode * node, const SbBool on);
   void remove(SoX3DBindableNode * node);
   SoX3DBindableNode * getBound(void) const {
@@ -61,6 +63,7 @@ public:
 private:
   std::vector<SoX3DBindableNode *> nodes;
   std::vector<SoX3DBindableNode *> stack;
+  SbBool hascandidate;
 };
 
 #endif // !COIN_SOX3DBINDINGSTACKP_H

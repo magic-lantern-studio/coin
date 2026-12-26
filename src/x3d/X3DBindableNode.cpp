@@ -44,7 +44,9 @@
 
   Only one node of each kind, such as viewpoints, is used at a time. It is the one
   which is bound. The rest are in a stack, and the next is bound when that one is
-  unbound. An SoX3DScene has one stack for each kind, and binds the first node.
+  unbound. An SoX3DScene has one stack for each kind, and binds the first node,
+  but not one from the file of an SoX3DInline, or one which was made by
+  SoX3DBrowser::createX3DFromString() or createX3DFromURL() and moved to another scene.
   A node which is not in such a scene is bound and unbound on its own. See ISO/IEC
   19775-1, 7.2.2.
 */
@@ -100,6 +102,7 @@ SoX3DBindableNode::SoX3DBindableNode(void)
   SO_X3D_ADD_FIELDS_X3DBindableNode();
 
   this->stack = NULL;
+  this->created = FALSE;
   this->bindsensor = new SoFieldSensor(SoX3DBindableNode::setBindCB, this);
   this->bindsensor->setPriority(0); // process events immediately
   this->bindsensor->attach(&this->set_bind);

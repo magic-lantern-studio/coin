@@ -174,7 +174,7 @@ public:
 
   SoX3DSceneP(SoX3DScene * scene)
     : master(scene), sensor(syncCB, this), dirty(TRUE), syncing(FALSE), structureversion(0), layerset(NULL),
-      layersetindex(0), collected(NULL), activenode(NULL), region(100, 100), camera(NULL), haspointing(FALSE), numinstances(0)
+      layersetindex(0), collected(NULL), inlinedepth(0), created(FALSE), activenode(NULL), region(100, 100), camera(NULL), haspointing(FALSE), numinstances(0)
   {
     this->context.reset(new SoX3DContext);
     this->context->scene = scene;
@@ -198,6 +198,7 @@ public:
     // What collect() finds. The nodes are part of the scene, so they are not
     // destroyed without a notification.
     std::vector<SoX3DBindableNode *> bindables[NUM_KINDS];
+    SoX3DBindableNode * candidates[NUM_KINDS]; // the first ones which are not from an SoX3DInline
     std::vector<std::pair<SoNode *, Chain> > lights;
     std::vector<SoNode *> scoped; // clip planes and fog which are root nodes, and so for all of the scene
     EnvironmentalSensors environmental;
@@ -259,6 +260,7 @@ public:
   void collect(void);
   SbBool collect(SoNode * node);
   void collectKept(SoX3DSceneP & destination) const;
+  static void setCreated(SoNode * node, std::set<const SoNode *> & visited);
   void updateCamera(Layer & layer, SoX3DCamera * camera, const SbBool traversing);
   SbBool updateOrigin(Layer & layer, SoX3DCamera * camera, const SbBool traversing);
   SbMatrix getMatrix(const Chain & chain) const;
@@ -308,6 +310,8 @@ public:
   SoX3DLayerSet * layerset;  // NULL if there is none
   int layersetindex;         // as a child of the scene
   Layer * collected;         // the one collect() is in
+  int inlinedepth;           // how many SoX3DInline nodes collect() is in
+  SbBool created;            // whether setCreated() was called
   std::set<int> others;      // numbers of nodes which are not layers
   const SoNode * activenode; // of the layer the camera is for
   SbViewportRegion region;   // where it was last rendered
@@ -341,6 +345,7 @@ SO_NODE_SOURCE(SoX3DScene);
 SoX3DSceneP::Layer::Layer(SoX3DLayerNode * layernode)
   : node(layernode), camera(new SoX3DCamera), lastviewpoint(NULL), hasposition(FALSE), hasview(FALSE), shift(0.0f, 0.0f, 0.0f)
 {
+  for (int i = 0; i < NUM_KINDS; i++) this->candidates[i] = NULL;
   this->view.hasprevious = FALSE;
   this->camera->ref();
   // The camera has the values of the standard viewpoint if none is bound.
@@ -363,7 +368,10 @@ SoX3DSceneP::Layer::~Layer()
 void
 SoX3DSceneP::Layer::clear(void)
 {
-  for (int i = 0; i < NUM_KINDS; i++) this->bindables[i].clear();
+  for (int i = 0; i < NUM_KINDS; i++) {
+    this->bindables[i].clear();
+    this->candidates[i] = NULL;
+  }
   this->lights.clear();
   this->scoped.clear();
   this->environmental.clear();
@@ -435,7 +443,11 @@ SoX3DSceneP::collect(SoNode * node)
     else if (node->isOfType(SoX3DBackgroundNode::getClassTypeId())) kind = BACKGROUND;
     else if (node->isOfType(SoX3DFog::getClassTypeId())) kind = FOG;
     if (kind >= 0 && this->chains.insert(std::make_pair(node, this->current)).second) {
-      this->collected->bindables[kind].push_back(static_cast<SoX3DBindableNode *>(node));
+      SoX3DBindableNode * bindable = static_cast<SoX3DBindableNode *>(node);
+      this->collected->bindables[kind].push_back(bindable);
+      if (this->inlinedepth == 0 && (!bindable->created || this->created) && !this->collected->candidates[kind]) {
+        this->collected->candidates[kind] = bindable;
+      }
     }
     return FALSE;
   }
@@ -508,14 +520,37 @@ SoX3DSceneP::collect(SoNode * node)
     this->numinstances++;
     several = TRUE;
   }
+  // The standard has that the first node is bound, but not one from another file.
+  const SbBool isinline = node->isOfType(SoX3DInline::getClassTypeId());
+  if (isinline) this->inlinedepth++;
   const SoChildList * children = node->getChildren();
   for (int i = 0; children && i < children->getLength(); i++) {
     this->current.push_back(i);
     if (this->collect((*children)[i])) several = TRUE;
     this->current.pop_back();
   }
+  if (isinline) this->inlinedepth--;
   if (!several) this->single.insert(node);
   return several;
+}
+
+void
+SoX3DSceneP::setCreated(SoNode * node, std::set<const SoNode *> & visited)
+{
+  if (!node || !visited.insert(node).second) return;
+  if (node->isOfType(SoX3DBindableNode::getClassTypeId())) static_cast<SoX3DBindableNode *>(node)->created = TRUE;
+  const SoChildList * children = node->getChildren();
+  for (int i = 0; children && i < children->getLength(); i++) setCreated((*children)[i], visited);
+}
+
+// For the services of the browser which make a scene. The nodes are only bound without
+// an event as long as they are in this one.
+void
+SoX3DScene::setCreated(void)
+{
+  PRIVATE(this)->created = TRUE;
+  std::set<const SoNode *> visited;
+  SoX3DSceneP::setCreated(this, visited);
 }
 
 // Key sensors do not have to be in the scene.
@@ -575,7 +610,7 @@ SoX3DSceneP::sync(const SbBool traversing)
     this->collect();
     std::map<const SoNode *, std::unique_ptr<Layer> >::iterator it;
     for (it = this->alllayers.begin(); it != this->alllayers.end(); ++it) {
-      for (int i = 0; i < NUM_KINDS; i++) it->second->stacks[i].setNodes(it->second->bindables[i]);
+      for (int i = 0; i < NUM_KINDS; i++) it->second->stacks[i].setNodes(it->second->bindables[i], it->second->candidates[i]);
     }
     // The nodes of these are in other layers or not in the scene any more.
     for (it = this->alllayers.begin(); it != this->alllayers.end(); ) {

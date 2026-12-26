@@ -33,7 +33,7 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   readfields readscene readerrors readfiles scene
                   prototypes externalfiles
                   extrusion geometry2d text lod billboard collision
-                  fog lineproperties loadsensor audio movie script browser services
+                  fog lineproperties loadsensor audio movie script browser services inlinebinding
                   writescene shaders shaderfields vertexattributes texture3d volumefiles clipplanes fillproperties
                   orthoviewpoint viewpointgroups curves2d
                   volumes volumestyles volumesegments
