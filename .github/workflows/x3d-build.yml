@@ -69,10 +69,13 @@ jobs:
           - arch: x64
             java: x64
             vcpkg: x64-windows
+            mesa: llvmpipe
             triplet: x64-windows-static-md
           - arch: Win32
             java: x86
             vcpkg: x86-windows
+            # The 32-bit llvmpipe of Mesa 26.3.3 draws the back of lit surfaces black.
+            mesa: softpipe
             triplet: x86-windows-static-md
     steps:
       - name: Checkout repository
@@ -129,7 +132,7 @@ jobs:
       - name: ${{ inputs.tests && 'Build and test' || 'Build' }}
         shell: pwsh
         env:
-          GALLIUM_DRIVER: llvmpipe
+          GALLIUM_DRIVER: ${{ matrix.mesa }}
           COIN_CI_CMAKE_OPTIONS: >-
             -DHAVE_X3D=ON
             -D${{ inputs.option }}=ON

@@ -53,7 +53,7 @@ if(HAVE_X3D_JAVA)
   set(_x3d_java java javaexamples javaevents)
   set(_x3d_separator ":")
   if(WIN32)
-    set(_x3d_separator ";")
+    set(_x3d_separator "$<SEMICOLON>") # otherwise, CMake makes two arguments
   endif()
   set(_x3d_jar ${PROJECT_BINARY_DIR}/src/x3d/java/coin-x3d.jar)
   set(_x3d_classes ${PROJECT_BINARY_DIR}/testsuite/x3djava)
