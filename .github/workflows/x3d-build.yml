@@ -121,7 +121,8 @@ jobs:
             Copy-Item "$env:RUNNER_TEMP/mesa/${{ matrix.java }}/$name" $dlls
           }
           & "$env:VCPKG_INSTALLATION_ROOT/vcpkg" install "zlib:${{ matrix.vcpkg }}"
-          $zlib = Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/${{ matrix.vcpkg }}/bin/z*.dll" | Select-Object -First 1
+          $zlib = Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/${{ matrix.vcpkg }}/bin/*z*.dll" | Select-Object -First 1
+          if (!$zlib) { throw "The DLL of zlib was not found." }
           Copy-Item $zlib.FullName "$dlls/zlib1.dll"
           Get-ChildItem $dlls
           "COIN_CI_TEST_DLLS=$dlls" >> $env:GITHUB_ENV
