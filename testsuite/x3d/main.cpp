@@ -1,3 +1,36 @@
+// COPYRIGHT_BEGIN
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2026 Wizzer Works
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+//  For information concerning this source file, contact Mark S. Millard,
+//  of Wizzer Works at msm@wizzerworks.com.
+//
+//  More information concerning Wizzer Works may be found at
+//
+//      http://www.wizzerworks.com
+//
+// COPYRIGHT_END
+
 // Tests for the X3D nodes, fields and type information. Usage: CoinX3DTest <case>
 
 #include <algorithm>
@@ -7472,6 +7505,79 @@ std::string textured3(const std::string & geometry, const std::string & appearan
     " textureProperties TextureProperties { boundaryModeS \"" + mode + "\" boundaryModeT \"" + mode + "\" boundaryModeR \"" + mode + "\" minificationFilter \"NEAREST_PIXEL\" magnificationFilter \"NEAREST_PIXEL\" } } " + appearance + " } geometry " + geometry + " }";
 }
 
+// The scenes in examples/x3d can be read, drawn and written, and the ones to click on work.
+void testExampleScenes()
+{
+  setTime(1000);
+  const auto read = [](const std::string & name) {
+    SoInput in;
+    check(in.openFile((std::string(COIN_X3D_EXAMPLES) + "/" + name).c_str()), name + " is there");
+    SoX3DScene * scene = SoX3DDB::readAll(&in);
+    check(scene != NULL, name + " is read");
+    scene->ref();
+    return scene;
+  };
+  double now = 1000;
+  SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+  for (const std::string name : { "hello.x3dv", "animation.x3d", "interaction.x3dv", "prototype.x3dv", "script.x3dv", "inline.x3dv", "part.x3dv",
+                                  "physics.x3dv", "particles.x3dv", "layers.x3dv" }) {
+    // Only what was not compiled in can have a warning.
+    bool warns = false;
+#ifndef HAVE_X3D_SCRIPTING
+    warns = warns || name == "script.x3dv";
+#endif // !HAVE_X3D_SCRIPTING
+#ifndef HAVE_X3D_PHYSICS
+    warns = warns || name == "physics.x3dv";
+#endif // !HAVE_X3D_PHYSICS
+    static bool first = true; // the first context can have a warning
+    if (first) (void) CameraView("Group { }").look();
+    first = false;
+    Messages messages;
+    SoX3DScene * scene = read(name);
+    SoSeparator * root = new SoSeparator;
+    root->ref();
+    SoPerspectiveCamera * camera = scene->getCamera();
+    camera->nearDistance = 0.1f;
+    camera->farDistance = 100;
+    root->addChild(camera);
+    root->addChild(new SoDirectionalLight);
+    root->addChild(scene);
+    for (int i = 0; i < 40; i++) {
+      setTime(now += 0.05);
+      processSensors();
+      if (i % 10 == 9) {
+        (void) scene->getCamera();
+        if (!renderer.render(root)) throw Skip();
+      }
+    }
+    std::set<std::vector<int> > colors;
+    for (int x = 1; x < 100; x += 2) for (int y = 1; y < 100; y += 2) {
+      const SbVec3f color = pixel(renderer, x, y);
+      std::vector<int> value;
+      for (int i = 0; i < 3; i++) value.push_back(int(color[i] * 255));
+      colors.insert(value);
+    }
+    check(colors.size() >= 3, name + " can be seen: " + std::to_string(colors.size()));
+    for (const SoX3DWriteAction::Encoding encoding : { SoX3DWriteAction::CLASSIC, SoX3DWriteAction::XML }) {
+      check(!writeX3D(scene, encoding).empty(), name + " is written");
+    }
+    check(messages.errors.empty() && (warns || messages.warnings.empty()), name + ": " + messages.errors + messages.warnings);
+    root->unref();
+    scene->unref();
+  }
+
+  // The lamp is on while the button is down.
+  SoX3DScene * scene = read("interaction.x3dv");
+  SoX3DBooleanFilter * filter = static_cast<SoX3DBooleanFilter *>(scene->getNamedNode("ON"));
+  const SoX3DSwitch * lamp = static_cast<const SoX3DSwitch *>(scene->getNamedNode("LIGHT"));
+  for (int i = 0; i < 4; i++) {
+    filter->set_boolean.setValue(i % 2 == 0);
+    processSensors();
+    check(lamp->whichChoice.getValue() == (i % 2 ? 0 : 1), "lamp");
+  }
+  scene->unref();
+}
+
 // Counts how often it is drawn without a render cache of the nodes above it.
 class CountingGroup : public SoSeparator {
   typedef SoSeparator inherited;
@@ -14334,7 +14440,7 @@ int main(int argc, char ** argv)
     { "extrusion", testExtrusion }, { "geometry2d", testGeometry2D }, { "text", testText },
     { "lod", testLOD }, { "billboard", testBillboard }, { "collision", testCollisions },
     { "fog", testFog }, { "lineproperties", testLineProperties }, { "loadsensor", testLoadSensor },
-    { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser }, { "services", testServices }, { "inlinebinding", testInlineBinding }, { "largescenes", testLargeScenes },
+    { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser }, { "services", testServices }, { "inlinebinding", testInlineBinding }, { "largescenes", testLargeScenes }, { "examplescenes", testExampleScenes },
     { "writescene", testWriteScene }, { "binary", testBinary }, { "convert", testConvert },
     { "convertvrml", testConvertVRML }, { "layers", testLayers }, { "layerevents", testLayerEvents }, { "viewport", testViewport },
     { "layout", testLayout }, { "screengroup", testScreenGroup }, { "screentext", testScreenText },

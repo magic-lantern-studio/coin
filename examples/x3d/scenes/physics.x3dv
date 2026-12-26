@@ -1,0 +1,65 @@
+#X3D V3.3 utf8
+# COPYRIGHT_BEGIN
+#
+# The MIT License (MIT)
+#
+# Copyright (c) 2026 Wizzer Works
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+#  For information concerning this source file, contact Mark S. Millard,
+#  of Wizzer Works at msm@wizzerworks.com.
+#
+#  More information concerning Wizzer Works may be found at
+#
+#      http://www.wizzerworks.com
+#
+# COPYRIGHT_END
+
+# Boxes fall on a floor. Coin must be compiled with HAVE_X3D_PHYSICS, or they do not move.
+PROFILE Full
+
+Viewpoint { position 0 3 12 orientation 1 0 0 -0.15 }
+DirectionalLight { direction -0.3 -1 -0.4 intensity 0.8 }
+
+RigidBodyCollection {
+  gravity 0 -9.8 0
+  collider CollisionCollection {
+    bounce 0.3
+    appliedParameters [ "BOUNCE" "USER_FRICTION" "FRICTION_COEFFICIENT-2" ]
+    frictionCoefficients 0.6 0.6
+    collidables [
+      DEF FLOOR CollidableShape { translation 0 -0.5 0 shape Shape { appearance Appearance { material Material { diffuseColor 0.4 0.4 0.4 } } geometry Box { size 10 1 6 } } }
+      DEF BOX1 CollidableShape { shape Shape { appearance Appearance { material Material { diffuseColor 0.8 0.2 0.1 } } geometry Box { size 1 1 1 } } }
+      DEF BOX2 CollidableShape { shape Shape { appearance Appearance { material Material { diffuseColor 0.1 0.6 0.2 } } geometry Box { size 1 1 1 } } }
+      DEF BALL CollidableShape { shape Shape { appearance Appearance { material Material { diffuseColor 0.1 0.4 0.8 } } geometry Sphere { radius 0.6 } } }
+    ]
+  }
+  bodies [
+    RigidBody { fixed TRUE position 0 -0.5 0 geometry USE FLOOR }
+    RigidBody { position 0 3 0 mass 1 massDensityModel Box { size 1 1 1 } geometry USE BOX1 }
+    RigidBody { position 0.4 5 0.1 orientation 0 0 1 0.3 mass 1 massDensityModel Box { size 1 1 1 } geometry USE BOX2 }
+    RigidBody { position -0.3 7 0 mass 1 massDensityModel Sphere { radius 0.6 } geometry USE BALL }
+  ]
+}
+
+USE FLOOR
+USE BOX1
+USE BOX2
+USE BALL

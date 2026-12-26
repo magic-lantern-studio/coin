@@ -1,0 +1,71 @@
+#X3D V3.3 utf8
+# COPYRIGHT_BEGIN
+#
+# The MIT License (MIT)
+#
+# Copyright (c) 2026 Wizzer Works
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+#  For information concerning this source file, contact Mark S. Millard,
+#  of Wizzer Works at msm@wizzerworks.com.
+#
+#  More information concerning Wizzer Works may be found at
+#
+#      http://www.wizzerworks.com
+#
+# COPYRIGHT_END
+
+# A script which counts clicks on the box. Coin must be compiled with HAVE_X3D_SCRIPTING.
+PROFILE Immersive
+
+Viewpoint { position 0 0.5 8 }
+Group {
+  children [
+    DEF TOUCH TouchSensor { description "Click" }
+    Shape { appearance Appearance { material DEF COLOR Material { diffuseColor 0.8 0.2 0.1 } } geometry Box { } }
+  ]
+}
+Transform {
+  translation 0 1.8 0
+  children Shape {
+    appearance Appearance { material Material { diffuseColor 1 1 1 } }
+    geometry DEF LABEL Text { string "Click the box" fontStyle FontStyle { justify "MIDDLE" } }
+  }
+}
+
+DEF COUNT Script {
+  inputOnly SFTime clicked
+  outputOnly MFString text
+  outputOnly SFColor color
+  initializeOnly SFInt32 count 0
+  url "ecmascript:
+    function initialize() {
+      print('The script has started');
+    }
+    function clicked(value, time) {
+      count = count + 1;
+      text = new MFString('Clicks: ' + count);
+      color = new SFColor((count % 3) / 2, 0.5, 1 - (count % 3) / 2);
+    }"
+}
+
+ROUTE TOUCH.touchTime TO COUNT.clicked
+ROUTE COUNT.text TO LABEL.set_string
+ROUTE COUNT.color TO COLOR.set_diffuseColor
