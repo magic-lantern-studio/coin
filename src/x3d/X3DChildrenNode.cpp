@@ -73,13 +73,25 @@
 #include "x3d/SoX3DChildListP.h"
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DScopedP.h"
+#include "x3d/SoX3DTraversalP.h"
 
 std::atomic<unsigned int> so_x3d_structure_version(1);
 
+unsigned int &
+SoX3DTraversal::Frame::current(void)
+{
+  static thread_local unsigned int frame = 0;
+  return frame;
+}
+
 class SoX3DChildrenNodeP {
 public:
+  SoX3DChildrenNodeP(void) : independent(FALSE) { }
+
   SoX3DChildList childlist;
   std::vector<SoNode *> scoped; // the lights and clip planes in childlist
+  SoX3DTraversal::Sharing sharing;
+  SbBool independent;           // see SoX3DTraversal::isIndependent()
 };
 
 #define PRIVATE(obj) ((obj)->pimpl)
@@ -206,6 +218,7 @@ SoX3DChildrenNode::getChildren(void) const
     }
     PRIVATE(this)->scoped.swap(scoped);
     PRIVATE(this)->childlist.update(*SoGroup::children, nodes);
+    PRIVATE(this)->independent = SoX3DTraversal::isIndependent(*SoGroup::children);
     so_x3d_structure_version++;
   }
   return SoGroup::children;
@@ -226,15 +239,19 @@ void
 SoX3DChildrenNode::GLRenderBelowPath(SoGLRenderAction * action)
 {
   (void) this->getChildren();
-  if (PRIVATE(this)->scoped.empty()) {
-    inherited::GLRenderBelowPath(action);
-    return;
-  }
   SoState * state = action->getState();
-  state->push();
-  this->addScoped(action, &SoNode::GLRender);
-  inherited::GLRenderBelowPath(action);
-  state->pop();
+  const SbBool scoped = !PRIVATE(this)->scoped.empty();
+  if (scoped) {
+    state->push();
+    this->addScoped(action, &SoNode::GLRender);
+  }
+  if (PRIVATE(this)->sharing.isWaiting() && this->renderCaching.getValue() == AUTO) {
+    state->push();
+    if (state->isCacheOpen() || !this->cullTest(state)) SoGroup::GLRender(action);
+    state->pop();
+  }
+  else inherited::GLRenderBelowPath(action);
+  if (scoped) state->pop();
 }
 
 // Doc in parent
@@ -274,6 +291,7 @@ void
 SoX3DChildrenNode::getMatrix(SoGetMatrixAction * action)
 {
   (void) this->getChildren();
+  if (PRIVATE(this)->independent && SoX3DTraversal::getMatrix(action, *SoGroup::children)) return;
   inherited::getMatrix(action);
 }
 

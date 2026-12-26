@@ -109,6 +109,30 @@ to_string(JSContext * ctx, const char * text)
   return JS_NewStringLen(ctx, text, strlen(text));
 }
 
+// The library is the same for all scripts, so it is only compiled once.
+std::vector<uint8_t>
+compile_library(void)
+{
+  std::vector<uint8_t> result;
+  std::string source;
+  for (size_t i = 0; i < sizeof(so_x3d_ecmascript_library) / sizeof(so_x3d_ecmascript_library[0]); i++) {
+    source += so_x3d_ecmascript_library[i];
+  }
+  JSRuntime * runtime = JS_NewRuntime();
+  JSContext * ctx = runtime ? JS_NewContext(runtime) : NULL;
+  if (ctx) {
+    JSValue code = JS_Eval(ctx, source.c_str(), source.length(), "SoX3DEcmaScript", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+    size_t length = 0;
+    uint8_t * data = JS_IsException(code) ? NULL : JS_WriteObject(ctx, &length, code, JS_WRITE_OBJ_BYTECODE | JS_WRITE_OBJ_STRIP_SOURCE);
+    if (data) result.assign(data, data + length);
+    js_free(ctx, data);
+    JS_FreeValue(ctx, code);
+    JS_FreeContext(ctx);
+  }
+  if (runtime) JS_FreeRuntime(runtime);
+  return result;
+}
+
 std::string
 from_string(JSContext * ctx, JSValueConst value)
 {
@@ -1581,11 +1605,9 @@ SoX3DEcmaScriptEngine::load(const SbString & url, const SbString & file)
   JS_SetContextOpaque(this->ctx, this);
 
   const Call call(this);
-  std::string source;
-  for (size_t i = 0; i < sizeof(so_x3d_ecmascript_library) / sizeof(so_x3d_ecmascript_library[0]); i++) {
-    source += so_x3d_ecmascript_library[i];
-  }
-  JSValue make = JS_Eval(this->ctx, source.c_str(), source.length(), "SoX3DEcmaScript", JS_EVAL_TYPE_GLOBAL);
+  static const std::vector<uint8_t> library = compile_library();
+  JSValue make = JS_ReadObject(this->ctx, library.data(), library.size(), JS_READ_OBJ_BYTECODE);
+  if (!JS_IsException(make)) make = JS_EvalFunction(this->ctx, make);
   JSValue arguments[] = { JS_NewObject(this->ctx), JS_GetGlobalObject(this->ctx) };
   for (size_t i = 0; i < sizeof(natives) / sizeof(natives[0]); i++) {
     JS_SetPropertyStr(this->ctx, arguments[0], natives[i].name,

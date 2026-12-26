@@ -94,6 +94,7 @@
 
 #include <Inventor/X3Dnodes/SoX3DText.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <map>
@@ -146,6 +147,7 @@ public:
     : glimage(NULL), imagevalid(FALSE), pixelsperinch(72.0f), scale(1.0f, 1.0f, 1.0f), master(node), sensor(sendCB, this), send(FALSE) { }
   ~SoX3DTextP() {
     if (this->glimage) this->glimage->unref(NULL);
+    for (size_t i = 0; i < this->outlines.size(); i++) cc_glyph3d_unref(this->outlines[i]);
   }
 
   struct Character { int line, index; };
@@ -174,6 +176,7 @@ public:
 
   std::vector<Character> characters; // for each triangle
   std::vector<SbVec2f> linesizes;
+  std::vector<cc_glyph3d *> outlines; // the ones which are used, each has a reference
   SbBox2f box;
 
   SbImage image; // has all of the characters
@@ -376,6 +379,8 @@ SoX3DTextP::build(void)
   cc_font_specification spec;
   cc_fontspec_construct(&spec, family.c_str(), screen ? layout.size : 1.0f, 0.5f);
 
+  // The outlines are kept, so that other nodes with the same characters can share them.
+  std::vector<cc_glyph3d *> used;
   Glyphs glyphs;
   if (screen) {
     size_t count = 0;
@@ -476,10 +481,9 @@ SoX3DTextP::build(void)
         this->characters.push_back(character);
       }
       if (layout.horizontal ? layout.right : !layout.down) cursor += advance;
-      if (previous) cc_glyph3d_unref(previous);
+      used.push_back(glyph);
       previous = glyph;
     }
-    if (previous) cc_glyph3d_unref(previous);
 
     for (size_t i = line.first; i < points.size(); i++) line.ink.extendBy(points[i]);
     // Vertical text has no space between characters which is known.
@@ -496,6 +500,12 @@ SoX3DTextP::build(void)
     longest = SbMax(longest, extent);
   }
   for (Glyphs::const_iterator it = glyphs.begin(); it != glyphs.end(); ++it) cc_glyph2d_unref(it->second.glyph);
+  // One reference for each character is enough.
+  std::sort(used.begin(), used.end());
+  this->outlines.swap(used);
+  for (size_t i = 0; i < used.size(); i++) cc_glyph3d_unref(used[i]);
+  for (size_t i = 1; i < this->outlines.size(); i++) if (this->outlines[i] == this->outlines[i - 1]) cc_glyph3d_unref(this->outlines[i]);
+  this->outlines.erase(std::unique(this->outlines.begin(), this->outlines.end()), this->outlines.end());
   cc_fontspec_clean(&spec);
   if (total > MAXCHARACTERS) {
     SoDebugError::postWarning("SoX3DText", "Only the first %d characters are used.", int(MAXCHARACTERS));

@@ -158,6 +158,7 @@
 #include "x3d/SoX3DPickQueryP.h"
 #include "x3d/SoX3DPickerP.h"
 #include "x3d/SoX3DPointerP.h"
+#include "x3d/SoX3DTraversalP.h"
 #include "x3d/SoX3DViewP.h"
 
 class SoX3DSceneP {
@@ -174,7 +175,7 @@ public:
 
   SoX3DSceneP(SoX3DScene * scene)
     : master(scene), sensor(syncCB, this), dirty(TRUE), syncing(FALSE), structureversion(0), layerset(NULL),
-      layersetindex(0), collected(NULL), inlinedepth(0), created(FALSE), activenode(NULL), region(100, 100), camera(NULL), haspointing(FALSE), numinstances(0)
+      layersetindex(0), collected(NULL), inlinedepth(0), created(FALSE), independent(FALSE), frame(1), activenode(NULL), region(100, 100), camera(NULL), haspointing(FALSE), numinstances(0)
   {
     this->context.reset(new SoX3DContext);
     this->context->scene = scene;
@@ -312,6 +313,8 @@ public:
   Layer * collected;         // the one collect() is in
   int inlinedepth;           // how many SoX3DInline nodes collect() is in
   SbBool created;            // whether setCreated() was called
+  SbBool independent;        // see SoX3DTraversal::isIndependent()
+  unsigned int frame;        // see SoX3DTraversal::Frame
   std::set<int> others;      // numbers of nodes which are not layers
   const SoNode * activenode; // of the layer the camera is for
   SbViewportRegion region;   // where it was last rendered
@@ -581,6 +584,7 @@ SoX3DSceneP::collect(void)
   this->single.clear();
   this->current.clear();
   (void) this->collect(PUBLIC(this));
+  this->independent = SoX3DTraversal::isIndependent(*PUBLIC(this)->getChildren());
   this->collectKept(*this);
   this->single.clear();
 
@@ -2213,6 +2217,8 @@ SoX3DScene::GLRenderBelowPath(SoGLRenderAction * action)
 {
   PRIVATE(this)->sync(TRUE);
   const SbBool delayed = action->isRenderingDelayedPaths() || action->isRenderingTranspPaths();
+  if (!delayed && SoX3DTraversal::Frame::get() == 0 && ++PRIVATE(this)->frame == 0) PRIVATE(this)->frame = 1;
+  const SoX3DTraversal::Frame frame(PRIVATE(this)->frame);
   SoX3DCubeMaps::Scope maps(this);
   if (PRIVATE(this)->layerset) PRIVATE(this)->renderLayers(action);
   else {
@@ -2232,6 +2238,8 @@ SoX3DScene::GLRenderInPath(SoGLRenderAction * action)
 {
   PRIVATE(this)->sync(TRUE);
   const SbBool delayed = action->isRenderingDelayedPaths() || action->isRenderingTranspPaths();
+  if (!delayed && SoX3DTraversal::Frame::get() == 0 && ++PRIVATE(this)->frame == 0) PRIVATE(this)->frame = 1;
+  const SoX3DTraversal::Frame frame(PRIVATE(this)->frame);
   SoX3DCubeMaps::Scope maps(this);
   if (PRIVATE(this)->layerset) PRIVATE(this)->renderLayers(action);
   else PRIVATE(this)->render(action, 0, [&]() {
@@ -2327,6 +2335,7 @@ SoX3DScene::getMatrix(SoGetMatrixAction * action)
     const SoX3DSceneP::Layer & layer = *PRIVATE(this)->layers[PRIVATE(this)->getPathLayer(action)];
     if (layer.isShifted()) SoX3DGeo::apply(action, layer.getShift());
   }
+  if (PRIVATE(this)->independent && !PRIVATE(this)->dirty && SoX3DTraversal::getMatrix(action, *this->getChildren())) return;
   inherited::getMatrix(action);
 }
 

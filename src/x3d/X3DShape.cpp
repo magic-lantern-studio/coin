@@ -105,10 +105,12 @@
 #include "x3d/SoX3DMacrosP.h"
 #include "x3d/SoX3DParticleGeometryP.h"
 #include "x3d/SoX3DSidesP.h"
+#include "x3d/SoX3DTraversalP.h"
 
 class SoX3DShapeP : public SoX3DChildList {
 public:
   uint32_t hatchcolor; // SoLazyElement keeps a pointer to it
+  SoX3DTraversal::Sharing sharing;
 };
 
 #define PRIVATE(obj) ((obj)->pimpl)
@@ -227,7 +229,15 @@ SoX3DShape::renderChildren(SoGLRenderAction * action, const SbBool inpath)
 {
   if (!this->hasBackMaterial()) {
     if (inpath) inherited::GLRenderInPath(action);
-    else inherited::GLRenderBelowPath(action);
+    else {
+      SoState * state = action->getState();
+      if (PRIVATE(this)->sharing.isWaiting() && this->renderCaching.getValue() == AUTO) {
+        state->push();
+        if (state->isCacheOpen() || !this->cullTest(state)) SoGroup::GLRender(action);
+        state->pop();
+      }
+      else inherited::GLRenderBelowPath(action);
+    }
     return;
   }
   SoState * state = action->getState();

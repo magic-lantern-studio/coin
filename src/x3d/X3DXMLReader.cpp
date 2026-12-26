@@ -105,10 +105,14 @@ SoX3DXMLReader::SoX3DXMLReader(SoX3DSceneBuilder & scenebuilder)
 SbBool
 SoX3DXMLReader::read(const std::string & text)
 {
-  const size_t BLOCKSIZE = 1 << 20; // the size is an int in Expat
+  // Expat starts at the beginning again if a value does not end in a block. The blocks get
+  // larger, so that the time for a long value is in proportion to its length.
+  const size_t MAXBLOCKSIZE = 1 << 28; // the size is an int in Expat
+  size_t blocksize = 1 << 20;
   size_t pos = 0;
   do {
-    const size_t length = SbMin(BLOCKSIZE, text.length() - pos);
+    const size_t length = SbMin(blocksize, text.length() - pos);
+    blocksize = SbMin(blocksize * 2, MAXBLOCKSIZE);
     const SbBool last = pos + length == text.length();
     if (XML_Parse(this->parser, text.data() + pos, int(length), last) != XML_STATUS_OK) {
       if (!this->failed && !this->elements.hasFailed()) {

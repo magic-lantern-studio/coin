@@ -77,6 +77,7 @@
 #include <Inventor/nodes/SoSeparator.h>
 #include <Inventor/nodes/SoShaderProgram.h>
 #include <Inventor/nodes/SoSphere.h>
+#include <Inventor/nodes/SoSubNode.h>
 #include <Inventor/nodes/SoTexture2.h>
 #include <Inventor/nodes/SoTextureCoordinate2.h>
 #include <Inventor/nodes/SoTransform.h>
@@ -7471,6 +7472,154 @@ std::string textured3(const std::string & geometry, const std::string & appearan
     " textureProperties TextureProperties { boundaryModeS \"" + mode + "\" boundaryModeT \"" + mode + "\" boundaryModeR \"" + mode + "\" minificationFilter \"NEAREST_PIXEL\" magnificationFilter \"NEAREST_PIXEL\" } } " + appearance + " } geometry " + geometry + " }";
 }
 
+// Counts how often it is drawn without a render cache of the nodes above it.
+class CountingGroup : public SoSeparator {
+  typedef SoSeparator inherited;
+  SO_NODE_HEADER(CountingGroup);
+public:
+  static void initClass(void) { SO_NODE_INIT_CLASS(CountingGroup, SoSeparator, "Separator"); }
+  CountingGroup(void) { SO_NODE_CONSTRUCTOR(CountingGroup); }
+  void GLRenderBelowPath(SoGLRenderAction * action) override { count++; inherited::GLRenderBelowPath(action); }
+  static int count;
+protected:
+  virtual ~CountingGroup() { }
+};
+int CountingGroup::count = 0;
+SO_NODE_SOURCE(CountingGroup);
+
+// What was made faster for large scenes must not change the results.
+void testLargeScenes()
+{
+  setTime(1000);
+  CountingGroup::initClass();
+
+  // Nodes which are used several times do not prevent render caches of what is around them.
+  const std::string box = "Shape { appearance Appearance { material DEF M Material { diffuseColor 0 0 0 emissiveColor 1 0 0 } } geometry Rectangle2D { size 0.3 0.3 } }";
+  for (const std::string shared : { "DEF S " + box, "DEF S Group { children " + box + " }", "DEF S Transform { children [ " + box + " Group { } ] }" }) {
+    std::string text = orthoView + "DEF G Group { children [ ";
+    for (int i = 0; i < 4; i++) {
+      text += "DEF T" + std::to_string(i) + " Transform { translation " + (i % 2 ? "0.5 " : "-0.5 ") + (i / 2 ? "0.5" : "-0.5") + " 0 children " + (i ? "USE S" : shared) + " }\n";
+    }
+    text += "] }";
+    CameraView view(text);
+    const auto see = [&](const std::string & what, const SbVec3f & color, const SbVec3f & moved) {
+      for (int i = 0; i < 12; i++) {
+        const std::string when = what + ", frame " + std::to_string(i);
+        check(nearColor(view.look(25, 25), moved), when + ", first");
+        for (int j = 1; j < 4; j++) check(nearColor(pixel(view.renderer, j % 2 ? 75 : 25, j / 2 ? 75 : 25), color), when);
+        check(nearColor(pixel(view.renderer, 50, 50), SbVec3f(0, 0, 0)), when + ", middle");
+      }
+    };
+    const SbVec3f red(1, 0, 0), green(0, 1, 0), black(0, 0, 0);
+    see("shared", red, red);
+    view.get<SoX3DMaterial>("M")->emissiveColor.setValue(0, 1, 0);
+    see("another color", green, green);
+    view.get<SoX3DTransform>("T0")->translation.setValue(-0.5f, -5, 0);
+    see("moved", green, black);
+    for (int i = 0; i < 90; i++) {
+      view.get<SoX3DTransform>("T0")->translation.setValue(-0.5f, i % 2 ? -5.0f : -0.5f, 0);
+      check(nearColor(view.look(25, 25), i % 2 ? black : green), "animated");
+      check(nearColor(pixel(view.renderer, 75, 75), green), "beside what is animated");
+    }
+
+    // The scene around it has a cache after some frames, and again after a change. This takes
+    // longer if something was animated before.
+    for (const bool animated : { false, true }) {
+      CameraView still(text);
+      CountingGroup * counting = new CountingGroup;
+      counting->addChild(still.get<SoNode>("S"));
+      still.get<SoX3DTransform>("T1")->replaceChild(0, counting);
+      const auto isCached = [&](const int frames) {
+        for (int i = 0; i < frames; i++) (void) still.look();
+        const int before = CountingGroup::count;
+        check(before > 0 && nearColor(still.look(75, 25), red), "drawn");
+        return CountingGroup::count == before;
+      };
+      for (int i = 0; i < 20 && animated; i++) {
+        still.get<SoX3DTransform>("T0")->translation.setValue(-0.5f, -0.5f, i * 0.01f);
+        check(nearColor(still.look(25, 25), red), "animated before");
+      }
+      check(isCached(animated ? 80 : 12), animated ? "cache after an animation" : "cache");
+      still.get<SoX3DTransform>("T0")->translation.setValue(-0.5f, -0.4f, 0);
+      check(isCached(12), "cache after a change");
+    }
+  }
+
+  // The matrix of a node does not depend on X3D nodes before it, but on others.
+  SoX3DScene * scene = readClassic("DEF A Transform { translation 1 0 0 children [ Transform { translation 5 5 5 } DEF B Transform { translation 0 2 0 children [ "
+                                   "TimeSensor { enabled FALSE } DEF C Transform { translation 0 0 3 } ] } ] }");
+  const auto position = [&](SoNode * node) {
+    SoSearchAction search;
+    search.setNode(node);
+    search.apply(scene);
+    check(search.getPath() != NULL, "path");
+    SoGetMatrixAction action(SbViewportRegion(100, 100));
+    action.apply(search.getPath());
+    SbVec3f result, back;
+    action.getMatrix().multVecMatrix(SbVec3f(0, 0, 0), result);
+    action.getInverse().multVecMatrix(result, back);
+    check(near(back, SbVec3f(0, 0, 0)), "inverse");
+    return result;
+  };
+  SoX3DTransform * a = static_cast<SoX3DTransform *>(scene->getNamedNode("A"));
+  SoX3DTransform * b = static_cast<SoX3DTransform *>(scene->getNamedNode("B"));
+  SoNode * c = scene->getNamedNode("C");
+  check(near(position(c), SbVec3f(1, 2, 3)), "matrix");
+  SoTranslation * translation = new SoTranslation;
+  translation->translation.setValue(10, 0, 0);
+  b->insertChild(translation, 0);
+  check(near(position(c), SbVec3f(11, 2, 3)), "with another node");
+  SoTranslation * second = new SoTranslation;
+  second->translation.setValue(0, 10, 0);
+  scene->insertChild(second, 0);
+  check(near(position(c), SbVec3f(11, 12, 3)), "with another node in the scene");
+  b->removeChild(translation);
+  scene->removeChild(second);
+  processSensors();
+  check(near(position(c), SbVec3f(1, 2, 3)), "without them");
+  a->insertChild(NULL, 0);
+  check(near(position(c), SbVec3f(1, 2, 3)), "with NULL");
+  scene->unref();
+
+  // Sensors have the place of their own group.
+  std::string sensors = "Viewpoint { position 40 0 0 }\n";
+  for (int i = 0; i < 100; i++) sensors += "Transform { translation " + std::to_string(i) + " 0 0 children DEF P" + std::to_string(i) + " ProximitySensor { size 0.5 1 1 } }\n";
+  {
+    CameraView view(sensors);
+    for (int i = 0; i < 3; i++) { (void) view.look(); setTime(1001 + i); processSensors(); }
+    for (int i = 0; i < 100; i++) {
+      check((view.get<SoX3DProximitySensor>(("P" + std::to_string(i)).c_str())->isActive.getValue() != 0) == (i == 40), "sensor " + std::to_string(i));
+    }
+  }
+
+  // Characters are shared, also if other nodes with them are changed or removed.
+  const auto triangles = [](SoNode * node) { return getTriangles(node).points; };
+  scene = readClassic("Shape { geometry DEF X Text { string \"abcabc\" } }\nShape { geometry DEF Y Text { string \"cab\" } }");
+  SoX3DText * x = static_cast<SoX3DText *>(scene->getNamedNode("X")), * y = static_cast<SoX3DText *>(scene->getNamedNode("Y"));
+  const std::vector<SbVec3f> first = triangles(x), other = triangles(y);
+  check(!first.empty() && !other.empty(), "text");
+  x->string = "xyz";
+  check(triangles(x) != first && triangles(y) == other, "another string");
+  x->string = "";
+  check(triangles(x).empty() && triangles(y) == other, "no string");
+  x->string = "abcabc";
+  check(triangles(x) == first, "the first string again");
+  scene->removeChild(1);
+  check(triangles(x) == first, "without the other node");
+  scene->unref();
+
+  // Long values are in several of the blocks which are given to Expat.
+  const int num = 600000;
+  std::string numbers;
+  for (int i = 0; i < num; i++) numbers += std::to_string(i) + (i % 3 == 2 ? ", " : " ");
+  scene = readXml("<Shape><IndexedLineSet DEF='L' coordIndex='" + numbers + "'/></Shape><Group DEF='END'/>");
+  check(scene != NULL && scene->getNamedNode("END"), "long value");
+  const SoMFInt32 & index = static_cast<SoX3DIndexedLineSet *>(scene->getNamedNode("L"))->coordIndex;
+  check(index.getNum() == num, "number of values");
+  for (int i = 0; i < num; i++) if (index[i] != i) check(false, "value " + std::to_string(i));
+  scene->unref();
+}
+
 // Only the lights have ambient light, as in the lighting equation of the standard.
 void testAmbient()
 {
@@ -14185,7 +14334,7 @@ int main(int argc, char ** argv)
     { "extrusion", testExtrusion }, { "geometry2d", testGeometry2D }, { "text", testText },
     { "lod", testLOD }, { "billboard", testBillboard }, { "collision", testCollisions },
     { "fog", testFog }, { "lineproperties", testLineProperties }, { "loadsensor", testLoadSensor },
-    { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser }, { "services", testServices }, { "inlinebinding", testInlineBinding },
+    { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser }, { "services", testServices }, { "inlinebinding", testInlineBinding }, { "largescenes", testLargeScenes },
     { "writescene", testWriteScene }, { "binary", testBinary }, { "convert", testConvert },
     { "convertvrml", testConvertVRML }, { "layers", testLayers }, { "layerevents", testLayerEvents }, { "viewport", testViewport },
     { "layout", testLayout }, { "screengroup", testScreenGroup }, { "screentext", testScreenText },

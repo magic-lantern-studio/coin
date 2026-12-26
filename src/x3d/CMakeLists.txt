@@ -350,6 +350,7 @@ set(COIN_X3D_FILES
 set(COIN_X3D_INTERNAL_FILES
 	SoX3DBindingStackP.h
 	SoX3DChildListP.h
+	SoX3DTraversalP.h
 	SoX3DCollisionActionP.h
 	SoX3DColorPackerP.h
 	SoX3DContextP.h

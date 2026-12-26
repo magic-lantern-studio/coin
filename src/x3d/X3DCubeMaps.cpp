@@ -208,6 +208,7 @@ render(SoGLRenderAction * action, SoNode * scene, const Request & request, const
       for (int i = 0; i < 6; i++) {
         camera->orientation = get_rotation(i) * rotation;
         SoX3DNestedRender::reset(glue);
+        sides.invalidateState(); // it would still know the values from before the reset
         glViewport(0, 0, size, size);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         sides.apply(root);
