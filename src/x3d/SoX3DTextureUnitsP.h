@@ -40,7 +40,10 @@
 #include <Inventor/SbImage.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/elements/SoGLMultiTextureImageElement.h>
+#include <Inventor/elements/SoLazyElement.h>
 #include <Inventor/elements/SoMultiTextureEnabledElement.h>
+#include <Inventor/elements/SoOverrideElement.h>
+#include <Inventor/elements/SoTextureCombineElement.h>
 #include <Inventor/elements/SoTextureUnitElement.h>
 #include <Inventor/misc/SoGLImage.h>
 #include <Inventor/misc/SoState.h>
@@ -82,6 +85,18 @@ public:
     return isCubeMap(state, unit) ||
       (state->isElementEnabled(SoMultiTextureEnabledElement::getClassStackIndex()) &&
        SoMultiTextureEnabledElement::getMode(state, unit) == SoMultiTextureEnabledElement::TEXTURE3D);
+  }
+
+  // Whether the colors of vertices are used. A single texture with colors replaces them.
+  static SbBool useColors(SoAction * action) {
+    SoState * state = action->getState();
+    if (!state->isElementEnabled(SoLazyElement::getClassStackIndex()) ||
+        SoOverrideElement::getDiffuseColorOverride(state)) return FALSE;
+
+    // SoX3DMultiTexture always sets the combine element.
+    if (state->isElementEnabled(SoTextureCombineElement::getClassStackIndex()) &&
+        !SoTextureCombineElement::isDefault(state, 0)) return TRUE;
+    return SoX3DTextureUnits::getNumComponents(action, 0) < 3;
   }
 
   // The number of components of the image in a unit, or 0 if there is none.

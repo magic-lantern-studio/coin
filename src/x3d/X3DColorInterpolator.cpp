@@ -58,33 +58,8 @@
 
 #include <Inventor/X3Dnodes/SoX3DColorInterpolator.h>
 
+#include "x3d/SoX3DHSVP.h"
 #include "x3d/SoX3DMacrosP.h"
-
-static SbColor
-interpolate_hsv(const SbColor & from, const SbColor & to, const float weight)
-{
-  float a[3], b[3];
-  from.getHSVValue(a);
-  to.getHSVValue(b);
-
-  // Gray has no hue and black has no saturation either, so use those of the
-  // other color.
-  if (a[2] == 0.0f) a[1] = b[1];
-  if (b[2] == 0.0f) b[1] = a[1];
-  if (a[1] == 0.0f || a[2] == 0.0f) a[0] = b[0];
-  if (b[1] == 0.0f || b[2] == 0.0f) b[0] = a[0];
-
-  // Hue is an angle, where 1 is a full circle. Go the shortest way.
-  if (b[0] - a[0] > 0.5f) a[0] += 1.0f;
-  else if (a[0] - b[0] > 0.5f) b[0] += 1.0f;
-
-  float hsv[3];
-  for (int i = 0; i < 3; i++) hsv[i] = a[i] + (b[i] - a[i]) * weight;
-  if (hsv[0] >= 1.0f) hsv[0] -= 1.0f;
-  SbColor color;
-  color.setHSVValue(hsv);
-  return color;
-}
 
 SO_NODE_SOURCE(SoX3DColorInterpolator);
 
@@ -123,7 +98,7 @@ SoX3DColorInterpolator::interpolate(const float fraction)
 
   const SbColor * values = this->keyValue.getValues(0);
   this->value_changed.setValue(weight == 0.0f ? values[i] :
-                               interpolate_hsv(values[i], values[i + 1], weight));
+                               so_x3d_interpolate_hsv(values[i], values[i + 1], weight));
 }
 
 #endif // HAVE_X3D

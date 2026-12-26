@@ -61,9 +61,6 @@
 #include <Inventor/details/SoFaceDetail.h>
 #include <Inventor/details/SoPointDetail.h>
 #include <Inventor/elements/SoGLMultiTextureCoordinateElement.h>
-#include <Inventor/elements/SoLazyElement.h>
-#include <Inventor/elements/SoOverrideElement.h>
-#include <Inventor/elements/SoTextureCombineElement.h>
 #include <Inventor/misc/SoState.h>
 #include <Inventor/system/gl.h>
 
@@ -172,20 +169,6 @@ apply(SoAction * action, SoNode * node)
   else node->doAction(action);
 }
 
-// Whether the color node is used. A single texture with colors replaces it.
-static SbBool
-use_colors(SoAction * action)
-{
-  SoState * state = action->getState();
-  if (!state->isElementEnabled(SoLazyElement::getClassStackIndex()) ||
-      SoOverrideElement::getDiffuseColorOverride(state)) return FALSE;
-
-  // SoX3DMultiTexture always sets the combine element.
-  if (state->isElementEnabled(SoTextureCombineElement::getClassStackIndex()) &&
-      !SoTextureCombineElement::isDefault(state, 0)) return TRUE;
-  return SoX3DTextureUnits::getNumComponents(action, 0) < 3;
-}
-
 // Sets the coordinates, texture coordinates and colors in the state. Returns
 // whether the color indices can be used.
 SbBool
@@ -195,7 +178,7 @@ SoX3DMeshGeometryNode::traverseProperties(SoAction * action)
   const Properties & properties = PRIVATE(this)->properties;
   if (properties.coord) apply(action, properties.coord);
   this->setupTextureCoordinates(action, mesh);
-  const SbBool colors = mesh.source.numcolors > 0 && use_colors(action);
+  const SbBool colors = mesh.source.numcolors > 0 && SoX3DTextureUnits::useColors(action);
   if (colors) apply(action, properties.color);
   return colors;
 }

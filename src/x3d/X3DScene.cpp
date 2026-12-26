@@ -89,6 +89,7 @@
 #include <Inventor/X3Dnodes/SoX3DCollision.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentalSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DFog.h>
+#include <Inventor/X3Dnodes/SoX3DHAnimHumanoid.h>
 #include <Inventor/X3Dnodes/SoX3DInline.h>
 #include <Inventor/X3Dnodes/SoX3DKeyDeviceSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DLineGeometryNode.h>
@@ -103,6 +104,7 @@
 #include <Inventor/X3Dnodes/SoX3DLayerNode.h>
 #include <Inventor/X3Dnodes/SoX3DLayerSet.h>
 #include <Inventor/X3Dnodes/SoX3DLayoutLayer.h>
+#include <Inventor/X3Dnodes/SoX3DParticleSystem.h>
 #include <Inventor/X3Dnodes/SoX3DPickSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DPickableGroup.h>
 #include <Inventor/X3Dnodes/SoX3DViewpoint.h>
@@ -2293,8 +2295,8 @@ SoX3DScene::notify(SoNotList * list)
     // Other changes than to the children are frequent if there are animations.
     const SoNotRec * record = list->getFirstRec();
     const SoBase * base = record ? record->getBase() : NULL;
-    if (base && base->isOfType(SoGroup::getClassTypeId()) &&
-        (!base->isOfType(SoX3DChildrenNode::getClassTypeId()) ||
+    if (base && base->isOfType(SoGroup::getClassTypeId()) && !base->isOfType(SoX3DParticleSystem::getClassTypeId()) &&
+        ((!base->isOfType(SoX3DChildrenNode::getClassTypeId()) && !base->isOfType(SoX3DHAnimHumanoid::getClassTypeId())) ||
          PRIVATE(this)->structureversion != so_x3d_structure_version)) {
       PRIVATE(this)->dirty = TRUE;
     }

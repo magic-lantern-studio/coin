@@ -103,6 +103,7 @@
 #include "x3d/SoX3DChildListP.h"
 #include "x3d/SoX3DGeoP.h"
 #include "x3d/SoX3DMacrosP.h"
+#include "x3d/SoX3DParticleGeometryP.h"
 #include "x3d/SoX3DSidesP.h"
 
 class SoX3DShapeP : public SoX3DChildList {
@@ -142,13 +143,22 @@ SoX3DShape::~SoX3DShape()
   delete PRIVATE(this);
 }
 
+// The node which is drawn with the appearance. In a subclass, it does not have to be the one in the field.
+SoNode *
+SoX3DShape::getDrawn(void) const
+{
+  const SoChildList * list = this->getChildren();
+  SoNode * node = list->getLength() ? (*list)[list->getLength() - 1] : NULL;
+  return node == this->appearance.getValue() ? NULL : node;
+}
+
 // Text with a size in pixels has images of its own, instead of the texture. Without a material, the
 // shape is white and is not lit.
 void
 SoX3DShape::setupColor(SoState * state)
 {
   static const uint32_t white = 0xffffffff;
-  SoNode * text = this->geometry.getValue();
+  SoNode * text = this->getDrawn();
   text = text && text->isOfType(SoX3DText::getClassTypeId()) ? static_cast<SoX3DText *>(text)->fontStyle.getValue() : NULL;
   if (text && text->isOfType(SoX3DScreenFontStyle::getClassTypeId()) && state->isElementEnabled(SoTextureOverrideElement::getClassStackIndex())) {
     SoMultiTextureEnabledElement::disableAll(state);
@@ -169,14 +179,21 @@ SoX3DShape::setupColor(SoState * state)
   }
 }
 
+static SbBool
+has_faces(SoNode * node)
+{
+  if (node->isOfType(SoX3DParticleGeometry::getClassTypeId())) return static_cast<SoX3DParticleGeometry *>(node)->hasFaces();
+  return !node->isOfType(SoX3DLineGeometryNode::getClassTypeId());
+}
+
 // Returns NULL if there are none, or if the shape has no surface.
 SoX3DFillProperties *
 SoX3DShape::getFillProperties(void) const
 {
   SoNode * node = this->appearance.getValue();
-  SoNode * shape = this->geometry.getValue();
+  SoNode * shape = this->getDrawn();
   if (!node || !node->isOfType(SoX3DAppearance::getClassTypeId()) || !shape ||
-      shape->isOfType(SoX3DLineGeometryNode::getClassTypeId())) return NULL;
+      !has_faces(shape)) return NULL;
   node = static_cast<SoX3DAppearance *>(node)->fillProperties.getValue();
   return node && node->isOfType(SoX3DFillProperties::getClassTypeId()) ? static_cast<SoX3DFillProperties *>(node) : NULL;
 }
@@ -186,9 +203,9 @@ SbBool
 SoX3DShape::hasBackMaterial(void) const
 {
   SoNode * node = this->appearance.getValue();
-  SoNode * shape = this->geometry.getValue();
+  SoNode * shape = this->getDrawn();
   if (!node || !node->isOfType(SoX3DAppearance::getClassTypeId()) || !shape ||
-      shape->isOfType(SoX3DLineGeometryNode::getClassTypeId())) return FALSE;
+      !has_faces(shape)) return FALSE;
   node = static_cast<SoX3DAppearance *>(node)->material.getValue();
   return node && node->isOfType(SoX3DTwoSidedMaterial::getClassTypeId()) &&
     static_cast<SoX3DTwoSidedMaterial *>(node)->separateBackColor.getValue();
@@ -340,7 +357,7 @@ void
 SoX3DShape::applyOffset(SoState * state)
 {
   SbDPMatrix matrix;
-  if (SoX3DGeo::getOffset(this->geometry.getValue(), matrix)) SoX3DGeo::apply(state, this, matrix);
+  if (SoX3DGeo::getOffset(this->getDrawn(), matrix)) SoX3DGeo::apply(state, this, matrix);
 }
 
 // Doc in parent
@@ -349,7 +366,7 @@ SoX3DShape::getMatrix(SoGetMatrixAction * action)
 {
   (void) this->getChildren();
   SbDPMatrix matrix;
-  if (action->getCurPathCode() == SoAction::IN_PATH && SoX3DGeo::getOffset(this->geometry.getValue(), matrix)) {
+  if (action->getCurPathCode() == SoAction::IN_PATH && SoX3DGeo::getOffset(this->getDrawn(), matrix)) {
     SoX3DGeo::apply(action, matrix);
   }
   inherited::getMatrix(action);
@@ -360,7 +377,7 @@ void
 SoX3DShape::getBoundingBox(SoGetBoundingBoxAction * action)
 {
   SbDPMatrix matrix;
-  if (!SoX3DGeo::getOffset(this->geometry.getValue(), matrix)) {
+  if (!SoX3DGeo::getOffset(this->getDrawn(), matrix)) {
     inherited::getBoundingBox(action);
     return;
   }

@@ -36,6 +36,7 @@
 
 #ifdef HAVE_X3D
 
+#include "x3d/SoX3DDeformerP.h"
 #include "x3d/SoX3DMeshP.h"
 
 #include <climits>
@@ -121,6 +122,7 @@ SoX3DMesh::Source::Source(SoNode * coord, SoNode * color, SoNode * normal, SoNod
     this->numcoords = node->point.getNum();
     this->coords = node->getPoints();
   }
+  this->coords = SoX3DDeformer::getCoords(coord, this->coords, this->numcoords);
   if (color && color->isOfType(SoX3DColor::getClassTypeId())) {
     this->numcolors = static_cast<SoX3DColor *>(color)->color.getNum();
   }
@@ -130,7 +132,7 @@ SoX3DMesh::Source::Source(SoNode * coord, SoNode * color, SoNode * normal, SoNod
   if (normal && normal->isOfType(SoX3DNormal::getClassTypeId())) {
     const SoMFVec3f & vector = static_cast<SoX3DNormal *>(normal)->vector;
     this->numnormals = vector.getNum();
-    this->normals = vector.getValues(0);
+    this->normals = SoX3DDeformer::getNormals(normal, vector.getValues(0), this->numnormals);
   }
   if (texcoord) {
     this->numtexcoords = count_texcoords(texcoord);

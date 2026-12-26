@@ -335,7 +335,9 @@ SoX3DChildrenNode::notify(SoNotList * list)
   // children field. Only the latter is needed.
   if (PRIVATE(this)->childlist.isUpdating() || list->getLastRec()->getType() == SoNotRec::PARENT) return;
 
-  if (list->getLastField() == &this->children) {
+  // If a node in the field has changed, the list is the same. This is frequent if there are animations.
+  const SbBool contents = !this->children.isConnected() && list->getLastRec()->getPrevious() != NULL;
+  if (list->getLastField() == &this->children && !contents) {
     PRIVATE(this)->childlist.invalidate();
     // Update the list right away, so that paths through this node are correct
     // when an action is applied to them. A connected field must not be

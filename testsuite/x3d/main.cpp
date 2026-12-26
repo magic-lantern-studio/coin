@@ -151,7 +151,7 @@ void testNodes()
   for (int i = 0; i < types.getLength(); i++) {
     const std::string name = types[i].getName().getString();
     if (name.compare(0, 3, "X3D") != 0 || !types[i].canCreateInstance()) continue;
-    if (name == "X3DScene" || name == "X3DCamera") continue; // not of the standard
+    if (name == "X3DScene" || name == "X3DCamera" || name == "X3DParticleGeometry") continue; // not of the standard
     const SoX3DTypeInfo::NodeInfo * info = SoX3DTypeInfo::find(name.c_str() + 3);
     check(info != NULL, name + " is not an X3D node");
     tested++;
@@ -3554,7 +3554,7 @@ void testReadFields()
     b->unref();
     tested++;
   }
-  check(tested == 198, "number of node types: " + std::to_string(tested));
+  check(tested == 213, "number of node types: " + std::to_string(tested));
 }
 
 const char * const classicScene = R"x3d(#X3D V3.3 utf8 made by hand
@@ -3800,15 +3800,15 @@ void testReadErrors()
   expectWarning(c + "Inline { url \"none.x3d\" }", "Could not read the file \"none.x3d\"");
   expectWarning(c + "PROTO P [ ] { Group { } IMPORT I.a } P { }", "IMPORT in a prototype is not supported yet");
   // Fields in nodes which are not supported are still read.
-  expectWarning(c + "HAnimHumanoid { version \"2.0\" skeleton HAnimJoint { center 0 1 0 children DEF G Group { } } } Group { children USE G }",
-                "HAnimHumanoid (component H-Anim, level 1)");
+  expectWarning(c + "RigidBodyCollection { gravity 0 -1 0 bodies RigidBody { mass 2 geometry CollidableShape { shape DEF G Shape { } } } } Group { children USE G }",
+                "RigidBodyCollection (component RigidBodyPhysics, level 2)");
   expectWarning(c + "Script { inputOnly SFTime a inputOutput SFVec3f a 1 2 3 initializeOnly SFBool url TRUE }", "already has a field \"a\"");
   expectWarning("#X3D V4.0 utf8\nPROFILE Core Group { }", "only 3.0 to 3.3");
   expectWarning("#X3D V3.3 utf8\nPROFILE Foo Group { }", "no profile \"Foo\"");
   expectWarning("#X3D V3.3 utf8\nGroup { }", "no PROFILE statement");
   {
     Messages messages;
-    SoX3DScene * scene = readText("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 COMPONENT Geospatial:2 Group { }");
+    SoX3DScene * scene = readText("#X3D V3.3 utf8\nPROFILE Core COMPONENT NURBS:4 COMPONENT Geospatial:2 COMPONENT H-Anim:1 COMPONENT ParticleSystems:3 Group { }");
     if (scene) scene->unref();
     check(messages.warnings.empty(), "supported components: " + messages.warnings);
   }
@@ -11394,6 +11394,921 @@ void testNurbsInterpolators()
   check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
 }
 // ---- end nurbs
+// ---- begin hanim
+// The matrix of a node in the scene.
+SbMatrix matrixTo(SoNode * root, SoNode * node)
+{
+  SoSearchAction search;
+  search.setNode(node);
+  search.apply(root);
+  check(search.getPath() != NULL, "no path");
+  SoGetMatrixAction action(SbViewportRegion(100, 100));
+  action.apply(search.getPath());
+  const SbMatrix product = action.getMatrix() * action.getInverse();
+  check(product.equals(SbMatrix::identity(), 1e-3f), "inverse");
+  return action.getMatrix();
+}
+SbVec3f placed(const SbMatrix & matrix, const SbVec3f & point)
+{
+  SbVec3f result;
+  matrix.multVecMatrix(point, result);
+  return result;
+}
+
+void testHAnimSkeleton()
+{
+  Messages messages;
+  User user("DEF H HAnimHumanoid { name \"test\" translation 1 0 0 scale 2 2 2 center 0 0 0\n"
+            "  skeleton DEF Root HAnimJoint { name \"HumanoidRoot\" center 0 1 0 children [\n"
+            "    DEF Knee HAnimJoint { name \"l_knee\" center 0 0.5 0 children DEF Shin HAnimSegment { name \"l_calf\" children [\n"
+            "      DEF S Shape { geometry DEF G IndexedFaceSet { coord Coordinate { point [ 0 0 0 0.1 0 0 0 0.1 0 ] } coordIndex [ 0 1 2 -1 ] } }\n"
+            "      DEF Tip HAnimSite { name \"l_calf_tip\" translation 0 0.25 0 children DEF M Shape { geometry DEF B Box { size 0.1 0.1 0.1 } } } ] } }\n"
+            "    DEF Direct HAnimSite { name \"HumanoidRoot_pt\" } ] }\n"
+            "  viewpoints DEF View HAnimSite { name \"test_view\" translation 0 0 5 children DEF V Viewpoint { position 0 0 0 description \"front\" } }\n"
+            "  joints [ USE Root USE Knee ] segments USE Shin sites [ USE Tip USE View ] }\n"
+            "DEF T Transform { translation 5 0 0 }", true);
+  SoX3DHAnimHumanoid * humanoid = user.get<SoX3DHAnimHumanoid>("H");
+  SoX3DHAnimJoint * root = user.get<SoX3DHAnimJoint>("Root"), * knee = user.get<SoX3DHAnimJoint>("Knee");
+  SoNode * geometry = user.get<SoNode>("G");
+  check(messages.warnings.empty(), messages.warnings);
+  check(humanoid->getChildren()->getLength() == 2 && humanoid->skeleton.getNum() == 1 && humanoid->joints.getNum() == 2, "children");
+  // Each shape is only drawn once, although the segments are in two fields.
+  SoSearchAction search;
+  search.setNode(user.get<SoNode>("S"));
+  search.setInterest(SoSearchAction::ALL);
+  search.apply(user.scene);
+  check(search.getPaths().getLength() == 1, "one shape");
+  check(near(placed(matrixTo(user.scene, geometry), SbVec3f(0.1f, 0, 0)), SbVec3f(1.2f, 0, 0)), "at rest");
+  check(near(placed(matrixTo(user.scene, user.get<SoNode>("B")), SbVec3f(0, 0, 0)), SbVec3f(1, 0.5f, 0)), "site");
+
+  // The joints turn around their center.
+  const SbBox3f before = [&] {
+    SoGetBoundingBoxAction action(SbViewportRegion(100, 100));
+    action.apply(user.root);
+    return action.getBoundingBox();
+  }();
+  knee->rotation.setValue(SbVec3f(1, 0, 0), float(M_PI / 2));
+  check(near(placed(matrixTo(user.scene, geometry), SbVec3f(0, 0, 0)), SbVec3f(1, 1, -1)), "knee");
+  root->rotation.setValue(SbVec3f(0, 0, 1), float(M_PI));
+  check(near(placed(matrixTo(user.scene, geometry), SbVec3f(0, 0, 0)), SbVec3f(1, 3, -1)), "root and knee");
+  SoGetBoundingBoxAction boxes(SbViewportRegion(100, 100));
+  boxes.apply(user.root);
+  check(!(boxes.getBoundingBox() == before) && std::fabs(boxes.getBoundingBox().getMin()[2] + 1.0f) < 1e-3f, "bounding box");
+  // What the callback action finds is the same.
+  const Triangles t = getTriangles(user.scene);
+  check(t.points.size() == 3 + 36, "triangles");
+  // Picking.
+  SoRayPickAction pick(SbViewportRegion(100, 100));
+  const SbVec3f tip = placed(matrixTo(user.scene, user.get<SoNode>("B")), SbVec3f(0, 0, 0));
+  pick.setRay(tip + SbVec3f(0, 0, 9), SbVec3f(0, 0, -1));
+  pick.apply(user.root);
+  check(pick.getPickedPoint() && pick.getPickedPoint()->getPath()->getTail() == user.get<SoNode>("B") &&
+        std::fabs(pick.getPickedPoint()->getPoint()[2] - tip[2] - 0.1f) < 1e-3f, "pick");
+  // The viewpoint moves with the humanoid.
+  check(near(user.scene->getCamera()->position.getValue(), SbVec3f(1, 0, 10)), "viewpoint");
+  humanoid->translation.setValue(3, 0, 0);
+  check(near(user.scene->getCamera()->position.getValue(), SbVec3f(3, 0, 10)), "viewpoint moved");
+
+  // Nodes can be added, and only the fields which are for that are drawn.
+  SoX3DHAnimJoint * more = new SoX3DHAnimJoint;
+  humanoid->joints.addNode(more);
+  check(humanoid->getChildren()->getLength() == 2, "joints are not children");
+  root->addChildren = more;
+  check(root->children.getNum() == 3 && root->children[2] == more, "addChildren");
+  root->removeChildren = more;
+  check(root->children.getNum() == 2, "removeChildren");
+  humanoid->skeleton.set1Value(1, new SoX3DHAnimSite);
+  check(humanoid->getChildren()->getLength() == 3, "another in the skeleton");
+  humanoid->skeleton.setNum(1);
+  root->addChildren.setNum(0);
+  root->removeChildren.setNum(0);
+  user.get<SoX3DHAnimSite>("View")->children.setNum(0); // the time of the viewpoint is not written
+  checkFresh(user.scene, "skeleton");
+  checkWritten(user.scene, "skeleton");
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+const std::string skinScene =
+  "DEF H HAnimHumanoid { name \"test\" skinCoord DEF C Coordinate { point [ 0 0 0 1 0 0 0 1 0 1 1 0 0 2 0 1 2 0 ] }\n"
+  "  skeleton DEF A HAnimJoint { name \"HumanoidRoot\" skinCoordIndex [ 0 1 2 3 ] skinCoordWeight [ 1 1 0.5 0.25 ]\n"
+  "    children DEF B HAnimJoint { name \"b\" center 0 1 0 skinCoordIndex [ 2 3 4 5 ] skinCoordWeight [ 0.5 0.75 1 1 ] } }\n"
+  "  skin DEF S Shape { geometry DEF G IndexedFaceSet { solid FALSE coord USE C coordIndex [ 0 1 3 2 -1 2 3 5 4 -1 ] MORE } } }\n";
+
+void testHAnimSkin()
+{
+  Messages messages;
+  {
+    User user(replaceAll(skinScene, "MORE", ""), true);
+    SoX3DHAnimJoint * a = user.get<SoX3DHAnimJoint>("A"), * b = user.get<SoX3DHAnimJoint>("B");
+    SoX3DCoordinate * coord = user.get<SoX3DCoordinate>("C");
+    SoNode * shape = user.get<SoNode>("S");
+    const std::vector<SbVec3f> rest(coord->point.getValues(0), coord->point.getValues(0) + 6);
+    const std::vector<SbVec3f> original = getTriangles(shape).points;
+    check(original.size() == 12, "triangles");
+    // Compares each point with what the weights give.
+    const auto compare = [&](const SbMatrix & ma, const SbMatrix & mb, const std::string & what) {
+      const float wa[] = { 1, 1, 0.5f, 0.25f, 0, 0 };
+      const std::vector<SbVec3f> now = getTriangles(shape).points;
+      SbBox3f box;
+      for (size_t i = 0; i < now.size(); i++) {
+        const int index = int(std::find(rest.begin(), rest.end(), original[i]) - rest.begin());
+        const SbVec3f expected = placed(ma, rest[index]) * wa[index] + placed(mb, rest[index]) * (1 - wa[index]);
+        check(near(now[i], expected), what + " " + std::to_string(index));
+        box.extendBy(now[i]);
+      }
+      checkBox(user.scene, box.getMin(), box.getMax(), what + " box");
+      for (int i = 0; i < 6; i++) check(coord->point[i] == rest[i], what + ": the field changes");
+    };
+    SbMatrix ma = SbMatrix::identity(), mb = ma;
+    compare(ma, mb, "at rest");
+    b->rotation.setValue(SbVec3f(1, 0, 0), 1.0f);
+    mb.setTransform(SbVec3f(0, 0, 0), b->rotation.getValue(), SbVec3f(1, 1, 1), SbRotation::identity(), SbVec3f(0, 1, 0));
+    compare(ma, mb, "b");
+    a->translation.setValue(0, 0, 3);
+    a->scale.setValue(1, 2, 1);
+    ma.setTransform(SbVec3f(0, 0, 3), SbRotation::identity(), SbVec3f(1, 2, 1));
+    compare(ma, mb * ma, "a and b");
+    // The humanoid's own transformation is not part of it.
+    user.get<SoX3DHAnimHumanoid>("H")->translation.setValue(7, 0, 0);
+    const std::vector<SbVec3f> moved = getTriangles(shape).points;
+    check(std::fabs(placed(matrixTo(user.scene, user.get<SoNode>("G")), moved[0])[0] - moved[0][0] - 7) < 1e-4f, "humanoid moved");
+    checkFresh(user.scene, "skin");
+    // Generated normals are those of the moved triangles.
+    const Triangles t = getTriangles(shape);
+    for (size_t i = 0; i < t.points.size(); i += 3) check(triangleNormal(t, i / 3).dot(t.normals[i]) > 0.99f, "normals");
+
+    // Values which can not be used.
+    a->skinCoordIndex.set1Value(4, 99);
+    a->skinCoordIndex.set1Value(5, -7);
+    a->skinCoordIndex.set1Value(6, 5);
+    const float many[] = { 1, 1, 0.5f, 0.25f, 1, 1 };
+    a->skinCoordWeight.setValues(0, 6, many);
+    user.get<SoX3DHAnimHumanoid>("H")->translation.setValue(0, 0, 0);
+    compare(ma, mb * ma, "bad indices");
+    // At rest again, and without a skeleton.
+    b->rotation.setValue(SbRotation::identity());
+    a->translation.setValue(0, 0, 0);
+    a->scale.setValue(1, 1, 1);
+    compare(SbMatrix::identity(), SbMatrix::identity(), "back");
+    a->translation.setValue(0, 0, 3);
+    user.get<SoX3DHAnimHumanoid>("H")->skeleton.setNum(0);
+    compare(SbMatrix::identity(), SbMatrix::identity(), "no skeleton");
+  }
+  {
+    // Everything which depends on the skin gets to know when a joint moves, and nothing else does.
+    User user(replaceAll(skinScene, "MORE", "") + "DEF O Shape { geometry DEF P PointSet { coord USE C } }", true);
+    SoX3DHAnimJoint * b = user.get<SoX3DHAnimJoint>("B");
+    int changes = 0;
+    SoNodeSensor sensor([](void * data, SoSensor *) { ++*static_cast<int *>(data); }, &changes);
+    sensor.setPriority(0);
+    sensor.attach(user.get<SoNode>("P"));
+    checkBox(user.get<SoNode>("O"), SbVec3f(0, 0, 0), SbVec3f(1, 2, 0), "points");
+    b->translation.setValue(0, 0, 1);
+    check(changes >= 1, "points are notified");
+    checkBox(user.get<SoNode>("O"), SbVec3f(0, 0, 0), SbVec3f(1, 2, 1), "points moved");
+    changes = 0;
+    b->name = "other";
+    b->translation.setValue(0, 0, 2);
+    b->translation.setValue(0, 0, 3);
+    check(changes >= 1 && changes <= 2, "notified as few times as possible: " + std::to_string(changes));
+    // A node which is not used any more has its own values.
+    user.get<SoX3DHAnimHumanoid>("H")->skinCoord = NULL;
+    checkBox(user.get<SoNode>("O"), SbVec3f(0, 0, 0), SbVec3f(1, 2, 0), "no skinCoord");
+    user.get<SoX3DHAnimHumanoid>("H")->skinCoord = user.get<SoNode>("C");
+    checkBox(user.get<SoNode>("O"), SbVec3f(0, 0, 0), SbVec3f(1, 2, 3), "skinCoord again");
+    user.scene->removeAllChildren();
+    // Copies have their own joints and skin.
+    User first(replaceAll(skinScene, "MORE", ""), true);
+    first.get<SoX3DHAnimJoint>("B")->translation.setValue(0, 0, 1);
+    SoNode * copy = first.get<SoNode>("H")->copy();
+    copy->ref();
+    checkBox(copy, SbVec3f(0, 0, 0), SbVec3f(1, 2, 1), "copy");
+    first.get<SoX3DHAnimJoint>("B")->translation.setValue(0, 0, 5);
+    checkBox(copy, SbVec3f(0, 0, 0), SbVec3f(1, 2, 1), "copy has its own");
+    checkBox(first.scene, SbVec3f(0, 0, 0), SbVec3f(1, 2, 5), "original");
+    copy->unref();
+  }
+  // Normals, with the same index as the points, with their own, and for faces.
+  const char * const normals[] = {
+    "normal DEF N Normal { vector [ 0 0 1 0 0 1 0 0 1 0 0 1 0 0 1 0 0 1 ] }",
+    "normalIndex [ 1 1 0 0 -1 0 0 2 2 -1 ] normal DEF N Normal { vector [ 0 0 1 0 0 1 0 0 1 ] }",
+    "normalPerVertex FALSE normal DEF N Normal { vector [ 0 0 1 0 0 1 ] }"
+  };
+  for (int i = 0; i < 3; i++) {
+    User user(replaceAll(replaceAll(skinScene, "MORE } } }", "MORE } } skinNormal USE N }"), "MORE", normals[i]), true);
+    check(messages.warnings.empty(), messages.warnings);
+    user.get<SoX3DHAnimJoint>("B")->rotation.setValue(SbVec3f(1, 0, 0), 1.0f);
+    const Triangles t = getTriangles(user.get<SoNode>("S"));
+    const SbVec3f turned(0, -std::sin(1.0f), std::cos(1.0f));
+    const SbVec3f half = [](SbVec3f v) { v.normalize(); return v; }(SbVec3f(0, 0, 1) + turned);
+    bool found[3] = { false, false, false };
+    for (size_t j = 0; j < t.points.size(); j++) {
+      const float height = t.points[j][1];
+      if (i == 2) {
+        // The first point of a face is what counts.
+        const bool upper = j >= 6;
+        check(near(t.normals[j], upper ? half : SbVec3f(0, 0, 1)), "normal of face");
+      }
+      else if (height < 0.5f) check(near(t.normals[j], SbVec3f(0, 0, 1)), "normal at the bottom"), found[0] = true;
+      else if (height > 1.1f) check(near(t.normals[j], turned), "normal at the top"), found[1] = true;
+      else check(t.normals[j][1] < -0.1f && t.normals[j][1] > turned[1] + 0.05f, "normal between"), found[2] = true;
+    }
+    check(i == 2 || (found[0] && found[1] && found[2]), "all normals");
+    // With a scale the normals are still at right angles.
+    user.get<SoX3DHAnimJoint>("B")->rotation.setValue(SbRotation::identity());
+    user.get<SoX3DHAnimJoint>("A")->scale.setValue(-1, 3, 2);
+    for (const SbVec3f & normal : getTriangles(user.get<SoNode>("S")).normals) check(near(normal, SbVec3f(0, 0, 1)), "scaled");
+    checkFresh(user.scene, "skin normals");
+    checkWritten(user.scene, "skin normals");
+  }
+  {
+    // A skeleton which contains itself is found out when reading, but not in a scene which is made by a program.
+    SoX3DHAnimHumanoid * humanoid = new SoX3DHAnimHumanoid;
+    humanoid->ref();
+    SoX3DCoordinate * coord = new SoX3DCoordinate;
+    coord->point.setValue(1, 2, 3);
+    humanoid->skinCoord = coord;
+    SoX3DHAnimJoint * joint = new SoX3DHAnimJoint, * child = new SoX3DHAnimJoint;
+    joint->children.set1Value(0, child);
+    joint->children.set1Value(1, child);
+    humanoid->skeleton = joint;
+    child->skinCoordIndex = 0;
+    child->skinCoordWeight = 1.0f;
+    child->translation.setValue(1, 0, 0);
+    SoX3DPointSet * points = new SoX3DPointSet;
+    points->coord = coord;
+    humanoid->skin = points;
+    checkBox(humanoid, SbVec3f(2, 2, 3), SbVec3f(2, 2, 3), "the same joint twice moves only once");
+    humanoid->unref();
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+void testHAnimDisplacers()
+{
+  Messages messages;
+  {
+    User user(replaceAll(replaceAll(skinScene, "MORE", ""), "center 0 1 0", "center 0 1 0 displacers DEF D HAnimDisplacer { name \"x_action\" coordIndex [ 4 0 77 -1 5 ] displacements [ 0 0 1 0 0 2 9 9 9 9 9 9 ] }"), true);
+    SoX3DHAnimDisplacer * displacer = user.get<SoX3DHAnimDisplacer>("D");
+    check(displacer->weight.getValue() == 0.0f, "default weight");
+    checkBox(user.scene, SbVec3f(0, 0, 0), SbVec3f(1, 2, 0), "no weight");
+    displacer->weight = 0.5f;
+    checkBox(user.scene, SbVec3f(0, 0, 0), SbVec3f(1, 2, 1), "weight");
+    // The displacement turns with the joint.
+    user.get<SoX3DHAnimJoint>("B")->rotation.setValue(SbVec3f(0, 1, 0), float(M_PI / 2));
+    float least = 0, most = 0;
+    for (const SbVec3f & point : getTriangles(user.get<SoNode>("S")).points) {
+      least = std::min(least, point[2]);
+      most = std::max(most, point[0]);
+      if (point == SbVec3f(0, 0, 0)) check(false, "point 0 is moved");
+    }
+    check(std::fabs(least + 1) < 1e-4f && std::fabs(most - 1) < 1e-4f, "turned");
+    checkFresh(user.scene, "displacers");
+    checkWritten(user.scene, "displacers");
+  }
+  {
+    User user("DEF H HAnimHumanoid { skeleton HAnimJoint { children DEF G HAnimSegment { coord DEF C Coordinate { point [ 0 0 0 1 0 0 0 1 0 ] }\n"
+              "  children Shape { geometry TriangleSet { coord USE C } }\n"
+              "  displacers [ DEF D HAnimDisplacer { coordIndex [ 1 2 ] displacements [ 1 0 0 0 1 0 ] weight 1 } DEF E HAnimDisplacer { coordIndex 1 displacements 0 0 4 } ] } } }", true);
+    SoX3DHAnimSegment * segment = user.get<SoX3DHAnimSegment>("G");
+    checkBox(user.scene, SbVec3f(0, 0, 0), SbVec3f(2, 2, 0), "segment");
+    user.get<SoX3DHAnimDisplacer>("E")->weight = 0.25f;
+    checkBox(user.scene, SbVec3f(0, 0, 0), SbVec3f(2, 2, 1), "both");
+    user.get<SoX3DCoordinate>("C")->point.set1Value(0, SbVec3f(-1, 0, 0));
+    checkBox(user.scene, SbVec3f(-1, 0, 0), SbVec3f(2, 2, 1), "other coordinates");
+    segment->displacers.deleteValues(1);
+    checkBox(user.scene, SbVec3f(-1, 0, 0), SbVec3f(2, 2, 0), "one");
+    checkFresh(user.scene, "segment");
+    segment->displacers.setNum(0);
+    checkBox(user.scene, SbVec3f(-1, 0, 0), SbVec3f(1, 1, 0), "none");
+    checkWritten(user.scene, "segment");
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+// A particle system with the given fields. Nothing varies unless they say so.
+std::string particleScene(const std::string & type, const std::string & more, const std::string & emitter)
+{
+  return "DEF P ParticleSystem { geometryType \"" + type + "\" " + (more.find("lifetimeVariation") == std::string::npos ? "lifetimeVariation 0 " : "") + more +
+    " emitter DEF E " + emitter + " }";
+}
+double particleTime = 1000;
+// Starts the system at a new time, and lets the time pass in steps.
+void startParticles() { setTime(particleTime += 100); }
+void runParticles(double seconds, int steps = 1)
+{
+  const double start = particleTime;
+  for (int i = 1; i <= steps; i++) setTime(start + seconds * i / steps);
+  particleTime = start + seconds;
+}
+std::vector<SbVec3f> particlePoints(User & user) { return getTriangles(user.get<SoNode>("P")).points; }
+
+void testParticleEmitters()
+{
+  Messages messages;
+  {
+    // 40 particles in each second, which go up.
+    User user(particleScene("POINT", "", "PointEmitter { speed 2 variation 0 position 1 0 0 }"), true);
+    check(particlePoints(user).empty(), "not started");
+    startParticles();
+    check(particlePoints(user).empty(), "just started");
+    runParticles(1.0125, 7);
+    std::vector<SbVec3f> points = particlePoints(user);
+    check(points.size() == 40, "number: " + std::to_string(points.size()));
+    for (size_t i = 0; i < points.size(); i++) check(near(points[i], SbVec3f(1, 2 * (1.0125f - (float(i) + 1) / 40), 0)), "in regular intervals");
+    // After a lifetime, there are as many as possible.
+    runParticles(20.0, 3);
+    points = particlePoints(user);
+    check(points.size() >= 199 && points.size() <= 200, "all: " + std::to_string(points.size()));
+    float highest = 0;
+    for (const SbVec3f & point : points) highest = std::max(highest, point[1]);
+    check(highest <= 10 && highest > 9.8f, "lifetime");
+    runParticles(0.7, 50);
+    check(particlePoints(user).size() >= 198, "stays full");
+    // The direction does not have to have the length 1.
+    user.get<SoX3DPointEmitter>("E")->direction.setValue(0, 0, -7);
+    runParticles(6);
+    for (const SbVec3f & point : particlePoints(user)) check(point[0] == 1 && point[1] == 0 && point[2] <= 0 && point[2] >= -10, "other direction");
+  }
+  {
+    // Speed and lifetime with variations, and all directions.
+    User user(particleScene("POINT", "maxParticles 20000 particleLifetime 1 lifetimeVariation 0.5", "PointEmitter { speed 10 variation 0.2 direction 0 0 0 }"), true);
+    startParticles();
+    runParticles(0.4);
+    std::vector<SbVec3f> points = particlePoints(user);
+    check(points.size() >= 7999 && points.size() <= 8000, "none is gone yet");
+    SbVec3f sum(0, 0, 0);
+    float farthest = 0;
+    int octants[8] = { 0 };
+    for (const SbVec3f & point : points) {
+      sum += point;
+      farthest = std::max(farthest, point.length());
+      octants[(point[0] > 0) + 2 * (point[1] > 0) + 4 * (point[2] > 0)]++;
+    }
+    check(farthest <= 4.8f && farthest > 4.6f && (sum / float(points.size())).length() < 0.1f, "all directions");
+    for (const int number : octants) check(number > 800 && number < 1200, "octant: " + std::to_string(number));
+    runParticles(10);
+    points = particlePoints(user);
+    check(points.size() > 18000 && points.size() <= 20000, "steady: " + std::to_string(points.size()));
+    // Those which have the longest life got away farthest.
+    farthest = 0;
+    for (const SbVec3f & point : points) farthest = std::max(farthest, point.length());
+    check(farthest > 15 && farthest <= 18, "longest: " + std::to_string(farthest));
+  }
+  {
+    User user(particleScene("POINT", "maxParticles 10000 particleLifetime 1000", "ConeEmitter { speed 1 variation 0 angle 0.5 direction 3 0 0 position 0 1 0 }"), true);
+    startParticles();
+    runParticles(500);
+    const std::vector<SbVec3f> points = particlePoints(user);
+    float widest = 0;
+    double height = 0;
+    for (const SbVec3f & point : points) {
+      const SbVec3f way = point - SbVec3f(0, 1, 0);
+      if (way.length() < 1) continue;
+      const float angle = std::acos(std::min(way[0] / way.length(), 1.0f));
+      widest = std::max(widest, angle);
+      height += way[0] / way.length() / points.size();
+    }
+    check(widest < 0.501f && widest > 0.49f, "cone: " + std::to_string(widest));
+    check(std::fabs(height - (1 + std::cos(0.5)) / 2) < 0.005, "solid angle: " + std::to_string(height));
+  }
+  {
+    // A line whose second part is three times as long.
+    User user(particleScene("POINT", "maxParticles 8000", "PolylineEmitter { speed 0 coord DEF C Coordinate { point [ 0 0 0 1 0 0 1 3 0 9 9 9 ] } coordIndex [ 0 1 2 -1 77 3 ] }"), true);
+    startParticles();
+    runParticles(5);
+    std::vector<SbVec3f> points = particlePoints(user);
+    int first = 0;
+    for (const SbVec3f & point : points) {
+      const bool along = point[1] == 0 && point[0] >= 0 && point[0] <= 1;
+      check(point[2] == 0 && (along || (std::fabs(point[0] - 1) < 1e-6f && point[1] >= 0 && point[1] <= 3)), "on the line");
+      if (along) first++;
+    }
+    check(points.size() > 7900 && first > 1800 && first < 2200, "in proportion to the length: " + std::to_string(first));
+    user.get<SoX3DPolylineEmitter>("E")->set_coordIndex.setValue(-1);
+    runParticles(6);
+    points = particlePoints(user);
+    check(points.size() > 7900, "still there");
+    for (const SbVec3f & point : points) check(point == SbVec3f(0, 0, 0), "at the origin");
+  }
+  {
+    // A surface with normals, seen from both sides or not.
+    for (int solid = 0; solid < 2; solid++) {
+      User user(particleScene("POINT", "maxParticles 8000", std::string("SurfaceEmitter { speed 0.1 variation 0 surface Sphere { radius 2 solid ") + (solid ? "TRUE" : "FALSE") + " } }"), true);
+      startParticles();
+      runParticles(5);
+      int inside = 0, top = 0;
+      const std::vector<SbVec3f> points = particlePoints(user);
+      for (const SbVec3f & point : points) {
+        check(point.length() > 1.45f && point.length() < 2.51f, "near the surface");
+        if (point.length() < 1.9f) inside++;
+        if (point[1] > 0) top++;
+      }
+      check(points.size() > 7900 && top > 3700 && top < 4300, "top: " + std::to_string(top));
+      check(solid ? inside == 0 : inside > 2000 && inside < 3800, "sides: " + std::to_string(inside));
+    }
+    User user(particleScene("POINT", "", "SurfaceEmitter { surface IndexedLineSet { } }"), true);
+    startParticles();
+    runParticles(5);
+    check(particlePoints(user).empty(), "no surface");
+  }
+  {
+    // A volume with the shape of an L, whose corner must stay empty.
+    User user(particleScene("POINT", "maxParticles 8000", "VolumeEmitter { speed 0 coord DEF C Coordinate { point [ 0 0 0 2 0 0 2 1 0 1 1 0 1 2 0 0 2 0  0 0 1 2 0 1 2 1 1 1 1 1 1 2 1 0 2 1 ] }\n"
+                            "  coordIndex [ 5 4 3 2 1 0 -1 6 7 8 9 10 11 -1 0 1 7 6 -1 1 2 8 7 -1 2 3 9 8 -1 3 4 10 9 -1 4 5 11 10 -1 5 0 6 11 ] }"), true);
+    startParticles();
+    runParticles(5);
+    std::vector<SbVec3f> points = particlePoints(user);
+    int parts[4] = { 0 };
+    for (const SbVec3f & point : points) {
+      check(point[2] >= 0 && point[2] <= 1, "inside");
+      parts[(point[0] > 1) + 2 * (point[1] > 1)]++;
+    }
+    check(points.size() > 7900 && parts[3] == 0, "corner: " + std::to_string(parts[3]));
+    for (int i = 0; i < 3; i++) check(parts[i] > 2400 && parts[i] < 2900, "part: " + std::to_string(parts[i]));
+    // An open one, and none.
+    SoX3DVolumeEmitter * emitter = user.get<SoX3DVolumeEmitter>("E");
+    const int32_t open[] = { 0, 1, 7, 6, -1 };
+    emitter->coordIndex.setNum(5);
+    emitter->coordIndex.setValues(0, 5, open);
+    runParticles(6);
+    check(particlePoints(user).empty(), "not closed");
+    emitter->coord = NULL;
+    runParticles(6);
+    points = particlePoints(user);
+    check(points.size() > 7900 && points[0] == SbVec3f(0, 0, 0), "no coordinates");
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+void testParticlePhysics()
+{
+  Messages messages;
+  const std::string up = "PointEmitter { speed 10 variation 0 mass 2 surfaceArea 0.5 }";
+  // Where the one particle of a system is.
+  const auto place = [](User & user) {
+    const std::vector<SbVec3f> points = particlePoints(user);
+    check(points.size() == 1, "one particle: " + std::to_string(points.size()));
+    return points[0];
+  };
+  const std::string one = "maxParticles 1 particleLifetime 100 ";
+  const std::string explosion = "ExplosionEmitter { speed 0 mass 2 surfaceArea 0.5 position 0 10 0 }";
+  {
+    // Free fall does not depend on how often it is computed.
+    for (int steps = 1; steps < 200; steps += 66) {
+      User user(particleScene("POINT", one + "physics [ DEF F ForcePhysicsModel { force 0 -4 0 } DEF G ForcePhysicsModel { force 6 0 0 enabled FALSE } ]", explosion), true);
+      startParticles();
+      runParticles(3, steps);
+      check((place(user) - SbVec3f(0, 1, 0)).length() < 1e-3f, "fall: " + eventText(place(user)));
+      // Two models.
+      user.get<SoX3DForcePhysicsModel>("G")->enabled = TRUE;
+      user.get<SoX3DForcePhysicsModel>("F")->force.setValue(0, 0, 0);
+      runParticles(2, steps);
+      check((place(user) - SbVec3f(6, -11, 0)).length() < 2e-3f, "two: " + eventText(place(user)));
+    }
+    User user(particleScene("POINT", one + "physics [ ForcePhysicsModel { } WindPhysicsModel { direction 1 0 0 speed 10 } ]", "ExplosionEmitter { speed 0 surfaceArea 1 }"), true);
+    startParticles();
+    runParticles(3);
+    check(place(user) == SbVec3f(0, 0, 0), "no mass");
+  }
+  {
+    // Force is 0.64615 * 10 * 10 * 0.5, for a mass of 2.
+    User user(particleScene("POINT", one + "physics DEF W WindPhysicsModel { direction 0 0 5 speed 10 gustiness 0 }", explosion), true);
+    startParticles();
+    runParticles(2, 10);
+    check(std::fabs(place(user)[2] - 0.64615f * 100 * 0.5f) < 1e-2f && place(user)[0] == 0 && place(user)[1] == 10, "wind: " + eventText(place(user)));
+    SoX3DWindPhysicsModel * wind = user.get<SoX3DWindPhysicsModel>("W");
+    // Without a direction, there is none.
+    const float before = place(user)[2];
+    wind->direction.setValue(0, 0, 0);
+    runParticles(1);
+    check(std::fabs(place(user)[2] - before - 0.64615f * 100 * 0.5f / 2 * 2) < 1e-2f, "no direction");
+  }
+  {
+    // Turbulence spreads the particles, and gusts are the same for all of them.
+    for (int turbulence = 0; turbulence < 2; turbulence++) {
+      User user(particleScene("POINT", "maxParticles 1000 particleLifetime 100 physics WindPhysicsModel { direction 1 0 0 speed 3 gustiness 0.5 turbulence " + std::string(turbulence ? "0.25" : "0") + " }", explosion), true);
+      startParticles();
+      runParticles(1, 5);
+      const std::vector<SbVec3f> points = particlePoints(user);
+      SbBox3f box;
+      for (const SbVec3f & point : points) box.extendBy(point);
+      const SbVec3f size = box.getMax() - box.getMin();
+      check(points.size() == 1000 && box.getMin()[0] > 0, "wind on all");
+      check(turbulence ? size[1] > 0.05f && size[2] > 0.05f : size == SbVec3f(0, 0, 0), "turbulence");
+    }
+  }
+  {
+    // A ball on a floor comes back to the same height each time.
+    User user(particleScene("POINT", one + "physics [ ForcePhysicsModel { force 0 -20 0 } DEF B BoundedPhysicsModel { geometry DEF G IndexedFaceSet { coord Coordinate { point [ -9 0 9 9 0 9 9 0 -9 -9 0 -9 ] } coordIndex [ 0 1 2 3 ] } } ]",
+                            "ExplosionEmitter { speed 0 mass 2 position 0 5 0 }"), true);
+    startParticles();
+    const auto height = [](double time) {
+      // The first time takes one second, and then it is two seconds for each.
+      const double phase = std::fabs(time - 2 * std::floor(time / 2 + 0.5));
+      return 5 - 5 * phase * phase;
+    };
+    for (int i = 1; i <= 400; i++) {
+      runParticles(0.05);
+      const SbVec3f p = place(user);
+      check(std::fabs(p[1] - height(i * 0.05)) < 0.05 && p[1] >= 0, "bounce " + std::to_string(i * 0.05) + ": " + std::to_string(p[1]) + ", not " + std::to_string(height(i * 0.05)));
+    }
+    // It does not matter which side.
+    runParticles(1);
+    user.get<SoX3DExplosionEmitter>("E")->position.setValue(0, -5, 0);
+    SoX3DParticleSystem * system = user.get<SoX3DParticleSystem>("P");
+    system->enabled = FALSE;
+    static_cast<SoX3DForcePhysicsModel *>(system->physics[0])->force.setValue(0, 20, 0);
+    system->enabled = TRUE;
+    startParticles();
+    runParticles(1.5, 20);
+    check(std::fabs(place(user)[1] + height(1.5)) < 0.05, "from below");
+    user.get<SoX3DBoundedPhysicsModel>("B")->enabled = FALSE;
+    runParticles(2);
+    check(place(user)[1] > 0, "no bounds");
+  }
+  {
+    // Particles stay in a closed volume, or outside of it.
+    User user(particleScene("POINT", "maxParticles 2000 particleLifetime 50 physics [ BoundedPhysicsModel { geometry Sphere { radius 3 } } BoundedPhysicsModel { geometry Box { size 1 1 1 } } ]",
+                            "ExplosionEmitter { speed 4 position 1 0 0 }"), true);
+    startParticles();
+    float farthest = 0;
+    for (int i = 0; i < 40; i++) {
+      runParticles(0.5, 4);
+      const std::vector<SbVec3f> points = particlePoints(user);
+      check(points.size() == 2000, "all are there");
+      for (const SbVec3f & p : points) {
+        farthest = std::max(farthest, p.length());
+        check(std::max(std::fabs(p[0]), std::max(std::fabs(p[1]), std::fabs(p[2]))) > 0.4999f, "outside of the box");
+      }
+    }
+    check(farthest <= 3.0001f && farthest > 2.9f, "inside of the sphere: " + std::to_string(farthest));
+  }
+  {
+    // The bounds can change.
+    User user(particleScene("POINT", one + "physics BoundedPhysicsModel { geometry DEF G Box { size 2 2 2 } }", "PointEmitter { speed 0 }") +
+              "\nDEF Q ParticleSystem { geometryType \"POINT\" maxParticles 1 particleLifetime 100 lifetimeVariation 0 emitter PointEmitter { speed 1 variation 0 } physics BoundedPhysicsModel { geometry USE G } }", true);
+    startParticles();
+    runParticles(100.5);
+    const Triangles t = getTriangles(user.get<SoNode>("Q"));
+    check(t.points.size() == 1 && std::fabs(t.points[0][1] - 0.5f) < 1e-3f, "in the box");
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+
+void testParticleDrawing()
+{
+  Messages messages;
+  const std::string still = "ExplosionEmitter { speed 0 position 1 2 3 }", one = "maxParticles 1 particleLifetime 10 particleSize 0.4 0.2 ";
+  const auto begin = [](User & user, double time = 1) {
+    startParticles();
+    runParticles(time);
+    return getTriangles(user.get<SoNode>("P"));
+  };
+  for (const char * type : { "QUAD", "TRIANGLE" }) {
+    User user(particleScene(type, one, still), true);
+    const Triangles t = begin(user);
+    check(t.points.size() == 6 && near(t.points[0], SbVec3f(0.8f, 1.9f, 3)) && near(t.points[1], SbVec3f(1.2f, 1.9f, 3)) && near(t.points[2], SbVec3f(1.2f, 2.1f, 3)) &&
+          near(t.points[3], t.points[0]) && near(t.points[4], t.points[2]) && near(t.points[5], SbVec3f(0.8f, 2.1f, 3)), "rectangle");
+    for (const SbVec3f & normal : t.normals) check(near(normal, SbVec3f(0, 0, 1)), "normal");
+    check(near(t.texcoords[0].getValue(), SbVec3f(0, 0, 0)) && t.texcoords[2][0] == 1 && t.texcoords[2][1] == 1 && t.texcoords[5][0] == 0 && t.texcoords[5][1] == 1, "whole texture");
+    checkBox(user.scene, SbVec3f(0.8f, 1.9f, 3), SbVec3f(1.2f, 2.1f, 3), "rectangle box");
+    // Can be picked from both sides.
+    for (int side = -1; side < 2; side += 2) {
+      SoRayPickAction pick(SbViewportRegion(100, 100));
+      pick.setRay(SbVec3f(1.1f, 2, 3.0f + side), SbVec3f(0, 0, float(-side)));
+      pick.apply(user.root);
+      check(pick.getPickedPoint() && near(pick.getPickedPoint()->getPoint(), SbVec3f(1.1f, 2, 3)), "pick");
+      check(pick.getPickedPoint()->getPath()->containsNode(user.get<SoNode>("P")), "path");
+    }
+  }
+  {
+    // A sprite is turned to the screen.
+    User user("Transform { rotation 0 1 0 0.7 scale 2 2 2 children " + particleScene("SPRITE", one, still) + " }", true);
+    startParticles();
+    runParticles(1);
+    const Triangles t = getTriangles(user.root);
+    const SbMatrix matrix = matrixTo(user.root, user.get<SoNode>("P"));
+    check(t.points.size() == 6, "sprite");
+    const SbVec3f right = placed(matrix, t.points[1]) - placed(matrix, t.points[0]), up = placed(matrix, t.points[5]) - placed(matrix, t.points[0]);
+    check(near(right, SbVec3f(0.8f, 0, 0)) && near(up, SbVec3f(0, 0.4f, 0)), "parallel to the screen: " + eventText(right));
+    SoGetBoundingBoxAction boxes(SbViewportRegion(100, 100));
+    boxes.apply(user.root);
+    const SbBox3f box = boxes.getBoundingBox();
+    for (const SbVec3f & point : t.points) check(box.intersect(placed(matrix, point)), "in the box");
+    SoRayPickAction pick(SbViewportRegion(100, 100));
+    pick.setRay(placed(matrix, SbVec3f(1, 2, 3)) + SbVec3f(0, 0, 1), SbVec3f(0, 0, -1));
+    pick.apply(user.root);
+    check(pick.getPickedPoint() == NULL, "sprites can not be picked");
+  }
+  {
+    User user(particleScene("LINE", "maxParticles 1 particleLifetime 10 particleSize 9 0.5", "ExplosionEmitter { speed 3 variation 0 }"), true);
+    const Triangles t = begin(user);
+    check(t.lines == 1 && t.points.size() == 2, "line");
+    const SbVec3f middle = (t.points[0] + t.points[1]) / 2, way = t.points[1] - t.points[0];
+    check(std::fabs(middle.length() - 3) < 1e-4f && std::fabs(way.length() - 0.5f) < 1e-4f && near(way * 6, middle), "along the way");
+    checkBox(user.scene, SbVec3f(std::min(t.points[0][0], t.points[1][0]), std::min(t.points[0][1], t.points[1][1]), std::min(t.points[0][2], t.points[1][2])),
+             SbVec3f(std::max(t.points[0][0], t.points[1][0]), std::max(t.points[0][1], t.points[1][1]), std::max(t.points[0][2], t.points[1][2])), "line box");
+  }
+  {
+    // Any geometry, which old particles keep.
+    User user(particleScene("GEOMETRY", "maxParticles 10 particleLifetime 10 geometry DEF G Box { size 1 1 1 }", "PointEmitter { speed 1 variation 0 direction 1 0 0 }"), true);
+    startParticles();
+    runParticles(3.5);
+    Triangles t = getTriangles(user.scene);
+    check(t.points.size() == 3 * 36, "three boxes: " + std::to_string(t.points.size()));
+    checkBox(user.scene, SbVec3f(0, -0.5f, -0.5f), SbVec3f(3, 0.5f, 0.5f), "boxes");
+    SoRayPickAction pick(SbViewportRegion(100, 100));
+    pick.setRay(SbVec3f(1.5f, 0, 9), SbVec3f(0, 0, -1));
+    pick.apply(user.root);
+    check(pick.getPickedPoint() && near(pick.getPickedPoint()->getPoint(), SbVec3f(1.5f, 0, 0.5f)), "pick a box");
+    check(near(pick.getPickedPoint()->getObjectPoint(), SbVec3f(0, 0, 0.5f)) && pick.getPickedPoint()->getDetail(user.get<SoNode>("G")) != NULL, "detail");
+    // The path which was found can be used.
+    SoPath * path = pick.getPickedPoint()->getPath()->copy();
+    path->ref();
+    SoGetBoundingBoxAction boxes(SbViewportRegion(100, 100));
+    boxes.apply(path);
+    check(!boxes.getBoundingBox().isEmpty(), "box of the path");
+    SoGetPrimitiveCountAction count;
+    count.apply(user.root);
+    check(count.getTriangleCount() == 36, "count");
+    SoX3DParticleSystem * system = user.get<SoX3DParticleSystem>("P");
+    system->geometry = new SoX3DTriangleSet;
+    runParticles(2);
+    check(getTriangles(user.scene).points.size() == 3 * 36, "old ones keep it");
+    runParticles(6);
+    check(getTriangles(user.scene).points.size() == 2 * 36, "one is gone: " + std::to_string(getTriangles(user.scene).points.size()));
+    runParticles(10);
+    check(getTriangles(user.scene).points.empty(), "all have the new one");
+    path->unref();
+    system->geometry = NULL;
+    runParticles(3);
+    check(getTriangles(user.scene).points.empty(), "no geometry");
+  }
+  {
+    // The size is for new particles.
+    User user(particleScene("QUAD", "maxParticles 10 particleLifetime 10 particleSize 1 1", "PointEmitter { speed 0 }"), true);
+    startParticles();
+    runParticles(1.5);
+    user.get<SoX3DParticleSystem>("P")->particleSize.setValue(3, 3);
+    runParticles(1);
+    const Triangles t = getTriangles(user.scene);
+    check(t.points.size() == 12 && t.points[0][0] == -0.5f && t.points[6][0] == -1.5f, "size");
+  }
+  {
+    // Colors, in HSV. The time is in seconds.
+    const std::string ramp = one + "colorKey [ 1 3 4 ] colorRamp ColorRGBA { color [ 1 0 0 1 0 1 0 0.5 0 0 1 0.5 1 1 1 1 ] } ";
+    User user(particleScene("QUAD", ramp, still), true);
+    const SbColor wanted[] = { SbColor(1, 0, 0), SbColor(1, 0, 0), SbColor(1, 1, 0), SbColor(0, 1, 0), SbColor(0, 0, 1), SbColor(0, 0, 1) };
+    startParticles();
+    for (int i = 0; i < 6; i++) {
+      runParticles(i ? 1 : 0.0001);
+      const Triangles t = getTriangles(user.scene);
+      check(t.colors.size() == 6 && (t.colors[0] - wanted[i]).length() < 0.02f && t.colors[5] == t.colors[0], "color " + std::to_string(i) + ": " + eventText(SbVec3f(t.colors[0])));
+    }
+    // A material replaces them.
+    User other(particleScene("QUAD", ramp + "appearance Appearance { material Material { diffuseColor 0.2 0.4 0.6 } }", still), true);
+    check(near(begin(other).colors[0], SbColor(0.2f, 0.4f, 0.6f)), "material");
+    User plain(particleScene("QUAD", one, still), true);
+    check(near(begin(plain).colors[0], SbColor(1, 1, 1)), "no colors");
+  }
+  {
+    const std::string coords = "texCoordKey [ 0 2 5 ] texCoordRamp TextureCoordinate { point [ 0 0 0.5 0 0.5 0.5 0 0.5  0.5 0 1 0 1 0.5 0.5 0.5 ] } ";
+    User user(particleScene("QUAD", one + coords, still), true);
+    Triangles t = begin(user, 1.9);
+    check(t.texcoords[0][0] == 0 && t.texcoords[2][0] == 0.5f && t.texcoords[2][1] == 0.5f, "first group");
+    runParticles(0.2);
+    t = getTriangles(user.scene);
+    check(t.texcoords[0][0] == 0.5f && t.texcoords[2][0] == 1 && t.texcoords[5][0] == 0.5f && t.texcoords[5][1] == 0.5f, "second group");
+    runParticles(5);
+    check(getTriangles(user.scene).texcoords[0][0] == 0.5f, "not enough points for the third");
+    User lines(particleScene("LINE", one + coords, "ExplosionEmitter { speed 1 }"), true);
+    t = begin(lines, 2.5);
+    check(t.points[0].length() < t.points[1].length() && t.texcoords[0][0] == 0.5f && t.texcoords[0][1] == 0.5f && t.texcoords[1][0] == 0 && t.texcoords[1][1] == 0.5f, "line");
+    User sprite(particleScene("SPRITE", one + coords, still), true);
+    t = begin(sprite);
+    check(t.texcoords[0][0] == 0 && t.texcoords[2][0] == 1 && t.texcoords[2][1] == 1, "sprites have the whole texture");
+  }
+  check(messages.warnings.empty(), messages.warnings);
+  {
+    User user(particleScene("STARS", one, still), true);
+    check(begin(user).points.size() == 6 && messages.warnings.find("\"STARS\" is not supported") != std::string::npos, "unknown type");
+    messages.warnings.clear();
+    runParticles(1);
+    check(messages.warnings.empty(), "only one warning");
+  }
+  {
+    SoOffscreenRenderer renderer(SbViewportRegion(100, 100));
+    renderer.setComponents(SoOffscreenRenderer::RGB);
+    renderer.setBackgroundColor(SbColor(0, 0, 0));
+    const auto draw = [&](User & user) {
+      startParticles();
+      runParticles(1);
+      if (!renderer.render(user.root)) throw Skip();
+    };
+    const std::string big = "maxParticles 1 particleLifetime 10 particleSize 4 4 ", center = "ExplosionEmitter { speed 0 }";
+    const std::string red = "colorKey 0 colorRamp Color { color 1 0 0 } ";
+    for (const char * type : { "QUAD", "TRIANGLE", "SPRITE" }) {
+      User user(particleScene(type, big + red, center));
+      draw(user);
+      check(near(pixel(renderer, 50, 50), SbVec3f(1, 0, 0)) && near(pixel(renderer, 32, 68), SbVec3f(1, 0, 0)) && near(pixel(renderer, 27, 50), SbVec3f(0, 0, 0)), std::string("draw ") + type);
+      // Something in front.
+      SoX3DScene * front = readClassic("Transform { translation 0 0 2 children Shape { geometry Box { size 1 1 1 } } }");
+      user.scene->addChild(front);
+      front->unref();
+      if (!renderer.render(user.root)) throw Skip();
+      check(near(pixel(renderer, 50, 50), SbVec3f(1, 1, 1)) && near(pixel(renderer, 32, 68), SbVec3f(1, 0, 0)), "depth");
+    }
+    {
+      User user("Transform { rotation 0 1 0 3.14159 children " + particleScene("QUAD", big + red, center) + " }");
+      draw(user);
+      check(near(pixel(renderer, 50, 50), SbVec3f(1, 0, 0)), "from behind");
+    }
+    {
+      // Different colors for each particle, with geometry.
+      User user(particleScene("GEOMETRY", "maxParticles 2 particleLifetime 2 geometry Box { size 1 1 1 } colorKey [ 0 1 1 ] colorRamp Color { color [ 0 1 0 0 1 0 0 0 1 ] } ", "PointEmitter { speed 2 variation 0 direction 1 0 0 }"));
+      startParticles();
+      runParticles(2.5, 5);
+      if (!renderer.render(user.root)) throw Skip();
+      check(near(pixel(renderer, 60, 50), SbVec3f(0, 1, 0)) && near(pixel(renderer, 80, 50), SbVec3f(0, 0, 1)), "colors of geometry: " + eventText(pixel(renderer, 60, 50)) + ", " + eventText(pixel(renderer, 80, 50)));
+    }
+    {
+      // Half transparent, two of them at the same place. What is behind is drawn first.
+      User user(particleScene("QUAD", "maxParticles 2 particleLifetime 4 lifetimeVariation 0 particleSize 4 4 colorKey [ 0 2 2 ] colorRamp ColorRGBA { color [ 1 0 0 0.5 1 0 0 0.5 0 0 1 0.5 ] } ",
+                              "PointEmitter { speed 1 variation 0 direction 0 0 -1 }"));
+      startParticles();
+      runParticles(4.0 + 1.0 / 64, 9);
+      renderer.getGLRenderAction()->setTransparencyType(SoGLRenderAction::SORTED_OBJECT_BLEND);
+      if (!renderer.render(user.root)) throw Skip();
+      const SbVec3f color = pixel(renderer, 50, 50);
+      check((color - SbVec3f(0.5f, 0, 0.25f)).length() < 0.02f, "order: " + eventText(color));
+    }
+    {
+      // The texture is seen as in an image.
+      User user(particleScene("QUAD", big + "appearance Appearance { texture PixelTexture { image 2 2 3 0xff0000 0x00ff00 0x0000ff 0xffffff textureProperties TextureProperties { magnificationFilter \"NEAREST_PIXEL\" minificationFilter \"NEAREST_PIXEL\" } } } ", center));
+      draw(user);
+      check(near(pixel(renderer, 40, 40), SbVec3f(1, 0, 0)) && near(pixel(renderer, 60, 40), SbVec3f(0, 1, 0)) && near(pixel(renderer, 40, 60), SbVec3f(0, 0, 1)) &&
+            near(pixel(renderer, 60, 60), SbVec3f(1, 1, 1)), "texture");
+    }
+    for (const char * type : { "LINE", "POINT" }) {
+      User user(particleScene(type, big + red, type[0] == 'L' ? "PointEmitter { speed 0.0001 variation 0 }" : center));
+      startParticles();
+      runParticles(11);
+      if (!renderer.render(user.root)) throw Skip();
+      int found = 0;
+      for (int x = 0; x < 100; x++) for (int y = 0; y < 100; y++) if (pixel(renderer, x, y)[0] > 0.5f) found++;
+      check(type[0] == 'L' ? found >= 35 && found <= 45 : found == 0 || found == 1, std::string("draw ") + type + ": " + std::to_string(found));
+    }
+  }
+}
+
+void testParticleEvents()
+{
+  Messages messages;
+  const auto record = [](void * data, SoSensor * sensor) {
+    *static_cast<std::string *>(data) += static_cast<SoSFBool *>(static_cast<SoFieldSensor *>(sensor)->getAttachedField())->getValue() ? 'T' : 'F';
+  };
+  {
+    User user(particleScene("POINT", "", "PointEmitter { speed 1 }"), true);
+    SoX3DParticleSystem * system = user.get<SoX3DParticleSystem>("P");
+    std::string events;
+    SoFieldSensor sensor(record, &events);
+    sensor.setPriority(0);
+    sensor.attach(&system->isActive);
+    check(!system->isActive.getValue(), "not active");
+    startParticles();
+    runParticles(2);
+    check(events == "T" && particlePoints(user).size() == 80, "active: " + events);
+    // Without new ones, those which are there go on.
+    system->createParticles = FALSE;
+    runParticles(2);
+    check(particlePoints(user).size() == 80 && particlePoints(user)[0][1] > 2, "no new ones");
+    runParticles(4);
+    check(particlePoints(user).empty() && events == "T", "still active");
+    system->createParticles = TRUE;
+    runParticles(1);
+    check(particlePoints(user).size() == 40, "new ones again");
+    system->enabled = FALSE;
+    check(particlePoints(user).empty() && events == "TF", "disabled: " + events);
+    runParticles(1);
+    check(particlePoints(user).empty() && events == "TF", "stays disabled");
+    system->enabled = TRUE;
+    startParticles();
+    runParticles(1);
+    check(events == "TFT" && particlePoints(user).size() == 40, "starts again: " + events);
+    system->enabled = TRUE;
+    check(events == "TFT" && particlePoints(user).size() == 40, "goes on");
+    // Fewer, and other emitters.
+    system->maxParticles = 10;
+    runParticles(1);
+    check(particlePoints(user).size() == 40, "too many already");
+    runParticles(20);
+    check(particlePoints(user).size() == 10 || particlePoints(user).size() == 9, "fewer");
+    SoNode * emitter = system->emitter.getValue();
+    emitter->ref();
+    system->emitter = NULL;
+    runParticles(1);
+    check(events == "TFTF" && particlePoints(user).empty(), "no emitter: " + events);
+    system->emitter = emitter;
+    emitter->unref();
+    startParticles();
+    check(events == "TFTFT", "emitter: " + events);
+    // The clock can be set back.
+    setTime(5);
+    setTime(5.5);
+    particleTime += 1;
+    check(events == "TFTFT", "clock");
+  }
+  {
+    // An explosion ends, and can be started again.
+    User user("DEF P ParticleSystem { geometryType \"POINT\" maxParticles 500 particleLifetime 2 lifetimeVariation 0.5 emitter ExplosionEmitter { speed 3 variation 0 } }", true);
+    SoX3DParticleSystem * system = user.get<SoX3DParticleSystem>("P");
+    std::string events;
+    SoFieldSensor sensor(record, &events);
+    sensor.setPriority(0);
+    sensor.attach(&system->isActive);
+    system->createParticles = FALSE;
+    startParticles();
+    runParticles(1);
+    check(events == "T" && particlePoints(user).empty(), "waits");
+    system->createParticles = TRUE;
+    startParticles();
+    check(particlePoints(user).size() == 500, "all at once");
+    runParticles(0.5);
+    for (const SbVec3f & point : particlePoints(user)) check(std::fabs(point.length() - 1.5f) < 1e-3f, "on a sphere");
+    runParticles(1.5);
+    check(particlePoints(user).size() > 200 && particlePoints(user).size() < 300, "half of them");
+    runParticles(1.1);
+    check(particlePoints(user).empty() && events == "TF", "over: " + events);
+    runParticles(5, 5);
+    check(particlePoints(user).empty() && events == "TF", "stays over");
+    system->enabled = TRUE;
+    startParticles();
+    check(particlePoints(user).size() == 500 && events == "TFT", "again: " + events);
+    // A copy is on its own.
+    SoX3DParticleSystem * copy = static_cast<SoX3DParticleSystem *>(system->copy());
+    copy->ref();
+    check(!copy->isActive.getValue() && getTriangles(copy).points.empty() && copy->getChildren()->getLength() == 1, "copy");
+    startParticles();
+    check(copy->isActive.getValue() && getTriangles(copy).points.size() == 500 && particlePoints(user).empty(), "copy starts");
+    copy->unref();
+  }
+  {
+    // A route from the system, and it is drawn again when it changes.
+    User user("DEF T Transform { children " + particleScene("POINT", "", "PointEmitter { }") + " }\nDEF S Switch { whichChoice 0 }\nDEF L PointLight { on FALSE }\nROUTE P.isActive TO L.on", true);
+    startParticles();
+    check(user.get<SoX3DPointLight>("L")->on.getValue(), "route");
+    int changes = 0;
+    SoNodeSensor sensor([](void * data, SoSensor *) { ++*static_cast<int *>(data); }, &changes);
+    sensor.setPriority(0);
+    sensor.attach(user.root);
+    runParticles(1);
+    check(changes > 0, "drawn again");
+    user.get<SoX3DParticleSystem>("P")->enabled = FALSE;
+    check(!user.get<SoX3DPointLight>("L")->on.getValue(), "route when disabled");
+    changes = 0;
+    runParticles(1, 5);
+    check(changes == 0, "nothing to draw");
+  }
+  {
+    // Values which are not useful.
+    const char * const fields[] = { "particleLifetime 0", "particleLifetime -3", "maxParticles 0", "maxParticles -5", "particleLifetime 1e-30", "particleLifetime 1e30", "particleSize -1 1", "lifetimeVariation 99",
+                                    "colorKey [ 3 2 1 ] colorRamp Color { color [ 1 0 0 0 1 0 ] }", "texCoordKey [ 1 ] texCoordRamp TextureCoordinate { point [ 1 1 ] }", "physics [ ForcePhysicsModel { force 1e38 1e38 1e38 } ]",
+                                    "physics [ BoundedPhysicsModel { } WindPhysicsModel { speed 1e30 direction 1 0 0 } ]" };
+    for (const char * field : fields) {
+      for (const char * emitter : { "PointEmitter { mass 1 surfaceArea 1 speed 1 }", "ExplosionEmitter { mass 1e-20 speed 1e30 variation 5 }", "ConeEmitter { angle -4 variation -1 speed -1 }" }) {
+        for (const char * type : { "QUAD", "SPRITE", "LINE", "GEOMETRY" }) {
+          User user(particleScene(type, field, emitter), true);
+          startParticles();
+          runParticles(3, 3);
+          runParticles(1e6);
+          check(getTriangles(user.scene).points.size() <= 1200, "number");
+          SoGetBoundingBoxAction boxes(SbViewportRegion(100, 100));
+          boxes.apply(user.scene);
+        }
+      }
+    }
+  }
+  {
+    // The standard requires 10,000.
+    User user(particleScene("QUAD", "maxParticles 10000 particleLifetime 1 physics [ ForcePhysicsModel { } BoundedPhysicsModel { geometry Sphere { } } ]", "PointEmitter { speed 5 mass 1 direction 0 0 0 }"), true);
+    startParticles();
+    runParticles(2, 30);
+    const size_t num = getTriangles(user.scene).points.size() / 6;
+    check(num >= 9990 && num <= 10000, "many: " + std::to_string(num));
+    user.get<SoX3DParticleSystem>("P")->maxParticles = 2147483647;
+    runParticles(1, 5);
+    check(getTriangles(user.scene).points.size() / 6 <= 100000, "limit");
+  }
+  {
+    User user(particleScene("LINE", "colorKey [ 0 1 ] colorRamp Color { color [ 1 0 0 0 1 0 ] } physics [ ForcePhysicsModel { force 1 2 3 } WindPhysicsModel { speed 3 } BoundedPhysicsModel { geometry Box { } } ]",
+                            "SurfaceEmitter { surface Sphere { } }") +
+              "\nParticleSystem { geometryType \"GEOMETRY\" emitter VolumeEmitter { coord Coordinate { point 1 2 3 } coordIndex [ 0 0 0 ] } }", true);
+    checkFresh(user.scene, "particles");
+  }
+  check(messages.warnings.empty() && messages.errors.empty(), messages.warnings);
+}
+// ---- end hanim
 } // namespace
 
 int main(int argc, char ** argv)
@@ -11435,6 +12350,9 @@ int main(int argc, char ** argv)
     { "nurbscurve", testNurbsCurve }, { "nurbssurface", testNurbsSurface }, { "nurbstexcoords", testNurbsTexCoords },
     { "nurbstrimming", testNurbsTrimming }, { "nurbssweeps", testNurbsSweeps }, { "nurbsset", testNurbsSet },
     { "nurbsinterpolators", testNurbsInterpolators },
+    { "hanimskeleton", testHAnimSkeleton }, { "hanimskin", testHAnimSkin }, { "hanimdisplacers", testHAnimDisplacers },
+    { "particleemitters", testParticleEmitters }, { "particlephysics", testParticlePhysics }, { "particledrawing", testParticleDrawing },
+    { "particleevents", testParticleEvents },
 #ifdef HAVE_X3D_SCRIPTING
   { "ecmascript", testEcmaScript },
 #endif // HAVE_X3D_SCRIPTING

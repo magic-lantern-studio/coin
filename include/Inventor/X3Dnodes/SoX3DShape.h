@@ -76,6 +76,7 @@ protected:
   void copyContents(const SoFieldContainer * from, SbBool copyconnections) override;
 
 private:
+  SoNode * getDrawn(void) const;
   void setupColor(SoState * state);
   void applyOffset(SoState * state);
   SoX3DFillProperties * getFillProperties(void) const;

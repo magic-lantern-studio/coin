@@ -21,6 +21,7 @@ set(COIN_X3D_FILES
 	X3DBooleanToggle.cpp
 	X3DBooleanTrigger.cpp
 	X3DBoundaryEnhancementVolumeStyle.cpp
+	X3DBoundedPhysicsModel.cpp
 	X3DBox.cpp
 	X3DBrowser.cpp
 	X3DCADAssembly.cpp
@@ -48,6 +49,7 @@ set(COIN_X3D_FILES
 	X3DComposedTexture3D.cpp
 	X3DComposedVolumeStyle.cpp
 	X3DCone.cpp
+	X3DConeEmitter.cpp
 	X3DContext.cpp
 	X3DContour2D.cpp
 	X3DContourPolyline2D.cpp
@@ -63,6 +65,7 @@ set(COIN_X3D_FILES
 	X3DCylinderSensor.cpp
 	X3DDamperNode.cpp
 	X3DDB.cpp
+	X3DDeformer.cpp
 	X3DDirectionalLight.cpp
 	X3DDisk2D.cpp
 	X3DDragSensorNode.cpp
@@ -77,6 +80,7 @@ set(COIN_X3D_FILES
 	X3DEnvironmentTextureNode.cpp
 	X3DEvents.cpp
 	X3DExecutionContext.cpp
+	X3DExplosionEmitter.cpp
 	X3DExtrusion.cpp
 	X3DFastInfoset.cpp
 	X3DFieldRef.cpp
@@ -88,6 +92,7 @@ set(COIN_X3D_FILES
 	X3DFogCoordinate.cpp
 	X3DFollowerNode.cpp
 	X3DFontStyle.cpp
+	X3DForcePhysicsModel.cpp
 	X3DGeneratedCubeMapTexture.cpp
 	X3DGeo.cpp
 	X3DGeoCoordinate.cpp
@@ -105,6 +110,11 @@ set(COIN_X3D_FILES
 	X3DGLSLProgram.cpp
 	X3DGroup.cpp
 	X3DGroupingNode.cpp
+	X3DHAnimDisplacer.cpp
+	X3DHAnimHumanoid.cpp
+	X3DHAnimJoint.cpp
+	X3DHAnimSegment.cpp
+	X3DHAnimSite.cpp
 	X3DImageCubeMapTexture.cpp
 	X3DImageTexture.cpp
 	X3DImageTexture3D.cpp
@@ -181,18 +191,25 @@ set(COIN_X3D_FILES
 	X3DOrthoViewpoint.cpp
 	X3DOwnCoordinates.cpp
 	X3DPackagedShader.cpp
+	X3DParticleEmitterNode.cpp
+	X3DParticleGeometry.cpp
+	X3DParticlePhysicsModelNode.cpp
+	X3DParticles.cpp
+	X3DParticleSystem.cpp
 	X3DPickableGroup.cpp
 	X3DPicker.cpp
 	X3DPickSensorNode.cpp
 	X3DPixelTexture.cpp
 	X3DPixelTexture3D.cpp
 	X3DPlaneSensor.cpp
+	X3DPointEmitter.cpp
 	X3DPointLight.cpp
 	X3DPointPickSensor.cpp
 	X3DPointSet.cpp
 	X3DPointer.cpp
 	X3DPointingDeviceSensorNode.cpp
 	X3DPolyline2D.cpp
+	X3DPolylineEmitter.cpp
 	X3DPolypoint2D.cpp
 	X3DPositionChaser.cpp
 	X3DPositionChaser2D.cpp
@@ -241,6 +258,7 @@ set(COIN_X3D_FILES
 	X3DSquadOrientationInterpolator.cpp
 	X3DStaticGroup.cpp
 	X3DStringSensor.cpp
+	X3DSurfaceEmitter.cpp
 	X3DSwitch.cpp
 	X3DTexCoordChaser2D.cpp
 	X3DTexCoordDamper2D.cpp
@@ -285,12 +303,14 @@ set(COIN_X3D_FILES
 	X3DVisibilitySensor.cpp
 	X3DVolumeData.cpp
 	X3DVolumeDataNode.cpp
+	X3DVolumeEmitter.cpp
 	X3DVolumeFile.cpp
 	X3DVolumePickSensor.cpp
 	X3DVolumeRenderStyleNode.cpp
 	X3DVolumeShader.cpp
 	X3DVolumeTextures.cpp
 	X3DWeakNode.cpp
+	X3DWindPhysicsModel.cpp
 	X3DWorldInfo.cpp
 	X3DWriteAction.cpp
 	X3DXMLInfoset.cpp

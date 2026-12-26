@@ -48,6 +48,7 @@
 #include <Inventor/X3Dnodes/SoX3DBooleanToggle.h>
 #include <Inventor/X3Dnodes/SoX3DBooleanTrigger.h>
 #include <Inventor/X3Dnodes/SoX3DBoundaryEnhancementVolumeStyle.h>
+#include <Inventor/X3Dnodes/SoX3DBoundedPhysicsModel.h>
 #include <Inventor/X3Dnodes/SoX3DBox.h>
 #include <Inventor/X3Dnodes/SoX3DCADAssembly.h>
 #include <Inventor/X3Dnodes/SoX3DCADFace.h>
@@ -72,6 +73,7 @@
 #include <Inventor/X3Dnodes/SoX3DComposedTexture3D.h>
 #include <Inventor/X3Dnodes/SoX3DComposedVolumeStyle.h>
 #include <Inventor/X3Dnodes/SoX3DCone.h>
+#include <Inventor/X3Dnodes/SoX3DConeEmitter.h>
 #include <Inventor/X3Dnodes/SoX3DContour2D.h>
 #include <Inventor/X3Dnodes/SoX3DContourPolyline2D.h>
 #include <Inventor/X3Dnodes/SoX3DCoordinate.h>
@@ -91,6 +93,7 @@
 #include <Inventor/X3Dnodes/SoX3DElevationGrid.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentalSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DEnvironmentTextureNode.h>
+#include <Inventor/X3Dnodes/SoX3DExplosionEmitter.h>
 #include <Inventor/X3Dnodes/SoX3DExtrusion.h>
 #include <Inventor/X3Dnodes/SoX3DFillProperties.h>
 #include <Inventor/X3Dnodes/SoX3DFloatVertexAttribute.h>
@@ -98,6 +101,7 @@
 #include <Inventor/X3Dnodes/SoX3DFogCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DFollowerNode.h>
 #include <Inventor/X3Dnodes/SoX3DFontStyle.h>
+#include <Inventor/X3Dnodes/SoX3DForcePhysicsModel.h>
 #include <Inventor/X3Dnodes/SoX3DGeneratedCubeMapTexture.h>
 #include <Inventor/X3Dnodes/SoX3DGeoCoordinate.h>
 #include <Inventor/X3Dnodes/SoX3DGeoElevationGrid.h>
@@ -113,6 +117,11 @@
 #include <Inventor/X3Dnodes/SoX3DGeoViewpoint.h>
 #include <Inventor/X3Dnodes/SoX3DGroup.h>
 #include <Inventor/X3Dnodes/SoX3DGroupingNode.h>
+#include <Inventor/X3Dnodes/SoX3DHAnimDisplacer.h>
+#include <Inventor/X3Dnodes/SoX3DHAnimHumanoid.h>
+#include <Inventor/X3Dnodes/SoX3DHAnimJoint.h>
+#include <Inventor/X3Dnodes/SoX3DHAnimSegment.h>
+#include <Inventor/X3Dnodes/SoX3DHAnimSite.h>
 #include <Inventor/X3Dnodes/SoX3DImageCubeMapTexture.h>
 #include <Inventor/X3Dnodes/SoX3DImageTexture.h>
 #include <Inventor/X3Dnodes/SoX3DImageTexture3D.h>
@@ -179,16 +188,21 @@
 #include <Inventor/X3Dnodes/SoX3DOrientationInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DOrthoViewpoint.h>
 #include <Inventor/X3Dnodes/SoX3DPackagedShader.h>
+#include <Inventor/X3Dnodes/SoX3DParticleEmitterNode.h>
+#include <Inventor/X3Dnodes/SoX3DParticlePhysicsModelNode.h>
+#include <Inventor/X3Dnodes/SoX3DParticleSystem.h>
 #include <Inventor/X3Dnodes/SoX3DPickableGroup.h>
 #include <Inventor/X3Dnodes/SoX3DPickSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DPixelTexture.h>
 #include <Inventor/X3Dnodes/SoX3DPixelTexture3D.h>
 #include <Inventor/X3Dnodes/SoX3DPlaneSensor.h>
+#include <Inventor/X3Dnodes/SoX3DPointEmitter.h>
 #include <Inventor/X3Dnodes/SoX3DPointLight.h>
 #include <Inventor/X3Dnodes/SoX3DPointPickSensor.h>
 #include <Inventor/X3Dnodes/SoX3DPointSet.h>
 #include <Inventor/X3Dnodes/SoX3DPointingDeviceSensorNode.h>
 #include <Inventor/X3Dnodes/SoX3DPolyline2D.h>
+#include <Inventor/X3Dnodes/SoX3DPolylineEmitter.h>
 #include <Inventor/X3Dnodes/SoX3DPolypoint2D.h>
 #include <Inventor/X3Dnodes/SoX3DPositionChaser.h>
 #include <Inventor/X3Dnodes/SoX3DPositionChaser2D.h>
@@ -230,6 +244,7 @@
 #include <Inventor/X3Dnodes/SoX3DSquadOrientationInterpolator.h>
 #include <Inventor/X3Dnodes/SoX3DStaticGroup.h>
 #include <Inventor/X3Dnodes/SoX3DStringSensor.h>
+#include <Inventor/X3Dnodes/SoX3DSurfaceEmitter.h>
 #include <Inventor/X3Dnodes/SoX3DSwitch.h>
 #include <Inventor/X3Dnodes/SoX3DTexCoordChaser2D.h>
 #include <Inventor/X3Dnodes/SoX3DTexCoordDamper2D.h>
@@ -267,8 +282,10 @@
 #include <Inventor/X3Dnodes/SoX3DVisibilitySensor.h>
 #include <Inventor/X3Dnodes/SoX3DVolumeData.h>
 #include <Inventor/X3Dnodes/SoX3DVolumeDataNode.h>
+#include <Inventor/X3Dnodes/SoX3DVolumeEmitter.h>
 #include <Inventor/X3Dnodes/SoX3DVolumePickSensor.h>
 #include <Inventor/X3Dnodes/SoX3DVolumeRenderStyleNode.h>
+#include <Inventor/X3Dnodes/SoX3DWindPhysicsModel.h>
 #include <Inventor/X3Dnodes/SoX3DWorldInfo.h>
 
 #endif // !COIN_SOX3DNODES_H

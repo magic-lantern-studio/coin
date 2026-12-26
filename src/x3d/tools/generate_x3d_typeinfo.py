@@ -40,6 +40,7 @@ OUT_TIME = {'type': 'SFTime', 'accessType': 'outputOnly'}
 PDU = {
     'applicationID': ONE, 'rtpHeaderExpected': IN_OUT,
     'readInterval': {'type': 'SFFloat'}, 'writeInterval': {'type': 'SFFloat'}}
+JOINTS = {'acceptableNodeTypes': 'HAnimJoint|HAnimSegment|HAnimSite'}
 OVERRIDES = {
     'BooleanTrigger': {'solid': None},
     'CollisionCollection': {'bboxCenter': None, 'bboxSize': None},
@@ -65,7 +66,10 @@ OVERRIDES = {
     'FloatVertexAttribute': {'name': INIT},
     'FontStyle': {'style': FONT_STYLE},
     'GeoProximitySensor': {'size': IN_OUT},
-    'HAnimJoint': {'llimit': {'default': ''}, 'ulimit': {'default': ''}},
+    'HAnimHumanoid': {'skin': {'acceptableNodeTypes': 'X3DChildNode'}},
+    'HAnimJoint': {
+        'addChildren': JOINTS, 'children': JOINTS, 'removeChildren': JOINTS,
+        'llimit': {'default': ''}, 'ulimit': {'default': ''}},
     'Layout': {'size': IN_OUT},
     'Matrix3VertexAttribute': {'name': INIT},
     'Matrix4VertexAttribute': {'name': INIT},
