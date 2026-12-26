@@ -168,6 +168,10 @@ SoInput_Reader::createReader(FILE * fp, const SbString & fullname)
         if (fd >= 0) {
           void * gzfp = 0;
 #ifdef HAVE_GZDOPEN
+          // zlib starts at the position of the descriptor. On Windows,
+          // the fseek() and fflush() above do not move it back from
+          // the end of what was read into the buffer of the stream.
+          (void) lseek(fd, offset, SEEK_SET);
           gzfp = cc_zlibglue_gzdopen(fd, "rb");
 #else // gzdopen() after reading from the compressed file does not work on Mac OS X
           if (fullname.getLength()) {

@@ -117,8 +117,7 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
   add_test(NAME X3D_${_x3d_case} COMMAND CoinX3DTest ${_x3d_case})
   set_tests_properties(X3D_${_x3d_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
   if(WIN32 AND DEFINED ENV{COIN_CI_TEST_DLLS})
-    # See .github/workflows/x3d-build.yml, which gets Mesa and zlib.
-    set_tests_properties(X3D_${_x3d_case} PROPERTIES
-      ENVIRONMENT "COIN_ZLIB_LIBNAME=x3dtestzlib;COIN_X3D_TEST_NEEDS_OPENGL=1")
+    # See .github/workflows/x3d-build.yml, which gets Mesa.
+    set_tests_properties(X3D_${_x3d_case} PROPERTIES ENVIRONMENT "COIN_X3D_TEST_NEEDS_OPENGL=1")
   endif()
 endforeach()
