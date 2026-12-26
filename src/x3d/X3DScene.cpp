@@ -48,6 +48,9 @@
   scene: which viewpoint, navigation information and background are bound, and
   lights with \c global set to \c TRUE.
 
+  Only lights have ambient light in X3D, so the default of SoEnvironment::ambientIntensity
+  is not used in the scene. Another value, from an SoEnvironment node before the scene, is.
+
   There is no camera in the scene, since it would replace the one of the
   application. An application which wants to show the viewpoints of the scene can
   use getCamera():
@@ -265,6 +268,7 @@ public:
   SbBool isUsed(const Chain & chain) const;
   template <class Action> void addScoped(Action * action, const Layer & layer, void (SoNode::*method)(Action *));
   void renderBackground(SoGLRenderAction * action, const Layer & layer);
+  void applyAmbient(SoState * state);
   void applyFog(SoState * state, const Layer & layer);
   SbBool isCollidable(const Chain & chain) const;
   SbBool isColliding(SoX3DCollision * node, const Chain & chain, const SbVec3f & start, const SbVec3f & end) const;
@@ -795,6 +799,25 @@ SoX3DSceneP::renderBackground(SoGLRenderAction * action, const Layer & layer)
   background->render(action);
   SoX3DClipPlane::setInfinite(state, FALSE);
   state->pop();
+}
+
+// Only lights have ambient light in the lighting equation of the standard. So Coin's default for
+// the whole scene is not used, but a value which was set by the application is.
+void
+SoX3DSceneP::applyAmbient(SoState * state)
+{
+  if (!state->isElementEnabled(SoEnvironmentElement::getClassStackIndex())) return;
+  struct Values {
+    float intensity, visibility, start;
+    SbColor ambient, fogcolor;
+    SbVec3f attenuation;
+    int32_t type;
+  } now, standard;
+  SoEnvironmentElement::get(state, now.intensity, now.ambient, now.attenuation, now.type, now.fogcolor, now.visibility, now.start);
+  SoEnvironmentElement::getDefault(standard.intensity, standard.ambient, standard.attenuation, standard.type,
+                                   standard.fogcolor, standard.visibility, standard.start);
+  if (now.intensity != standard.intensity || now.ambient != standard.ambient) return;
+  SoEnvironmentElement::set(state, PUBLIC(this), 0.0f, now.ambient, now.attenuation, now.type, now.fogcolor, now.visibility, now.start);
 }
 
 // Sets the fog for everything except the background.
@@ -1895,6 +1918,7 @@ SoX3DSceneP::render(SoGLRenderAction * action, const int ordinal, const std::fun
     state->pop();
   }
   state->push();
+  this->applyAmbient(state);
   this->applyFog(state, layer);
   this->addScoped(action, layer, &SoNode::GLRender);
   traversal();

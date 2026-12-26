@@ -478,26 +478,40 @@ SoX3DBrowser::getVersion(void)
 
 /*!
   Returns whether scenes with this \a profile can be shown completely. This includes
-  Immersive only if there is an SoX3DScriptEngine for ECMAScript.
+  Immersive only if there is an SoX3DScriptEngine for ECMAScript, and Full only if Coin
+  was also compiled with \c HAVE_X3D_PHYSICS and \c HAVE_X3D_DIS.
 */
 SbBool
 SoX3DBrowser::isProfileSupported(const char * profile)
 {
   if (strcmp(profile, "Immersive") == 0) return SoX3DScriptEngine::isSupported("ecmascript:");
-  return strcmp(profile, "Core") == 0 || strcmp(profile, "Interchange") == 0 || strcmp(profile, "CADInterchange") == 0 ||
-    strcmp(profile, "MedInterchange") == 0 ||
-    strcmp(profile, "Interactive") == 0;
+  if (strcmp(profile, "Full") == 0) {
+    return SoX3DScriptEngine::isSupported("ecmascript:") && SoX3DBrowser::getComponentLevel("RigidBodyPhysics") > 0 &&
+      SoX3DBrowser::getComponentLevel("DIS") > 0;
+  }
+  const char * const others[] = { "Core", "Interchange", "CADInterchange", "MedicalInterchange", "Interactive", "MPEG4Interactive" };
+  for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+    if (strcmp(profile, others[i]) == 0) return TRUE;
+  }
+  return FALSE;
 }
 
 /*!
   Returns the highest level for which all nodes of a \a component are supported, and 0
-  if there is none.
+  if there is none. This is also 0 if Coin was compiled without what the component needs.
+  Its nodes can still be read, drawn and written then.
 */
 int
 SoX3DBrowser::getComponentLevel(const char * component)
 {
   if (strcmp(component, "Core") == 0) return 2;
   if (strcmp(component, "Scripting") == 0) return SoX3DScriptEngine::isSupported("ecmascript:") ? 1 : 0;
+#ifndef HAVE_X3D_PHYSICS
+  if (strcmp(component, "RigidBodyPhysics") == 0) return 0;
+#endif // !HAVE_X3D_PHYSICS
+#ifndef HAVE_X3D_DIS
+  if (strcmp(component, "DIS") == 0) return 0;
+#endif // !HAVE_X3D_DIS
   int highest = 0, missing = 1000;
   for (int i = 0; i < SoX3DTypeInfo::getNumNodes(); i++) {
     const SoX3DTypeInfo::NodeInfo * info = SoX3DTypeInfo::getNode(i);

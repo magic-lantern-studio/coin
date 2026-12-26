@@ -69,6 +69,7 @@
 #include <Inventor/nodes/SoDirectionalLight.h>
 #include <Inventor/nodes/SoEnvironment.h>
 #include <Inventor/nodes/SoInfo.h>
+#include <Inventor/nodes/SoMaterial.h>
 #include <Inventor/nodes/SoOrthographicCamera.h>
 #include <Inventor/nodes/SoPerspectiveCamera.h>
 #include <Inventor/nodes/SoRotation.h>
@@ -5892,6 +5893,80 @@ void testScript()
 }
 
 // Shows several scenes one after another.
+// Services which are not used by the other tests.
+void testServices()
+{
+  setTime(1000);
+  const std::string c = "#X3D V3.3 utf8\nPROFILE Full\n";
+  check(system("mkdir -p x3dprototest") == 0, "directory");
+  writeFile("services_inner.x3dv", c + "META \"title\" \"inner\" DEF T Transform { translation 1 2 3 } DEF G Group { } EXPORT T AS Out EXPORT G\n");
+  writeFile("services_proto.x3dv", c + "PROTO P [ inputOutput SFFloat size 3 ] { Shape { geometry Sphere { } } }\n");
+  writeFile("services.x3dv", c + "EXTERNPROTO P [ inputOutput SFFloat size ] \"services_proto.x3dv\" EXTERNPROTO Missing [ ] \"services_missing.x3dv\"\n"
+            "DEF I Inline { url \"services_inner.x3dv\" } DEF O Group { }\n");
+
+  SoX3DBrowser browser;
+  check(browser.getDescription() == "", "no description");
+  browser.setDescription("A description");
+  check(browser.getDescription() == "A description", "setDescription");
+
+  SoInput in;
+  check(in.openFile("x3dprototest/services.x3dv"), "openFile");
+  SoX3DScene * scene = SoX3DBrowser::createX3DFromStream(&in);
+  check(scene != NULL, "createX3DFromStream");
+  scene->ref();
+  processSensors();
+  const SoX3DExecutionContext context = scene->getExecutionContext();
+  const std::string url = context.getWorldURL().getString();
+  check(url.size() >= 13 && url.substr(url.size() - 13) == "services.x3dv", "getWorldURL: " + url);
+  const char bad[] = "#X3D V3.3 utf8\nPROFILE Full\nGroup {";
+  {
+    Messages messages;
+    SoInput buffer;
+    buffer.setBuffer(const_cast<char *>(bad), strlen(bad));
+    check(SoX3DBrowser::createX3DFromStream(&buffer) == NULL && !messages.errors.empty(), "createX3DFromStream with an error");
+  }
+
+  // Imported nodes.
+  SoNode * inlinenode = context.getNamedNode("I");
+  check(context.getImportedNode("X") == NULL, "not imported");
+  check(context.updateImportedNode(inlinenode, "Out", "X"), "updateImportedNode");
+  SoNode * node = context.getImportedNode("X");
+  check(node && node->isOfType(SoX3DTransform::getClassTypeId()) &&
+        static_cast<SoX3DTransform *>(node)->translation.getValue() == SbVec3f(1, 2, 3), "imported node");
+  check(context.updateImportedNode(inlinenode, "G", "X") && context.getImportedNode("X") &&
+        context.getImportedNode("X")->isOfType(SoX3DGroup::getClassTypeId()), "another node with the same name");
+  check(!context.updateImportedNode(context.getNamedNode("O"), "Out", "Y"), "import from a Group");
+  context.removeImportedNode("X");
+  check(context.getImportedNode("X") == NULL, "removeImportedNode");
+
+  // External prototypes.
+  SoX3DProtoDeclaration proto = context.getExternProtoDeclaration("P");
+  check(proto.isValid() && proto.isExternProto() && proto.getNumURLs() == 1 && proto.getURL(0) == "services_proto.x3dv", "declaration");
+  check(proto.getLoadState() == SoX3DProtoDeclaration::NOT_STARTED, "not loaded");
+  check(context.loadProto(proto) && proto.getLoadState() == SoX3DProtoDeclaration::COMPLETE, "loadProto");
+  SoNode * instance = context.createProto(proto);
+  check(instance != NULL, "createProto");
+  instance->ref();
+  instance->unref();
+  {
+    Messages messages;
+    SoX3DProtoDeclaration missing = context.getExternProtoDeclaration("Missing");
+    check(!context.loadProto(missing) && missing.getLoadState() == SoX3DProtoDeclaration::FAILED, "loadProto without a file");
+  }
+
+  // Metadata.
+  scene->addMeta("a", "1");
+  scene->addMeta("a", "2");
+  scene->setMeta("a", "3");
+  scene->setMeta("b", "4");
+  std::string all;
+  for (int i = 0; i < scene->getNumMeta(); i++) all += std::string(scene->getMetaName(i).getString()) + scene->getMetaContent(i).getString() + " ";
+  check(all == "a3 a2 b4 ", "setMeta: " + all);
+  scene->removeMeta("a");
+  check(scene->getNumMeta() == 1 && scene->getMetaName(0) == "b", "removeMeta");
+  scene->unref();
+}
+
 void testBrowser()
 {
   setTime(1000);
@@ -5969,7 +6044,21 @@ void testBrowser()
   check(browser.loadURL(url, parameter) && printed == "#Vtarget=x", "setLoadURLCallBack");
 
   // What is supported.
-  check(SoX3DBrowser::isProfileSupported("Interactive") && !SoX3DBrowser::isProfileSupported("Full"), "isProfileSupported");
+  check(SoX3DBrowser::isProfileSupported("Interactive") && !SoX3DBrowser::isProfileSupported("Foo"), "isProfileSupported");
+  check(SoX3DBrowser::isProfileSupported("MPEG4Interactive") && SoX3DBrowser::isProfileSupported("MedicalInterchange"), "names of profiles");
+#ifdef HAVE_X3D_PHYSICS
+  const SbBool physics = TRUE;
+#else // !HAVE_X3D_PHYSICS
+  const SbBool physics = FALSE;
+#endif // !HAVE_X3D_PHYSICS
+#ifdef HAVE_X3D_DIS
+  const SbBool dis = TRUE;
+#else // !HAVE_X3D_DIS
+  const SbBool dis = FALSE;
+#endif // !HAVE_X3D_DIS
+  check(SoX3DBrowser::getComponentLevel("RigidBodyPhysics") == (physics ? 2 : 0), "level of RigidBodyPhysics");
+  check(SoX3DBrowser::getComponentLevel("DIS") == (dis ? 2 : 0), "level of DIS");
+  check(SoX3DBrowser::isProfileSupported("Full") == (physics && dis && SoX3DBrowser::isProfileSupported("Immersive")), "Full profile");
   check(SoX3DBrowser::getComponentLevel("Grouping") >= 2 && SoX3DBrowser::getComponentLevel("Foo") == 0, "getComponentLevel");
   check(!strcmp(SoX3DBrowser::getName().getString(), "Coin") && SoX3DBrowser::getVersion().getLength() > 0, "name");
   SoX3DScene * empty = SoX3DBrowser::createScene("Core");
@@ -7257,6 +7346,40 @@ std::string textured3(const std::string & geometry, const std::string & appearan
     " textureProperties TextureProperties { boundaryModeS \"" + mode + "\" boundaryModeT \"" + mode + "\" boundaryModeR \"" + mode + "\" minificationFilter \"NEAREST_PIXEL\" magnificationFilter \"NEAREST_PIXEL\" } } " + appearance + " } geometry " + geometry + " }";
 }
 
+// Only the lights have ambient light, as in the lighting equation of the standard.
+void testAmbient()
+{
+  const std::string shape = "Shape { appearance Appearance { material Material { ambientIntensity 1 diffuseColor 1 1 1 } } geometry Rectangle2D { size 4 4 } }";
+  const std::string away = "DirectionalLight { direction 0 0 1 global TRUE ambientIntensity ";
+  const SbVec3f black(0, 0, 0), half(0.5f, 0.5f, 0.5f);
+  expectColor("no ambient light", orthoView + away + "0 }" + shape, black);
+  expectColor("ambient light", orthoView + away + "0.5 }" + shape, half);
+  expectColor("with fog", orthoView + away + "0 } Fog { color 1 1 1 visibilityRange 100000 }" + shape, black);
+  expectColor("in layers", "LayerSet { activeLayer 1 order [ 1 ] layers Layer { children [ " + orthoView + away + "0 }" + shape + " ] } }", black);
+
+  // What an application has set is kept.
+  CameraView view(orthoView + away + "0 }" + shape);
+  SoEnvironment * environment = new SoEnvironment;
+  environment->ambientIntensity = 0.5f;
+  view.user.root->insertChild(environment, 0);
+  check(nearColor(view.look(), half), "ambient light of the application");
+  view.user.root->removeChild(environment);
+  check(nearColor(view.look(), black), "without the application's light");
+
+  // Nodes after the scene have the default again.
+  SoSeparator * after = new SoSeparator;
+  SoMaterial * material = new SoMaterial;
+  material->ambientColor.setValue(1, 1, 1);
+  material->diffuseColor.setValue(0, 0, 0);
+  after->addChild(material);
+  SoTranslation * front = new SoTranslation;
+  front->translation.setValue(0, 0, 2);
+  after->addChild(front);
+  after->addChild(new SoCube);
+  view.user.root->addChild(after);
+  check(nearColor(view.look(), SbVec3f(0.2f, 0.2f, 0.2f)), "a shape after the scene");
+}
+
 void testTexture3D()
 {
   const SbVec3f red(1, 0, 0), green(0, 1, 0), blue(0, 0, 1), black(0, 0, 0), yellow(1, 1, 0), white(1, 1, 1), magenta(1, 0, 1), cyan(0, 1, 1);
@@ -7806,7 +7929,7 @@ void testVolumeSegments()
     expectColor("one transparent surface", surface("surfaceValues 0.4 " + open), gray(0.5f));
     expectColor("four transparent surfaces", surface("surfaceValues 0.4 contourStepSize 0.2 " + open), gray(0.9375f));
   }
-  check(SoX3DBrowser::isProfileSupported("MedInterchange") && !SoX3DBrowser::isProfileSupported("Full"), "profile");
+  check(SoX3DBrowser::isProfileSupported("MedicalInterchange"), "profile");
 }
 
 // ---- the nodes of package 7a
@@ -13919,7 +14042,7 @@ int main(int argc, char ** argv)
     { "faceset", testFaceSet }, { "trianglesets", testTriangleSets }, { "quadsets", testQuadSets }, { "cad", testCAD }, { "shaders", testShaders }, { "shaderfields", testShaderFields }, { "vertexattributes", testVertexAttributes },
     { "texture3d", testTexture3D }, { "volumefiles", testVolumeFiles }, { "clipplanes", testClipPlanes }, { "fillproperties", testFillProperties }, { "orthoviewpoint", testOrthoViewpoint }, { "viewpointgroups", testViewpointGroups }, { "curves2d", testCurves2D },
     { "volumes", testVolumes }, { "volumestyles", testVolumeStyles }, { "volumesegments", testVolumeSegments },
-    { "splines", testSplines }, { "localfog", testLocalFog }, { "twosidedmaterial", testTwoSidedMaterial },
+    { "splines", testSplines }, { "localfog", testLocalFog }, { "twosidedmaterial", testTwoSidedMaterial }, { "ambient", testAmbient },
     { "texturebackground", testTextureBackground }, { "transformsensor", testTransformSensor }, { "cubemap", testCubeMap }, { "generatedcubemap", testGeneratedCubeMap },
     { "chasers", testChasers }, { "dampers", testDampers }, { "linepick", testLinePick }, { "linepicksurfaces", testLinePickSurfaces }, { "pointpick", testPointPick },
     { "primitivepick", testPrimitivePick }, { "volumepick", testVolumePick }, { "pickablegroup", testPickableGroup }, { "picktargets", testPickTargets },
@@ -13937,7 +14060,7 @@ int main(int argc, char ** argv)
     { "extrusion", testExtrusion }, { "geometry2d", testGeometry2D }, { "text", testText },
     { "lod", testLOD }, { "billboard", testBillboard }, { "collision", testCollisions },
     { "fog", testFog }, { "lineproperties", testLineProperties }, { "loadsensor", testLoadSensor },
-    { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser },
+    { "audio", testAudio }, { "movie", testMovie }, { "script", testScript }, { "browser", testBrowser }, { "services", testServices },
     { "writescene", testWriteScene }, { "binary", testBinary }, { "convert", testConvert },
     { "convertvrml", testConvertVRML }, { "layers", testLayers }, { "layerevents", testLayerEvents }, { "viewport", testViewport },
     { "layout", testLayout }, { "screengroup", testScreenGroup }, { "screentext", testScreenText },

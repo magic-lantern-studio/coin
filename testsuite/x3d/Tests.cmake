@@ -27,13 +27,13 @@ foreach(_x3d_case typeinfo nodes fields group io box material interpolator rende
                   shapes transform properties interpolators
                   faceset trianglesets quadsets cad lines shapenode rendershapes
                   textures texcoords rendertextures
-                  lights bindable time background
+                  lights ambient bindable time background
                   events switch elevationgrid pointlights
                   touch drag anchor keys environmental
                   readfields readscene readerrors readfiles scene
                   prototypes externalfiles
                   extrusion geometry2d text lod billboard collision
-                  fog lineproperties loadsensor audio movie script browser
+                  fog lineproperties loadsensor audio movie script browser services
                   writescene shaders shaderfields vertexattributes texture3d volumefiles clipplanes fillproperties
                   orthoviewpoint viewpointgroups curves2d
                   volumes volumestyles volumesegments

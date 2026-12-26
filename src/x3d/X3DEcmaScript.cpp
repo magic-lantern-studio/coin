@@ -1328,8 +1328,8 @@ NATIVE(browser_get)
   if (what == "description") return to_string(ctx, browser->getDescription().getString());
   std::vector<std::string> names;
   if (what == "profiles") {
-    const char * profiles[] = { "Core", "Interchange", "CADInterchange", "MedInterchange", "Interactive", "Immersive" };
-    for (int i = 0; i < 6; i++) {
+    const char * profiles[] = { "Core", "Interchange", "CADInterchange", "MedicalInterchange", "MPEG4Interactive", "Interactive", "Immersive", "Full" };
+    for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
       if (SoX3DBrowser::isProfileSupported(profiles[i])) names.push_back(profiles[i]);
     }
     return make_strings(ctx, names);
