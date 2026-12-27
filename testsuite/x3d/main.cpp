@@ -6003,7 +6003,7 @@ void testInlineBinding()
   scene->unref();
 
   // Those of the scene itself, which can also be in a prototype, are bound even if they are later.
-  for (const std::string own : { "Group { children [ " + nodes + " ] }", "PROTO P [ ] { Group { children [ " + nodes + " ] } } P { }" }) {
+  for (const std::string & own : { "Group { children [ " + nodes + " ] }", "PROTO P [ ] { Group { children [ " + nodes + " ] } } P { }" }) {
     scene = read("Inline { url \"binding_outer.x3dv\" } " + own);
     check(count(scene) == 4, "after an Inline node");
     check(near(scene->getCamera()->position.getValue(), SbVec3f(0, 0, 50)) && scene->getBoundNavigationInfo()->type[0] == "FLY" &&
@@ -7922,7 +7922,7 @@ void testLargeScenes()
 
   // Nodes which are used several times do not prevent render caches of what is around them.
   const std::string box = "Shape { appearance Appearance { material DEF M Material { diffuseColor 0 0 0 emissiveColor 1 0 0 } } geometry Rectangle2D { size 0.3 0.3 } }";
-  for (const std::string shared : { "DEF S " + box, "DEF S Group { children " + box + " }", "DEF S Transform { children [ " + box + " Group { } ] }" }) {
+  for (const std::string & shared : { "DEF S " + box, "DEF S Group { children " + box + " }", "DEF S Transform { children [ " + box + " Group { } ] }" }) {
     std::string text = orthoView + "DEF G Group { children [ ";
     for (int i = 0; i < 4; i++) {
       text += "DEF T" + std::to_string(i) + " Transform { translation " + (i % 2 ? "0.5 " : "-0.5 ") + (i / 2 ? "0.5" : "-0.5") + " 0 children " + (i ? "USE S" : shared) + " }\n";
@@ -8143,7 +8143,6 @@ void testTexture3D()
 
 // ---- files with volumes
 
-void addBytes(std::string & file, unsigned int value, int num) { file += bytes(value, num); }
 
 std::string dicomElement(unsigned int group, unsigned int element, const std::string & vr, const std::string & value)
 {

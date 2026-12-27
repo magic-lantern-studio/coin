@@ -53,6 +53,8 @@ class COIN_DLL_API SoX3DPickSensorNode : public SoNode {
 public:
   static void initClass(void);
 
+  using SoNode::pick; // otherwise, the function below hides it
+
   SoSFNode metadata;
   SoSFBool enabled;
   SoSFString intersectionType;
