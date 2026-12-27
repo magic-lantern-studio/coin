@@ -1,13 +1,14 @@
 name: Continuous Integration X3D DIS
 
+# Only started by hand. GitHub shows the button for this only when the file is also on the
+# default branch. Until then, use "Continuous Integration Build", or the program gh.
 on:
-  push:
-    branches: [ X3D-v3.3 ]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push replaces a build which is still running.
+# A newer build replaces one which is still running.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

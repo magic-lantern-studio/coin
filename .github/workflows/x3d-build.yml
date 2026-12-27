@@ -1,6 +1,7 @@
 # Builds one configuration of X3D on Linux, macOS and Windows, and tests it if this is
-# asked for. The continuous-integration-x3d*.yml workflows use it to build after each push. The
-# tests are only started by hand, with "Continuous Integration Build".
+# asked for. After each push, continuous-integration-x3d.yml uses it to build X3D without the
+# other options. All else is only started by hand: the builds of the other options, and the
+# tests, with "Continuous Integration Build".
 name: X3D build
 
 on:
